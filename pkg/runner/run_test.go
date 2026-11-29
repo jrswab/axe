@@ -94,9 +94,9 @@ func TestRun_ReasoningEffort(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(name, _, _ string) (provider.Provider, error) {
-						if name != "openai" {
-							t.Fatalf("provider = %q, want openai", name)
+					newProvider := func(r provider.Resolved) (provider.Provider, error) {
+						if r.Name != "openai" {
+							t.Fatalf("provider = %q, want openai", r.Name)
 						}
 						return prov, nil
 					}
@@ -155,7 +155,7 @@ func TestRun_ParamsOutput(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
+					newProvider := func(_ provider.Resolved) (provider.Provider, error) {
 						if mode.dryRun {
 							t.Fatal("dry-run should not create a provider")
 						}
@@ -219,7 +219,7 @@ func TestRun_TemperaturePresence(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
+					newProvider := func(_ provider.Resolved) (provider.Provider, error) {
 						return prov, nil
 					}
 					stdout, stderr := newMockStdoutStderr()

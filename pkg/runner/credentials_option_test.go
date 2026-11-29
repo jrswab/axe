@@ -195,9 +195,9 @@ func TestCredentialsOption_BedrockIgnoresOptions(t *testing.T) {
 model = "bedrock/claude-test-model"
 `)
 	t.Setenv("AWS_REGION", "us-west-2")
-	var gotName, gotKey, gotBaseURL string
-	newProvider := func(name, key, baseURL string) (provider.Provider, error) {
-		gotName, gotKey, gotBaseURL = name, key, baseURL
+	var got provider.Resolved
+	newProvider := func(r provider.Resolved) (provider.Provider, error) {
+		got = r
 		return nil, errors.New("provider creation sentinel")
 	}
 
@@ -215,13 +215,16 @@ model = "bedrock/claude-test-model"
 	if !strings.Contains(err.Error(), "failed to create provider") {
 		t.Errorf("error message missing 'failed to create provider': %v", err)
 	}
-	if gotName != "bedrock" {
-		t.Errorf("provider = %q, want bedrock", gotName)
+	if got.Name != "bedrock" {
+		t.Errorf("provider = %q, want bedrock", got.Name)
 	}
-	if gotKey != "us-west-2" {
-		t.Error("provider key does not match AWS_REGION")
+	if got.Region != "us-west-2" {
+		t.Error("provider region does not match AWS_REGION")
 	}
-	if gotBaseURL != "" {
+	if got.APIKey != "" {
+		t.Error("provider API key is not empty")
+	}
+	if got.BaseURL != "" {
 		t.Error("provider base URL is not empty")
 	}
 }
@@ -233,7 +236,7 @@ model = "bedrock/claude-test-model"
 	t.Setenv("AWS_REGION", "")
 	t.Setenv("AWS_DEFAULT_REGION", "")
 	t.Setenv("AXE_BEDROCK_REGION", "")
-	newProvider := func(_, _, _ string) (provider.Provider, error) {
+	newProvider := func(_ provider.Resolved) (provider.Provider, error) {
 		t.Fatal("run() must not create provider without a bedrock region")
 		return nil, nil
 	}

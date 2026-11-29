@@ -46,7 +46,7 @@ type toolExecResult struct {
 
 // Run executes an agent with the given options and returns the result.
 func Run(ctx context.Context, opts Options) (*Result, error) {
-	return run(ctx, opts, provider.New)
+	return run(ctx, opts, nil)
 }
 
 func mcpServerConfigs(in []MCPServer) []agent.MCPServerConfig {
@@ -62,7 +62,9 @@ func mcpServerConfigs(in []MCPServer) []agent.MCPServerConfig {
 	return servers
 }
 
-func run(ctx context.Context, opts Options, newProvider func(string, string, string) (provider.Provider, error)) (*Result, error) {
+// run executes the agent. construct is the provider constructor seam; nil uses
+// the built-in constructor for the model's provider.
+func run(ctx context.Context, opts Options, construct func(provider.Resolved) (provider.Provider, error)) (*Result, error) {
 	start := time.Now()
 
 	stdout := opts.Stdout
@@ -410,7 +412,15 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	if provName == "openrouter" {
 		prov, err = provider.NewOpenRouterProvider(apiKey, baseURL, globalCfg.ResolveReferer(provName), globalCfg.ResolveTitle(provName), globalCfg.ResolveCategories(provName))
 	} else {
-		prov, err = newProvider(provName, apiKey, baseURL)
+		resolved := provider.Resolved{Name: provName, APIKey: apiKey, BaseURL: baseURL}
+		if provName == "bedrock" {
+			resolved = provider.Resolved{Name: provName, Region: region}
+		}
+		if construct != nil {
+			prov, err = construct(resolved)
+		} else {
+			prov, err = provider.New(provName, apiKey, baseURL)
+		}
 	}
 	if err != nil {
 		return nil, &RuntimeError{Msg: "failed to create provider", Err: err}
