@@ -7,7 +7,7 @@ import "fmt"
 // connects no MCP server and never calls the hook or observer. On failure the
 // error is a non-nil *Failure.
 func Plan(spec Spec) (DryRunInfo, error) {
-	p, f := prepare(spec)
+	p, _, f := prepare(spec, false)
 	if f != nil {
 		return DryRunInfo{}, f
 	}

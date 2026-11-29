@@ -68,3 +68,14 @@ func ValidateMessages(msgs []provider.Message) error {
 
 	return nil
 }
+
+// firstUserMessageContent returns the Content of the first user message
+// in the slice, or empty string if none exists.
+func firstUserMessageContent(msgs []provider.Message) string {
+	for _, m := range msgs {
+		if m.Role == "user" {
+			return m.Content
+		}
+	}
+	return ""
+}

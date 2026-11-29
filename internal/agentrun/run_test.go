@@ -2,6 +2,8 @@ package agentrun
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -28,6 +30,7 @@ func TestRun_ParamsOutput(t *testing.T) {
 		dryRun bool
 	}{
 		{name: "dry-run", dryRun: true},
+		{name: "verbose"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			for _, tt := range tests {
@@ -61,6 +64,13 @@ func TestRun_ParamsOutput(t *testing.T) {
 						if got := info.Params; got != tt.want {
 							t.Errorf("Params = %q, want %q", got, tt.want)
 						}
+						return
+					}
+					if o := Run(context.Background(), spec); o.Cause != CauseOK {
+						t.Fatalf("run() error = %v", o.Err)
+					}
+					if !strings.Contains(stderr.String(), "Params:   "+tt.want+"\n") {
+						t.Errorf("verbose output missing Params line %q:\n%s", tt.want, stderr.String())
 					}
 				})
 			}
@@ -364,5 +374,152 @@ func TestRun_NilWritersStillStream(t *testing.T) {
 	}
 	if o.Text != "streamed" {
 		t.Errorf("Text = %q, want streamed", o.Text)
+	}
+}
+
+func TestRun_MemoryAppend(t *testing.T) {
+	prov := newScriptedProvider(&provider.Response{Content: "Remember this", Model: "claude-sonnet-4-20250514", StopReason: "end_turn", InputTokens: 10, OutputTokens: 5})
+
+	tmpDir := setupTestEnv(t,
+		`[providers.anthropic]
+api_key = "fake-key"
+`,
+		"test-agent",
+		`name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+`,
+	)
+
+	dataDir := filepath.Join(tmpDir, "data")
+	t.Setenv("XDG_DATA_HOME", dataDir)
+
+	stdout, stderr := newMockStdoutStderr()
+
+	spec := Spec{
+		AgentName:    "test-agent",
+		Prompt:       "Test prompt for memory",
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Construct:    constructing(prov),
+	}
+
+	o := Run(context.Background(), spec)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
+	}
+
+	// Check memory file was created
+	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
+	data, err := os.ReadFile(memPath)
+	if err != nil {
+		t.Fatalf("memory file not created: %v", err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "Test prompt for memory") {
+		t.Errorf("memory missing task: %q", content)
+	}
+	if !strings.Contains(content, "Remember this") {
+		t.Errorf("memory missing result: %q", content)
+	}
+}
+
+func TestRun_PreBuiltMessages_MemoryAppend(t *testing.T) {
+	prov := newScriptedProvider(&provider.Response{Content: "Stored history", Model: "claude-sonnet-4-20250514", StopReason: "end_turn", InputTokens: 10, OutputTokens: 5})
+
+	tmpDir := setupTestEnv(t,
+		`[providers.anthropic]
+api_key = "fake-key"
+`,
+		"test-agent",
+		`name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+`,
+	)
+
+	dataDir := filepath.Join(tmpDir, "data")
+	t.Setenv("XDG_DATA_HOME", dataDir)
+
+	stdout, stderr := newMockStdoutStderr()
+
+	spec := Spec{
+		AgentName:    "test-agent",
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Messages: []provider.Message{
+			{Role: "assistant", Content: "Say hi"},
+			{Role: "user", Content: "User task"},
+		},
+		Construct: constructing(prov),
+	}
+
+	o := Run(context.Background(), spec)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
+	}
+
+	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
+	data, err := os.ReadFile(memPath)
+	if err != nil {
+		t.Fatalf("memory file not created: %v", err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "User task") {
+		t.Errorf("memory missing first user message task: %q", content)
+	}
+	if !strings.Contains(content, "Stored history") {
+		t.Errorf("memory missing result: %q", content)
+	}
+}
+
+func TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage(t *testing.T) {
+	prov := newScriptedProvider(&provider.Response{Content: "Stored fallback", Model: "claude-sonnet-4-20250514", StopReason: "end_turn", InputTokens: 10, OutputTokens: 5})
+
+	tmpDir := setupTestEnv(t,
+		`[providers.anthropic]
+api_key = "fake-key"
+`,
+		"test-agent",
+		`name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+`,
+	)
+
+	dataDir := filepath.Join(tmpDir, "data")
+	t.Setenv("XDG_DATA_HOME", dataDir)
+
+	stdout, stderr := newMockStdoutStderr()
+
+	spec := Spec{
+		AgentName:    "test-agent",
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Messages: []provider.Message{
+			{Role: "assistant", Content: "No user here"},
+		},
+		Construct: constructing(prov),
+	}
+
+	o := Run(context.Background(), spec)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
+	}
+
+	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
+	data, err := os.ReadFile(memPath)
+	if err != nil {
+		t.Fatalf("memory file not created: %v", err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "(pre-built message history with no user message)") {
+		t.Errorf("memory missing fallback task: %q", content)
 	}
 }

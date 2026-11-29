@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
+	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/tool"
 )
@@ -20,10 +23,12 @@ func failed(f *Failure) Outcome {
 
 // Run executes one top-level Agent Run and reports its Outcome.
 func Run(ctx context.Context, spec Spec) Outcome {
-	p, f := prepare(spec)
+	start := time.Now()
+	p, cleanup, f := prepare(spec, true)
 	if f != nil {
 		return failed(f)
 	}
+	defer cleanup()
 	cfg := p.cfg
 	stderr := spec.Stderr
 	if stderr == nil {
@@ -108,6 +113,36 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		streamEnabled = false
 	}
 
+	// Verbose: pre-call info
+	if spec.Verbose {
+		skillDisplay := cfg.Skill
+		if skillDisplay == "" {
+			skillDisplay = "(none)"
+		}
+		promptSource := "default"
+		if len(spec.Messages) > 0 {
+			promptSource = fmt.Sprintf("%d pre-built messages", len(spec.Messages))
+		} else if strings.TrimSpace(spec.Prompt) != "" {
+			promptSource = "flag"
+		} else if strings.TrimSpace(p.stdinContent) != "" {
+			promptSource = "stdin"
+		}
+		_, _ = fmt.Fprintf(stderr, "Model:    %s/%s\n", p.provName, p.modelName)
+		_, _ = fmt.Fprintf(stderr, "Workdir:  %s\n", p.workdir)
+		_, _ = fmt.Fprintf(stderr, "Skill:    %s\n", skillDisplay)
+		_, _ = fmt.Fprintf(stderr, "Files:    %d file(s)\n", len(p.files))
+		_, _ = fmt.Fprintf(stderr, "Prompt:   %s\n", promptSource)
+		_, _ = fmt.Fprintf(stderr, "Timeout:  %ds\n", p.timeout)
+		_, _ = fmt.Fprintf(stderr, "Params:   %s\n", paramsLine(cfg))
+		if cfg.Memory.Enabled {
+			if p.memoryCount > 0 {
+				_, _ = fmt.Fprintf(stderr, "Memory:   %d entries loaded from %s\n", p.memoryCount, p.memoryPath)
+			} else {
+				_, _ = fmt.Fprintf(stderr, "Memory:   0 entries (no memory file)\n")
+			}
+		}
+	}
+
 	var resp *provider.Response
 	var streamed bool
 
@@ -139,6 +174,9 @@ func Run(ctx context.Context, spec Spec) Outcome {
 
 	// Single-shot: no tools, no conversation loop
 	if err := sendRequest(); err != nil {
+		if spec.Verbose {
+			_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+		}
 		return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
 	}
 	req.Messages = append(req.Messages, provider.Message{
@@ -147,10 +185,36 @@ func Run(ctx context.Context, spec Spec) Outcome {
 	})
 	tracker.Add(resp.InputTokens, resp.OutputTokens)
 
+	if tracker.Exceeded() {
+		_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
+	}
+
+	if spec.Verbose {
+		_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+		if tracker.Max() > 0 {
+			_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output (cumulative, budget: %d/%d)\n", resp.InputTokens, resp.OutputTokens, tracker.Used(), tracker.Max())
+			_, _ = fmt.Fprintf(stderr, "Cache:    %d read, %d written\n", resp.CacheReadTokens, resp.CacheWriteTokens)
+		} else {
+			_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output\n", resp.InputTokens, resp.OutputTokens)
+			writeReportedCacheCounts(stderr, resp.CacheReadTokens, resp.CacheWriteTokens)
+		}
+		_, _ = fmt.Fprintf(stderr, "Stop:     %s\n", resp.StopReason)
+	}
+
 	cause := CauseOK
 	if tracker.Exceeded() {
 		cause = CauseCeiling
 	}
+	var artifacts []artifact.Entry
+	if p.artifactTracker != nil {
+		artifacts = append([]artifact.Entry{}, p.artifactTracker.Entries()...)
+	}
+
+	// Append memory entry after a successful response
+	if cause == CauseOK && cfg.Memory.Enabled {
+		saveMemory(spec, cfg.Memory.Path, p.userMessage, resp.Content, stderr)
+	}
+
 	return Outcome{
 		Text:             resp.Content,
 		Cause:            cause,
@@ -169,6 +233,42 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			Used:     tracker.Used(),
 			Exceeded: tracker.Exceeded(),
 		},
-		Streamed: streamed,
+		Artifacts: artifacts,
+		Streamed:  streamed,
+	}
+}
+
+// saveMemory appends the run's task and result to the agent's memory file.
+func saveMemory(spec Spec, path, userMessage, result string, stderr io.Writer) {
+	appendPath, appendErr := memory.FilePath(spec.AgentName, path)
+	if appendErr != nil {
+		_, _ = fmt.Fprintf(stderr, "Warning: failed to save memory for %q: %v\n", spec.AgentName, appendErr)
+		return
+	}
+	taskText := userMessage
+	if len(spec.Messages) > 0 {
+		taskText = firstUserMessageContent(spec.Messages)
+		if taskText == "" {
+			taskText = "(pre-built message history with no user message)"
+		}
+	}
+	if appendErr = memory.AppendEntry(appendPath, taskText, result); appendErr != nil {
+		_, _ = fmt.Fprintf(stderr, "Warning: failed to save memory for %q: %v\n", spec.AgentName, appendErr)
+	}
+}
+
+// writeReportedCacheCounts prints the Run's nonzero provider-reported cache counts
+// on the budget-free verbose summary. Zero counts are omitted rather than shown,
+// because a provider may not report a count at all (OpenAI Chat reports reads only).
+func writeReportedCacheCounts(w io.Writer, read, write int) {
+	var parts []string
+	if read > 0 {
+		parts = append(parts, fmt.Sprintf("%d read", read))
+	}
+	if write > 0 {
+		parts = append(parts, fmt.Sprintf("%d written", write))
+	}
+	if len(parts) > 0 {
+		_, _ = fmt.Fprintf(w, "Cache:    %s\n", strings.Join(parts, ", "))
 	}
 }
