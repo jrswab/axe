@@ -280,7 +280,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 	}
 	defer cancel()
 
-	// Step 14: Run conversation loop (or single-shot if no tools)
+	// Step 14: Run the shared turn loop (nested runs have no single-shot path)
 	parallel := true
 	if cfg.SubAgentsConf.Parallel != nil {
 		parallel = *cfg.SubAgentsConf.Parallel

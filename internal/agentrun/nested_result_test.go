@@ -232,8 +232,8 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 	}{
 		{
 			name: "connect refused",
-			servers: func(*testing.T) string {
-				return "[[mcp_servers]]\nname = \"s\"\nurl = \"http://127.0.0.1:1/mcp\"\ntransport = \"streamable-http\"\n"
+			servers: func(t *testing.T) string {
+				return "[[mcp_servers]]\nname = \"s\"\nurl = \"" + closedServerURL(t) + "/mcp\"\ntransport = \"streamable-http\"\n"
 			},
 			wantPrefix:   `Error: sub-agent "h" failed - failed to connect MCP server "s": connect MCP server "s": `,
 			wantContains: "connection refused",

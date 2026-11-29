@@ -34,12 +34,16 @@ func TestRun_ConcurrentRunsUseOwnProviders(t *testing.T) {
 	arrived.Add(len(names))
 	both := make(chan struct{})
 	go func() { arrived.Wait(); close(both) }()
+	// Each run marks its arrival exactly once, at Construct or, if it fails
+	// earlier, when Run returns, so the waiter above never leaks.
+	marks := make([]sync.Once, len(names))
 	overlapped := make([]bool, len(names))
 	var wg sync.WaitGroup
 	for i, n := range names {
 		wg.Add(1)
 		go func(i int, n string) {
 			defer wg.Done()
+			defer marks[i].Do(arrived.Done)
 			stdout, stderr := newMockStdoutStderr()
 			outcomes[i] = Run(context.Background(), Spec{
 				AgentName:    "test-agent",
@@ -48,7 +52,7 @@ func TestRun_ConcurrentRunsUseOwnProviders(t *testing.T) {
 				StreamWriter: stdout,
 				Stderr:       stderr,
 				Construct: func(provider.Resolved) (provider.Provider, error) {
-					arrived.Done()
+					marks[i].Do(arrived.Done)
 					select {
 					case <-both:
 						overlapped[i] = true
