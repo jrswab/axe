@@ -109,7 +109,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 	}
 
 	// Sub-agent depth and call_agent injection
-	depth := 0
+	depth := 0 // a top-level Run is always depth 0
 	if len(cfg.SubAgents) > 0 && depth < p.maxDepth {
 		req.Tools = append(req.Tools, tool.CallAgentTool(cfg.SubAgents))
 	}
@@ -320,12 +320,8 @@ func Run(ctx context.Context, spec Spec) Outcome {
 
 			if spec.ToolObserver != nil {
 				for i, tc := range resp.ToolCalls {
-					args := make(map[string]string, len(tc.Arguments))
-					for key, value := range tc.Arguments {
-						args[key] = value
-					}
 					ev := ToolEvent{
-						Call:          ToolCall{ID: tc.ID, Name: tc.Name, Arguments: args},
+						Call:          ToolCall{ID: tc.ID, Name: tc.Name, Arguments: cloneArguments(tc.Arguments)},
 						Action:        results[i].Action,
 						CallID:        tc.ID,
 						IsError:       results[i].Result.IsError,

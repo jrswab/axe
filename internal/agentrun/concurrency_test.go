@@ -9,7 +9,8 @@ import (
 )
 
 // TestRun_ConcurrentRunsUseOwnProviders checks that concurrent runs share no
-// provider or request state (R9).
+// provider or request state (R9). Artifact isolation is out of scope until
+// milestone 006: AXE_ARTIFACT_DIR is still process-wide.
 func TestRun_ConcurrentRunsUseOwnProviders(t *testing.T) {
 	setupTestEnv(t,
 		"[providers.anthropic]\napi_key = \"fake-key\"\n",

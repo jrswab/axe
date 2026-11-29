@@ -2,27 +2,29 @@ package agentrun
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/jrswab/axe/internal/provider"
 )
 
-// overlapCommand touches mine, then waits up to 10 s for other and prints
-// saw-<other> when it appears.
-func overlapCommand(mine, other string) string {
-	return "touch " + mine + "; i=0; while [ ! -f " + other + " ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -f " + other + " ] && echo saw-" + other
+// overlapCommand touches mine, then polls every 0.1 s, up to polls times, for
+// other and prints saw-<other> when it appears.
+func overlapCommand(mine, other string, polls int) string {
+	return "touch " + mine + "; i=0; while [ ! -f " + other + " ] && [ $i -lt " + strconv.Itoa(polls) + " ]; do sleep 0.1; i=$((i+1)); done; [ -f " + other + " ] && echo saw-" + other
 }
 
 func TestRun_ParallelCallsOverlap(t *testing.T) {
 	tests := []struct {
 		name      string
 		extraTOML string
+		polls     int  // 0.1 s polls each call waits for the other's file
 		wantA     bool // call A's result contains saw-b
 		wantB     bool // call B's result contains saw-a
 	}{
-		{name: "parallel", wantA: true, wantB: true},
-		{name: "sequential", extraTOML: "\n[sub_agents_config]\nparallel = false\n", wantA: false, wantB: true},
+		{name: "parallel", polls: 100, wantA: true, wantB: true},
+		{name: "sequential", extraTOML: "\n[sub_agents_config]\nparallel = false\n", polls: 10, wantA: false, wantB: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -33,8 +35,8 @@ func TestRun_ParallelCallsOverlap(t *testing.T) {
 			)
 			prov := newScriptedProvider(
 				&provider.Response{Content: "two commands", StopReason: "tool_use", ToolCalls: []provider.ToolCall{
-					{ID: "call_a", Name: "run_command", Arguments: map[string]string{"command": overlapCommand("a", "b")}},
-					{ID: "call_b", Name: "run_command", Arguments: map[string]string{"command": overlapCommand("b", "a")}},
+					{ID: "call_a", Name: "run_command", Arguments: map[string]string{"command": overlapCommand("a", "b", tt.polls)}},
+					{ID: "call_b", Name: "run_command", Arguments: map[string]string{"command": overlapCommand("b", "a", tt.polls)}},
 				}},
 				&provider.Response{Content: "Done", StopReason: "end_turn"},
 			)

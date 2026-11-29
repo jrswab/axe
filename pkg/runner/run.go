@@ -47,6 +47,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 		if err != nil {
 			var f *agentrun.Failure
 			if !errors.As(err, &f) {
+				// Unreachable: Plan only returns *agentrun.Failure; guards against a nil dereference.
 				return nil, &RuntimeError{Msg: "dry run failed", Err: err}
 			}
 			return nil, failureError(f)
@@ -67,6 +68,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 	o := agentrun.Run(ctx, specFromOptions(opts, construct))
 	if o.Cause != agentrun.CauseOK && o.Cause != agentrun.CauseCeiling {
 		if o.Err == nil {
+			// Unreachable: a failed Outcome always carries Err; guards against a nil dereference.
 			return nil, &RuntimeError{Msg: "agent run failed"}
 		}
 		return nil, failureError(o.Err)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"time"
 
 	"github.com/jrswab/axe/internal/agent"
@@ -188,11 +189,7 @@ func dispatchMCPToolCall(ctx context.Context, tc provider.ToolCall, mcpRouter *m
 // callToolHook calls the hook with a fresh copy of the call's arguments and
 // turns a panic into an error, which denies the call.
 func callToolHook(ctx context.Context, hook ToolHook, call ToolCall) (decision ToolDecision, err error) {
-	args := make(map[string]string, len(call.Arguments))
-	for key, value := range call.Arguments {
-		args[key] = value
-	}
-	call.Arguments = args
+	call.Arguments = cloneArguments(call.Arguments)
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -200,6 +197,15 @@ func callToolHook(ctx context.Context, hook ToolHook, call ToolCall) (decision T
 		}
 	}()
 	return hook(ctx, call)
+}
+
+// cloneArguments returns a copy of args that is never nil, so a hook or
+// observer always gets its own non-nil map.
+func cloneArguments(args map[string]string) map[string]string {
+	if args == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(args)
 }
 
 // callToolObserver delivers one event and turns a panic into the fixed

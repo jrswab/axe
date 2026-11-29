@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -218,5 +219,34 @@ func TestPlan_NoCredentialsNoSideEffects(t *testing.T) {
 	}
 	if got := recorder.count.Load(); got != 0 {
 		t.Errorf("MCP server saw %d requests, want 0", got)
+	}
+}
+
+// TestPlan_AgentsDirsSpareCapacityUntouched checks that prepare does not
+// append into spare capacity of the caller's Spec.AgentsDirs, which concurrent
+// runs sharing one slice would race on.
+func TestPlan_AgentsDirsSpareCapacityUntouched(t *testing.T) {
+	setupTestEnv(t, "", "other-agent", "name = \"other-agent\"\nmodel = \"openai/gpt-4o\"\n")
+	agentsDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(agentsDir, "test-agent.toml"), []byte("name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"), 0644); err != nil {
+		t.Fatalf("write agent toml: %v", err)
+	}
+	const sentinel = "caller-owned"
+	backing := []string{agentsDir, sentinel, sentinel, sentinel}
+	dirs := backing[:1:4]
+
+	_, stderr := newMockStdoutStderr()
+	if _, err := Plan(Spec{
+		AgentName:  "test-agent",
+		AgentsDirs: dirs,
+		Stdin:      strings.NewReader(""),
+		Stderr:     stderr,
+	}); err != nil {
+		t.Fatalf("Plan() error = %v, want nil", err)
+	}
+	for i, got := range backing[1:] {
+		if got != sentinel {
+			t.Errorf("backing[%d] = %q, want %q (caller's spare capacity overwritten)", i+1, got, sentinel)
+		}
 	}
 }
