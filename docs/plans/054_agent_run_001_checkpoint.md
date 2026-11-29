@@ -29,12 +29,12 @@
 - T5a: `checked`
 - T5b: `checked`
 - T5c: `checked`
-- T6a: `unchecked`
-- T6: `unchecked`
-- T6b: `unchecked`
-- T7: `unchecked`
-- T8: `unchecked`
-- T9: `unchecked`
+- T6a: `checked`
+- T6: `checked`
+- T6b: `checked`
+- T7: `checked`
+- T8: `checked`
+- T9: `checked`
 - T10: `unchecked`
 - T10b: `unchecked`
 - T10a: `unchecked`
@@ -47,8 +47,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: T6a
-- Last completed phase/task/gate and timestamp: S1 review round 2 (R104 Design), 2026-11-29T12:44:28.080747+00:00
+- Next safe action: T10b
+- Last completed phase/task/gate and timestamp: S2 review round 1 (R201 Standards, R202 Spec, R203 Design), 2026-11-29T12:50:22.439402+00:00
 
 ## Gate evidence
 
@@ -346,8 +346,29 @@ X103 fix: 88ddbf9 (RED TestOpen_NilGlobalConfigResolvesEnvOnly nil deref panic; 
 
 - Next action: T6a
 
+### S2 review round 1 (R201 Standards, R202 Spec, R203 Design)
+
+- Gate: S2 review round 1 (R201 Standards, R202 Spec, R203 Design)
+- Commands/results:
+X104 S2: T6a 3e0920a, T6 1162f39 (RED TestRun_OpenRouterThroughSeam conn refused), T6b 5ed3b04 (RED TestRun_BedrockSetupGuidance order), T7 042b36d (characterization), T8+T9 120fc87 (lint-forced combined). Approved rewrites applied per fact map (credentials_option_test.go:221 Region us-west-2 + APIKey empty; large_integer_args_test.go:408 Region/APIKey/BaseURL). make apidiff exit 0 no changes. Gate G103 factory-gate test 120fc87 exit 0. R201 Standards APPROVED WITH NITS (dup construct branch, guard error without cause, ConfigError drops Err, ParseModel twice, step numbering, duplicate ParseModel tests). R202 Spec APPROVED WITH NITS (guard no cause, dead fallback). R203 Design APPROVED WITH NITS (same guard, ConfigError cause, collapse branch). Combined PASS. Nits applied in a9b8144 (collapse branch + guard error names type; lint 0, go test -race ./pkg/runner ok). Not applied, logged: ConfigError Err (would change Error() text, contract), runner ParseModel tests kept (spec R2 says they keep assertions), double parse (harmless; Open returns model name ignored), step numbering cosmetic. T6a-T9 checked.
+- HEAD commit SHA: `a9b8144e8ab97e9153ed79dc89f46318840a7540`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T10b
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: T6a
+- Next action: T10b

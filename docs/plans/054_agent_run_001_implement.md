@@ -225,7 +225,7 @@ S1 enables S2, S3 and S4: none of them can adopt the shared construction path un
 
 After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned order: T6a → T6 → T6b → T7 → T8 → T9.
 
-- [ ] T6a: seam call shape and the two approved rewrites (no behaviour change) — **R8**. Budget: 30 min
+- [x] T6a: seam call shape and the two approved rewrites (no behaviour change) — **R8**. Budget: 30 min
   - Change the `run` seam (`pkg/runner/run.go:65`) to `construct func(provider.Resolved) (provider.Provider, error)`, and make `Run` (`pkg/runner/run.go:48-50`) pass `nil`.
   - Inside today's Step 14–15 (`pkg/runner/run.go:384-417`), build a `provider.Resolved` from the values already resolved there. For bedrock, put the region in `Region` with an empty `APIKey` and `BaseURL`. When `construct` is non-nil, call it. When it is nil, call `provider.New(name, key-or-region, baseURL)` as today. OpenRouter still bypasses the seam in this subtask, exactly as today (`pkg/runner/run.go:410-411`).
   - Update the seam users' call shape, and apply only the two approved rewrites (table above): `pkg/runner/run_test.go:97`, `pkg/runner/run_test.go:158`, `pkg/runner/run_test.go:222`, `pkg/runner/credentials_option_test.go:199`, `pkg/runner/credentials_option_test.go:236`, `pkg/runner/large_integer_args_test.go:400-412`.
@@ -233,7 +233,7 @@ After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned o
   - Existing tests must pass: `go test -race -run 'TestCredentialsOption|TestRun_ReasoningEffort|TestRun_ParamsOutput|TestRun_TemperaturePresence|TestLargeIntegerArgs_Bedrock_BufferedHistory' ./pkg/runner`.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T6: `runner.run` obtains its provider from `Open` — **R8, R2 (main)**. Budget: 30 min
+- [x] T6: `runner.run` obtains its provider from `Open` — **R8, R2 (main)**. Budget: 30 min
   - Replace Step 14–15b (`pkg/runner/run.go:384-428`) with one `provider.Open(provider.Setup{Model: cfg.Model, Settings: globalCfg, APIKey: opts.APIKey, BaseURL: opts.BaseURL, Retry: RetryConfig{cfg.Retry…, Verbose: opts.Verbose, Stderr: stderr}, Construct: construct})`. Place it where Step 14 is now, after the dry-run return, so dry-run still never resolves credentials or calls the seam.
   - Map `*provider.SetupConfigError` → `&ConfigError{Msg: err.Error()}`, so the text is identical to today's.
   - Map `*provider.SetupConstructError` `ce` → `&RuntimeError{Msg: "failed to create provider", Err: ce.Err}`. This keeps today's main text; T6b adds the guidance.
@@ -250,7 +250,7 @@ After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned o
   - Existing tests must pass: `go test -race -run 'TestCredentialsOption|TestLargeIntegerArgs_Bedrock_BufferedHistory|TestBedrock_AWSRunParity|TestMapProviderError' ./pkg/runner`.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`. `git diff --stat -- pkg/runner/bedrock_parity_test.go` must be empty.
 
-- [ ] T6b: main-path Bedrock guidance with underlying detail — **R7 (main)**. Budget: 30 min
+- [x] T6b: main-path Bedrock guidance with underlying detail — **R7 (main)**. Budget: 30 min
   - Test first (RED after T6, before this change): `pkg/runner/provider_open_test.go: TestRun_BedrockSetupGuidance`. It uses the parity fixture helpers (`newParityFixture`, `parityIntercept`) and public `Run`, with AWS credential env vars cleared and `HOME` isolated. Rows:
     - missing credentials file: the error contains `failed to create provider`, then the guidance phrase `if AWS_SHARED_CREDENTIALS_FILE is set, correct or unset it`, then the file path; `errors.Is(err, os.ErrNotExist)` holds. RED, because the T6 text lacks the phrase.
     - missing profile: the guidance phrase, and `profile "nonexistent" not found or missing credentials` exactly once. RED.
@@ -259,7 +259,7 @@ After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned o
   - Existing `TestBedrock_AWSRunParity` must pass unchanged (`pkg/runner/bedrock_parity_test.go:458-493`, `pkg/runner/credentials_option_test.go:212-216`).
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T7: stream capability through `SupportsStream` only — **R6**. Budget: 30 min
+- [x] T7: stream capability through `SupportsStream` only — **R6**. Budget: 30 min
   - Depends on reads: none remaining after T6. The three assertions at `pkg/runner/run.go:580`, `pkg/runner/run.go:658`, `pkg/runner/run.go:684` read `prov.(provider.StreamProvider)` on the retry wrapper. After T6, `streamEnabled` is already gated by `retryProv.SupportsStream()` (`pkg/runner/run.go:531`).
   - In `pkg/runner/run.go: run`, make `sendRequest` call `retryProv.SendStream` when `streamEnabled`, and choose the verbose labels from `streamEnabled` alone. Remove the three assertions.
   - This is a behaviour-preserving cleanup, so no RED is expected. Test first: `pkg/runner/provider_open_test.go: TestRun_StreamDecisionThroughSupportsStream`. It goes through the seam with `capturingProvider` (stream-capable) and a new send-only fake. All three cases pass before and after:
@@ -269,13 +269,13 @@ After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned o
   - Existing tests must pass: `go test -race -run 'TestRun_Streaming|TestRun_PreBuiltMessages_Streaming' ./pkg/runner`.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T8: runner model parsing switches to `provider.ParseModel` — **R2**. Budget: 30 min
+- [x] T8: runner model parsing switches to `provider.ParseModel` — **R2**. Budget: 30 min
   - Switch `pkg/runner/run.go:138` (Step 4 of `run`) to `provider.ParseModel`. Keep the same `ConfigError{Msg: "invalid model"}` and its position before `config.Load` and the dry-run return.
   - Switch the three runner tests (`pkg/runner/run_test.go:1739-1773`) to call `provider.ParseModel`; their assertions are unchanged.
   - No behaviour change, so no RED. The T6 malformed-model `DryRun` row covers the path.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T9: remove the runner `parseModel` copy — **R2**. Budget: 30 min
+- [x] T9: remove the runner `parseModel` copy — **R2**. Budget: 30 min
   - Depends on reads: `pkg/runner/run.go:138` `run` Step 4, and the three tests at `pkg/runner/run_test.go:1740`, `:1750`, `:1761`. All are switched in T8, so this task runs after T8.
   - Remove the function at `pkg/runner/run.go:1147-1161`. The runner's own `mapProviderError` (`pkg/runner/run.go:1163`) stays.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`; `rg -n 'func parseModel' pkg/runner` is empty.
