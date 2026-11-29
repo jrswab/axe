@@ -113,6 +113,14 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		req.Tools = append(req.Tools, tool.CallAgentTool(cfg.SubAgents))
 	}
 
+	mcpRouter, f := connectMCP(ctx, p.effectiveMCP, req, spec.Verbose, stderr)
+	if f != nil {
+		return failed(f)
+	}
+	if mcpRouter != nil {
+		defer func() { _ = mcpRouter.Close() }()
+	}
+
 	// Resolve whether streaming is actually usable.
 	streamEnabled := spec.Stream || cfg.Stream
 	if streamEnabled && !retryProv.SupportsStream() {
@@ -225,6 +233,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			cfg:             cfg,
 			globalCfg:       p.globalCfg,
 			registry:        registry,
+			mcpRouter:       mcpRouter,
 			depth:           depth,
 			maxDepth:        p.maxDepth,
 			parallel:        parallel,

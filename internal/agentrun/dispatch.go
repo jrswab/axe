@@ -2,6 +2,7 @@ package agentrun
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/tool"
 )
@@ -27,6 +29,7 @@ type runState struct {
 	cfg             *agent.AgentConfig
 	globalCfg       *config.GlobalConfig
 	registry        *tool.Registry
+	mcpRouter       *mcpclient.Router
 	depth           int
 	maxDepth        int
 	parallel        bool
@@ -57,6 +60,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		MaxDepth:             rs.maxDepth,
 		Timeout:              rs.cfg.SubAgentsConf.Timeout,
 		GlobalConfig:         rs.globalCfg,
+		MCPRouter:            rs.mcpRouter,
 		Verbose:              rs.verbose,
 		Stderr:               rs.stderr,
 		BudgetTracker:        rs.budgetTracker,
@@ -81,7 +85,9 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 	dispatch := func(call provider.ToolCall) toolExecResult {
 		start := time.Now()
 		var r provider.ToolResult
-		if call.Name == tool.CallAgentToolName {
+		if rs.mcpRouter != nil && rs.mcpRouter.Has(call.Name) {
+			r = dispatchMCPToolCall(ctx, call, rs.mcpRouter, rs.verbose, rs.stderr)
+		} else if call.Name == tool.CallAgentToolName {
 			r = tool.ExecuteCallAgent(ctx, call, execOpts)
 		} else {
 			result, dispatchErr := rs.registry.Dispatch(ctx, call, ec)
@@ -116,4 +122,17 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		results[ir.index] = ir.result
 	}
 	return results, nil
+}
+
+func dispatchMCPToolCall(ctx context.Context, tc provider.ToolCall, mcpRouter *mcpclient.Router, verbose bool, stderr io.Writer) provider.ToolResult {
+	if verbose && stderr != nil {
+		if serverName, ok := mcpRouter.ServerName(tc.Name); ok {
+			_, _ = fmt.Fprintf(stderr, "[mcp] Routing tool %q to server %q\n", tc.Name, serverName)
+		}
+	}
+	result, err := mcpRouter.Dispatch(ctx, tc)
+	if err != nil {
+		return provider.ToolResult{CallID: tc.ID, Content: err.Error(), IsError: true}
+	}
+	return result
 }

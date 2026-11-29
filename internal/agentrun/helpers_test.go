@@ -3,6 +3,7 @@ package agentrun
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/testutil"
 )
 
 // setupTestEnv creates a temporary XDG config directory with the given
@@ -180,4 +182,42 @@ func (p *scriptedStreamProvider) Streams() int {
 // constructing returns a Spec.Construct that hands back prov.
 func constructing(prov provider.Provider) func(provider.Resolved) (provider.Provider, error) {
 	return func(provider.Resolved) (provider.Provider, error) { return prov, nil }
+}
+
+// hookTestToolResult decodes the single tool result the second request
+// carries back to the model.
+func hookTestToolResult(t *testing.T, mock *testutil.MockLLMServer) provider.ToolResult {
+	t.Helper()
+	if got := mock.RequestCount(); got != 2 {
+		t.Fatalf("RequestCount = %d, want 2", got)
+	}
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(mock.Requests[1].Body), &req); err != nil {
+		t.Fatalf("decode second request: %v", err)
+	}
+	if len(req.Messages) == 0 {
+		t.Fatal("second request has no messages")
+	}
+	msg := req.Messages[len(req.Messages)-1]
+	if msg.Role != "user" {
+		t.Fatalf("tool result message role = %q, want user", msg.Role)
+	}
+	var blocks []struct {
+		Type    string `json:"type"`
+		CallID  string `json:"tool_use_id"`
+		Content string `json:"content"`
+		IsError *bool  `json:"is_error"`
+	}
+	if err := json.Unmarshal(msg.Content, &blocks); err != nil {
+		t.Fatalf("decode tool result blocks: %v", err)
+	}
+	if len(blocks) != 1 || blocks[0].Type != "tool_result" || blocks[0].IsError == nil {
+		t.Fatalf("expected one tool_result with is_error, got %+v", blocks)
+	}
+	return provider.ToolResult{CallID: blocks[0].CallID, Content: blocks[0].Content, IsError: *blocks[0].IsError}
 }
