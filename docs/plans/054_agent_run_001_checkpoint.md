@@ -21,14 +21,14 @@
 - Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- T1: `unchecked`
-- T2: `unchecked`
-- T3: `unchecked`
-- T4: `unchecked`
-- T5: `unchecked`
-- T5a: `unchecked`
-- T5b: `unchecked`
-- T5c: `unchecked`
+- T1: `checked`
+- T2: `checked`
+- T3: `checked`
+- T4: `checked`
+- T5: `checked`
+- T5a: `checked`
+- T5b: `checked`
+- T5c: `checked`
 - T6a: `unchecked`
 - T6: `unchecked`
 - T6b: `unchecked`
@@ -47,8 +47,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: T1
-- Last completed phase/task/gate and timestamp: S1 review round 1 (R101 Standards, R102 Spec, R103 Design), 2026-11-29T12:24:17.055677+00:00
+- Next safe action: T6a
+- Last completed phase/task/gate and timestamp: S1 review round 2 (R104 Design), 2026-11-29T12:44:28.080747+00:00
 
 ## Gate evidence
 
@@ -325,8 +325,29 @@ Gate G101: factory-gate test on 84b664d exit 0 (log /tmp/factory-gate-1001/gate-
 
 - Next action: T1
 
+### S1 review round 2 (R104 Design)
+
+- Gate: S1 review round 2 (R104 Design)
+- Commands/results:
+X103 fix: 88ddbf9 (RED TestOpen_NilGlobalConfigResolvesEnvOnly nil deref panic; GREEN), 1791105 (nits). Gate G102 factory-gate test on 1791105 exit 0 (log /tmp/factory-gate-1001/gate-test-179110524fde-20261129T123019Z.log). R104 Design round 2 APPROVED WITH NITS: typed-nil concrete constructor pointer (theoretical, logged non-blocking); test isolation of AXE_OLLAMA_BASE_URL/AXE_OPENROUTER_BASE_URL fixed in 18ffe19 (go test -race ./internal/provider ok with both vars set; gofmt clean). S1 combined: PASS (Standards R101 nits, Spec R102 nits, Design R104). T1-T5c checked. Remaining logged non-blocking: Standards n4 config.APIKeyEnvVar wrapper kept (spec R1). S2 X104 (T6a-T9) in flight since before this entry.
+- HEAD commit SHA: `18ffe19e0e076a6ef243a0ff47d3e5a4ecce6185`
+- Relevant work: `committed` — stash ref `f413e14b0adc2115c31cd88118b5a68ca2b09af9` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M pkg/runner/provider_open_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T6a
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: T1
+- Next action: T6a

@@ -145,12 +145,12 @@ No checklist command runs `go install` or sets `GOPROXY=`. `make apidiff` uses `
 
 S1 enables S2, S3 and S4: none of them can adopt the shared construction path until T5c is done. Its readiness proof is `go test -race ./internal/provider/... ./internal/config/...` green, with every existing `registry_test.go` and `config_test.go` assertion unchanged.
 
-- [ ] T1: `provider.ParseModel` — **R2**. Budget: 30 min
+- [x] T1: `provider.ParseModel` — **R2**. Budget: 30 min
   - New `internal/provider/model.go: ParseModel`, with today's split-at-first-`/` rules and the exact three error texts.
   - Test first: `internal/provider/model_test.go: TestParseModel`. It is table-driven with rows `""`, `/`, `a/`, `/b`, `anthropic/claude-sonnet-4-20250514/extra`, `edenai/openai/gpt-4o` and `ollama/llama3`. It asserts the exact error string or the provider/model pair; expected values are the probe outputs above.
   - Verify: `go test -race ./internal/provider/...`; `golangci-lint run ./internal/provider/...`.
 
-- [ ] T2: descriptor table; `Supported` and `New` read it — **R1**. Budget: 30 min
+- [x] T2: descriptor table; `Supported` and `New` read it — **R1**. Budget: 30 min
   - New `internal/provider/descriptors.go`: `AuthKind`, `Resolved`, `descriptor`, `descriptors` (message order), `lookup`, `APIKeyEnvVar`, `unsupportedProviderError`. Row constructors are lifted from the `New` switch (`internal/provider/registry.go:31-106`), and the openrouter row calls `NewOpenRouterProvider`.
   - Switch `internal/provider/registry.go: Supported` to `lookup`.
   - Rewrite `internal/provider/registry.go: New` as a thin wrapper: on a lookup miss, return `unsupportedProviderError`; otherwise call the row constructor with `Resolved{Name, APIKey: apiKey, BaseURL: baseURL}`, putting `apiKey` in `Region` for the region kind. This keeps `TestNew_Bedrock` (`internal/provider/registry_test.go:153-163`).
@@ -165,12 +165,12 @@ S1 enables S2, S3 and S4: none of them can adopt the shared construction path un
   - Existing tests must pass unchanged: `go test -race -run 'TestNew|TestSupported' ./internal/provider`.
   - Verify: `go test -race ./internal/provider/...`; `golangci-lint run ./internal/provider/...`.
 
-- [ ] T3: `config.APIKeyEnvVar` reads the table — **R1**. Budget: 30 min
+- [x] T3: `config.APIKeyEnvVar` reads the table — **R1**. Budget: 30 min
   - Switch `internal/config/config.go: APIKeyEnvVar` (`internal/config/config.go:78-83`) to `return provider.APIKeyEnvVar(providerName)`. `ResolveAPIKey` (`internal/config/config.go:87-88`) is unchanged.
   - Test first: none new. The existing `internal/config/config_test.go:242-331` assertions are the contract and must pass unchanged: `go test -race -run 'TestAPIKeyEnvVar|TestResolveAPIKey' ./internal/config`.
   - Verify: `go test -race ./internal/config/... ./internal/provider/...`; `golangci-lint run ./internal/config/... ./internal/provider/...`.
 
-- [ ] T4: remove the hand-kept lists — **R1, R12**. Budget: 30 min
+- [x] T4: remove the hand-kept lists — **R1, R12**. Budget: 30 min
   - Depends on reads:
     - `internal/provider/registry.go:25` `Supported` reads `supportedProviders`; switched to `lookup` in T2, so this task runs after T2.
     - `internal/config/config.go:79` `APIKeyEnvVar` reads `knownAPIKeyEnvVars`; switched in T3, so this task runs after T3.
@@ -180,8 +180,8 @@ S1 enables S2, S3 and S4: none of them can adopt the shared construction path un
   - Acceptance check: `rg -n '"(anthropic|atlascloud|cheaperinference|litellm|openai|ollama|opencode|google|minimax|bedrock|openrouter|edenai|runcrate|standardcompute)"' --glob '*.go' --glob '!*_test.go'` lists provider names only in `internal/provider/descriptors.go`, plus the provider-specific uses that S2–S4 remove (`pkg/runner/run.go:395`, `pkg/runner/run.go:403`, `pkg/runner/run.go:410`, `internal/tool/tool.go:226`, `internal/tool/tool.go:235`, `internal/tool/tool.go:244`, `cmd/gc.go:135`, `cmd/gc.go:143`) and the SigV4 service name in `internal/provider/bedrock.go:343`. Re-run after T6, T10a and T12a; then only the table and the SigV4 service name remain.
   - Verify: `go test -race ./internal/provider/... ./internal/config/...`; `golangci-lint run ./internal/provider/... ./internal/config/...`.
 
-- [ ] T5: `provider.Open` (parent; split below) — **R3, R4, R5, R7 (provider part), R12**
-  - [ ] T5a: `Setup`, `Settings`, resolution and the seam — **R3**. Budget: 30 min
+- [x] T5: `provider.Open` (parent; split below) — **R3, R4, R5, R7 (provider part), R12**
+  - [x] T5a: `Setup`, `Settings`, resolution and the seam — **R3**. Budget: 30 min
     - New `internal/provider/open.go`: `Settings`, `Setup` and `Open`, covering steps 1–3 and 5 of the order above, without error kinds beyond a plain error placeholder or the retry wrap. Nil `Settings` acts as all-empty.
     - Add `var _ provider.Settings = (*GlobalConfig)(nil)` in `internal/config/config.go`.
     - Test first: `internal/provider/open_test.go`, using a map-backed `fakeSettings` and a recording seam that stores the `Resolved` it receives.
@@ -194,7 +194,7 @@ S1 enables S2, S3 and S4: none of them can adopt the shared construction path un
       - `TestOpen_SeamReceivesResolvedForEveryProvider`: one row per table name, including openrouter and bedrock.
     - Test first: `internal/provider/open_config_test.go` (`package provider_test`). `TestOpen_EnvOverConfigWithGlobalConfig` uses a real `*config.GlobalConfig` and `t.Setenv` to cover each step: env, then config, then empty, for key, base URL, region (`AWS_REGION` → `AWS_DEFAULT_REGION` → `AXE_BEDROCK_REGION` → config) and the three `AXE_OPENROUTER_*` values. It includes an env var set to `""` falling through to config, and a config entry with an empty field resolving to `""`.
     - Verify: `go test -race ./internal/provider/... ./internal/config/...`; `golangci-lint run ./internal/provider/... ./internal/config/...`.
-  - [ ] T5b: two error kinds, shared text, Bedrock guidance — **R4, R7**. Budget: 30 min
+  - [x] T5b: two error kinds, shared text, Bedrock guidance — **R4, R7**. Budget: 30 min
     - In `internal/provider/open.go`, add `SetupConfigError`, `SetupConstructError` (`Error`, `Unwrap`, `SafeMessage`), the missing-key and missing-region checks (step 4) with the exact R4 texts using `APIKeyEnvVar`, the unknown-provider construct error (step 2), and guidance from the row's `diagnose` on descriptor-constructor errors.
     - Test first in `internal/provider/open_test.go`:
       - `TestOpen_ErrorKinds` (table) asserts `errors.As` kind and exact `Error()` text. Rows:
@@ -211,7 +211,7 @@ S1 enables S2, S3 and S4: none of them can adopt the shared construction path un
         - missing profile (`AWS_PROFILE=nonexistent`, credentials file present without that profile): `Error()` contains the guidance and `profile "nonexistent" not found or missing credentials` exactly once (`strings.Count` == 1); `SafeMessage()` contains it once too.
         - invalid region (`us_east_1`): `Error()` equals `invalid Bedrock region: use a single lowercase DNS label`, not doubled.
     - Verify: `go test -race ./internal/provider/...`; `golangci-lint run ./internal/provider/...`.
-  - [ ] T5c: retry always wraps; anchor — **R5, R12**. Budget: 30 min
+  - [x] T5c: retry always wraps; anchor — **R5, R12**. Budget: 30 min
     - In `internal/provider/open.go: Open`, step 6 returns `NewRetry(p, s.Retry)`.
     - Add `// @anchor:provider:entry Build every path's provider from one model string, credential lookup and retry policy.` on `Open`.
     - Test first in `internal/provider/open_test.go`:
