@@ -2,6 +2,10 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -181,4 +185,146 @@ func TestOpen_ReturnsModelName(t *testing.T) {
 	if err != nil || model != "openai/gpt-4o" {
 		t.Fatalf("Open() model, err = %q, %v; want %q, nil", model, err, "openai/gpt-4o")
 	}
+}
+
+const unsupportedSuffix = ": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute"
+
+func TestOpen_ErrorKinds(t *testing.T) {
+	seamErr := errors.New("seam failed")
+	failingSeam := func(Resolved) (Provider, error) { return nil, seamErr }
+	tests := []struct {
+		name           string
+		setup          Setup
+		wantConfig     bool
+		wantText       string
+		wantNoGuidance bool
+	}{
+		{name: "malformed slash", setup: Setup{Model: "/"}, wantConfig: true, wantText: `invalid model format "/": empty provider`},
+		{name: "malformed empty model name", setup: Setup{Model: "a/"}, wantConfig: true, wantText: `invalid model format "a/": empty model name`},
+		{name: "malformed empty", setup: Setup{Model: ""}, wantConfig: true, wantText: `invalid model format "": expected provider/model-name`},
+		{name: "anthropic no key", setup: Setup{Model: "anthropic/m", Settings: fakeSettings{}}, wantConfig: true, wantText: `API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)`},
+		{name: "cheaperinference no key", setup: Setup{Model: "cheaperinference/m"}, wantConfig: true, wantText: `API key for provider "cheaperinference" is not configured (set CHEAPER_INFERENCE_API_KEY or add to config.toml)`},
+		{name: "bedrock no region with decoy key", setup: Setup{Model: "bedrock/m", Settings: fakeSettings{"key:bedrock": "decoy"}, APIKey: "decoy"}, wantConfig: true, wantText: `region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)`},
+		{name: "groq no key", setup: Setup{Model: "groq/m"}, wantText: `unsupported provider "groq"` + unsupportedSuffix},
+		{name: "mixed case Anthropic", setup: Setup{Model: "Anthropic/m", Settings: fakeSettings{"key:Anthropic": "k"}}, wantText: `unsupported provider "Anthropic"` + unsupportedSuffix},
+		{name: "seam error", setup: Setup{Model: "bedrock/m", Settings: fakeSettings{"region:bedrock": "us-east-1"}, Construct: failingSeam}, wantText: "seam failed", wantNoGuidance: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _, err := Open(tt.setup)
+			if p != nil || err == nil {
+				t.Fatalf("Open() = %v, %v; want nil provider and an error", p, err)
+			}
+			if err.Error() != tt.wantText {
+				t.Errorf("Error() = %q, want %q", err.Error(), tt.wantText)
+			}
+			var cfgErr *SetupConfigError
+			var conErr *SetupConstructError
+			if tt.wantConfig {
+				if !errors.As(err, &cfgErr) || errors.As(err, &conErr) {
+					t.Fatalf("error %T is not only a *SetupConfigError", err)
+				}
+				return
+			}
+			if !errors.As(err, &conErr) || errors.As(err, &cfgErr) {
+				t.Fatalf("error %T is not only a *SetupConstructError", err)
+			}
+			if tt.wantNoGuidance && (conErr.Guidance != "" || conErr.Prefix != "" || !errors.Is(err, seamErr)) {
+				t.Errorf("seam error annotated: %+v", conErr)
+			}
+		})
+	}
+}
+
+func TestOpen_SeamNotCalledOnConfigError(t *testing.T) {
+	models := []Setup{
+		{Model: "/"},
+		{Model: "a/"},
+		{Model: ""},
+		{Model: "anthropic/m"},
+		{Model: "bedrock/m", APIKey: "decoy", Settings: fakeSettings{"key:bedrock": "decoy"}},
+	}
+	for _, s := range models {
+		t.Run(s.Model, func(t *testing.T) {
+			s.Construct = func(Resolved) (Provider, error) {
+				t.Fatalf("seam called for config error on %q", s.Model)
+				return nil, nil
+			}
+			var cfgErr *SetupConfigError
+			if _, _, err := Open(s); !errors.As(err, &cfgErr) {
+				t.Fatalf("Open(%q) error = %v, want *SetupConfigError", s.Model, err)
+			}
+		})
+	}
+}
+
+func TestOpen_BedrockGuidance(t *testing.T) {
+	const guidance = "if AWS_SHARED_CREDENTIALS_FILE is set, correct or unset it"
+	const profileMsg = `profile "nonexistent" not found or missing credentials`
+	clearAWS := func(t *testing.T) string {
+		t.Helper()
+		for _, k := range []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"} {
+			t.Setenv(k, "")
+		}
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("AWS_REGION", "us-west-2")
+		return home
+	}
+	openBedrock := func(t *testing.T, region string) *SetupConstructError {
+		t.Helper()
+		_, _, err := Open(Setup{Model: "bedrock/m", Settings: fakeSettings{"region:bedrock": region}})
+		var ce *SetupConstructError
+		if !errors.As(err, &ce) {
+			t.Fatalf("Open() error = %v, want *SetupConstructError", err)
+		}
+		return ce
+	}
+
+	t.Run("missing credentials file", func(t *testing.T) {
+		home := clearAWS(t)
+		path := filepath.Join(home, "missing-creds-file")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", path)
+
+		ce := openBedrock(t, "us-west-2")
+
+		if msg := ce.Error(); !strings.Contains(msg, guidance) || !strings.Contains(msg, path) {
+			t.Errorf("Error() = %q, want guidance and path %q", msg, path)
+		}
+		if !errors.Is(ce, os.ErrNotExist) {
+			t.Errorf("errors.Is(err, os.ErrNotExist) = false, want true")
+		}
+		if safe := ce.SafeMessage(); strings.Contains(safe, path) || strings.Contains(safe, filepath.Base(path)) || !strings.Contains(safe, guidance) {
+			t.Errorf("SafeMessage() = %q, want guidance without the file path or name", safe)
+		}
+	})
+
+	t.Run("missing profile", func(t *testing.T) {
+		home := clearAWS(t)
+		path := filepath.Join(home, "creds")
+		if err := os.WriteFile(path, []byte("[default]\naws_access_key_id = a\naws_secret_access_key = b\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", path)
+		t.Setenv("AWS_PROFILE", "nonexistent")
+
+		ce := openBedrock(t, "us-west-2")
+
+		if msg := ce.Error(); !strings.Contains(msg, guidance) || strings.Count(msg, profileMsg) != 1 {
+			t.Errorf("Error() = %q, want guidance and %q exactly once", msg, profileMsg)
+		}
+		if safe := ce.SafeMessage(); strings.Count(safe, profileMsg) != 1 {
+			t.Errorf("SafeMessage() = %q, want %q exactly once", safe, profileMsg)
+		}
+	})
+
+	t.Run("invalid region", func(t *testing.T) {
+		clearAWS(t)
+
+		ce := openBedrock(t, "us_east_1")
+
+		if want := "invalid Bedrock region: use a single lowercase DNS label"; ce.Error() != want {
+			t.Errorf("Error() = %q, want %q", ce.Error(), want)
+		}
+	})
 }

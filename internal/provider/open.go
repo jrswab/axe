@@ -1,5 +1,7 @@
 package provider
 
+import "fmt"
+
 // Settings resolves per-provider values from the environment and config file.
 // *config.GlobalConfig satisfies it. A nil Settings resolves every value to "".
 type Settings interface {
@@ -40,11 +42,11 @@ func (emptySettings) ResolveCategories(string) string { return "" }
 func Open(s Setup) (Provider, string, error) {
 	name, model, err := ParseModel(s.Model)
 	if err != nil {
-		return nil, "", err
+		return nil, "", &SetupConfigError{Msg: err.Error(), Err: err}
 	}
 	d, ok := lookup(name)
 	if !ok {
-		return nil, "", unsupportedProviderError(name)
+		return nil, "", &SetupConstructError{Err: unsupportedProviderError(name)}
 	}
 
 	settings := s.Settings
@@ -69,13 +71,70 @@ func Open(s Setup) (Provider, string, error) {
 		}
 	}
 
-	construct := d.construct
+	switch {
+	case d.auth == AuthKey && r.APIKey == "":
+		return nil, "", &SetupConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", name, APIKeyEnvVar(name))}
+	case d.auth == AuthRegion && r.Region == "":
+		return nil, "", &SetupConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", name)}
+	}
+
+	construct, annotate := d.construct, true
 	if s.Construct != nil {
-		construct = s.Construct
+		// Seam errors pass through unannotated.
+		construct, annotate = s.Construct, false
 	}
 	p, err := construct(r)
 	if err != nil {
-		return nil, "", err
+		ce := &SetupConstructError{Err: err}
+		if annotate && d.diagnose != nil {
+			ce.Guidance = d.diagnose(err)
+		}
+		if annotate && d.prefix != nil {
+			ce.Prefix = d.prefix(err)
+		}
+		return nil, "", ce
 	}
 	return p, model, nil
+}
+
+// SetupConfigError reports a setup problem the user fixes in configuration:
+// a malformed model, a missing API key or a missing region.
+type SetupConfigError struct {
+	Msg string
+	Err error
+}
+
+func (e *SetupConfigError) Error() string { return e.Msg }
+
+// Unwrap returns the underlying cause, if any.
+func (e *SetupConfigError) Unwrap() error { return e.Err }
+
+// SetupConstructError reports an unknown provider or a constructor failure.
+// Guidance is path-free setup text for Nested results; Prefix is the generic
+// guidance printed before the underlying error on the main and gc paths.
+type SetupConstructError struct {
+	Err      error
+	Guidance string
+	Prefix   string
+}
+
+// Error returns Prefix and the underlying error, or the underlying error alone
+// when there is no prefix or the prefix repeats it.
+func (e *SetupConstructError) Error() string {
+	msg := e.Err.Error()
+	if e.Prefix != "" && e.Prefix != msg {
+		return e.Prefix + ": " + msg
+	}
+	return msg
+}
+
+// Unwrap returns the underlying constructor error.
+func (e *SetupConstructError) Unwrap() error { return e.Err }
+
+// SafeMessage returns text free of local credential-file details for Nested results.
+func (e *SetupConstructError) SafeMessage() string {
+	if e.Guidance != "" {
+		return e.Guidance
+	}
+	return e.Err.Error()
 }
