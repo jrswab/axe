@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — moves the main execution engine into a new package (`internal/agentrun`) behind the public `runner.Run` contract (external contract, concurrency); fast-lane conditions fail.
-- Current phase: `implement`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
@@ -49,8 +49,8 @@
 - T18: `unchecked`
 - T19: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Planning review of 002 checklist
-- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-29T17:50:56.504081+00:00
+- Next safe action: Implement T1
+- Last completed phase/task/gate and timestamp: planning review checklist r2, 2026-11-29T18:04:20.853572+00:00
 
 ## Gate evidence
 
@@ -155,8 +155,51 @@ Checklist written (T1-T19, 27 boxes) at fcac002. spec-lint exit 0 on spec and ch
 
 - Next action: Planning review of 002 checklist
 
+### planning review checklist r1
+
+- Gate: planning review checklist r1
+- Commands/results:
+Planning review round 1 (checklist, d0730bc): CHANGES REQUESTED. Blockers: T8b RED/concurrency test missing; test-helper landing schedule (lint between tasks); edge rows live-stdin-error and mid-stream-text-on-stdout lack tests. Nits 1-9 (T19 gate wording, D11 line 14/555, T6a-before-T6b, max-turns in T2 vs T8a, cancelled adapter test, T4 Failure recovery, prepare cleanup on failure, CallRecord wording, runState fields with first use). Cap snapshot: Planning shared failing rounds 2 (spec r1, checklist r1); fix dispatched to checklist agent; next is round 3 (last).
+- HEAD commit SHA: `d0730bcda01e58a7f36d4b0b95fdd9ffd0fa933b`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Checklist fixes, then planning review round 2 of checklist (shared round 3)
+
+### planning review checklist r2
+
+- Gate: planning review checklist r2
+- Commands/results:
+Planning review round 2 (checklist, 544e952; shared round 3): APPROVED WITH NITS; all round-1 findings resolved. Nits applied by orchestrator: T2 ParamsOutput copy keeps original constructor (run_test.go:157-163) so capturingProvider has a caller; T4 unreachable 'dry run failed' branch dropped; TestRun_ParallelCallsOverlap bound 3s -> 10s. spec-lint exit 0. Cap snapshot: Planning shared failing rounds 2 of 3; unresolved none. Phase 3 begins. Decision D-AG4: per-task reviews batched per slice (S1 T1-T4, S2 T5-T11, S3 T12-T17, S4 T18-T19) with full coverage, as in 001 D1; report pending.
+- HEAD commit SHA: `544e952c0448c6e589fd5df2e82b4463f021165e`
+- Relevant work: `uncommitted` — stash ref `a33c599d1be531c62336088e327ff2fcf46a8447` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_002_checkpoint.md
+ M docs/plans/054_agent_run_002_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Planning review of 002 checklist
+- Next action: Implement T1
