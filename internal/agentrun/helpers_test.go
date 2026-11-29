@@ -221,3 +221,23 @@ func hookTestToolResult(t *testing.T, mock *testutil.MockLLMServer) provider.Too
 	}
 	return provider.ToolResult{CallID: blocks[0].CallID, Content: blocks[0].Content, IsError: *blocks[0].IsError}
 }
+
+// helper: set up a temp XDG config dir with an agents/ subdirectory
+func setupToolTestAgentsDir(t *testing.T) string {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmpDir)
+	agentsDir := filepath.Join(tmpDir, "axe", "agents")
+	if err := os.MkdirAll(agentsDir, 0755); err != nil {
+		t.Fatalf("failed to create agents dir: %v", err)
+	}
+	return agentsDir
+}
+
+func writeToolTestAgent(t *testing.T, agentsDir, name, content string) {
+	t.Helper()
+	path := filepath.Join(agentsDir, name+".toml")
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatalf("failed to write agent file: %v", err)
+	}
+}

@@ -1,4 +1,4 @@
-package tool
+package agentrun
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/tool"
 )
 
 // unsetEnv clears key for the test and restores it afterwards.
@@ -100,11 +101,11 @@ func runHelper(t *testing.T, model string, globalCfg *config.GlobalConfig) provi
 	t.Helper()
 	agentsDir := setupToolTestAgentsDir(t)
 	writeToolTestAgent(t, agentsDir, "helper", "name = \"helper\"\nmodel = \""+model+"\"\n")
-	return ExecuteCallAgent(context.Background(), provider.ToolCall{
+	return CallAgent(context.Background(), provider.ToolCall{
 		ID:        "call-1",
-		Name:      CallAgentToolName,
+		Name:      tool.CallAgentToolName,
 		Arguments: map[string]string{"agent": "helper", "task": "say hello"},
-	}, ExecuteOptions{
+	}, Parent{
 		AllowedAgents: []string{"helper"},
 		MaxDepth:      3,
 		GlobalConfig:  globalCfg,
@@ -138,7 +139,7 @@ func TestExecuteCallAgent_ConfigFileFallback(t *testing.T) {
 			result := runHelper(t, "anthropic/claude-test", globalCfg)
 
 			if result.IsError {
-				t.Fatalf("ExecuteCallAgent() error = %s", result.Content)
+				t.Fatalf("CallAgent() error = %s", result.Content)
 			}
 			if got := rec.first(t).Get("X-Api-Key"); got != tc.wantKey {
 				t.Errorf("x-api-key = %q, want %q", got, tc.wantKey)
@@ -165,7 +166,7 @@ func TestExecuteCallAgent_OllamaNoKey(t *testing.T) {
 			result := runHelper(t, "ollama/llama3", tc.globalCfg)
 
 			if result.IsError {
-				t.Fatalf("ExecuteCallAgent() error = %s", result.Content)
+				t.Fatalf("CallAgent() error = %s", result.Content)
 			}
 			if result.Content != "done" {
 				t.Errorf("Content = %q, want %q", result.Content, "done")
@@ -185,7 +186,7 @@ func TestExecuteCallAgent_NilGlobalConfigEnvOnly(t *testing.T) {
 		result := runHelper(t, "anthropic/claude-test", nil)
 
 		if result.IsError {
-			t.Fatalf("ExecuteCallAgent() error = %s", result.Content)
+			t.Fatalf("CallAgent() error = %s", result.Content)
 		}
 		if got := rec.first(t).Get("X-Api-Key"); got != "env-key" {
 			t.Errorf("x-api-key = %q, want %q", got, "env-key")
@@ -246,7 +247,7 @@ func TestExecuteCallAgent_OpenRouterAttribution(t *testing.T) {
 			result := runHelper(t, "openrouter/openai/gpt-4o", globalCfg)
 
 			if result.IsError {
-				t.Fatalf("ExecuteCallAgent() error = %s", result.Content)
+				t.Fatalf("CallAgent() error = %s", result.Content)
 			}
 			h := rec.first(t)
 			if got := h.Get("HTTP-Referer"); got != tc.wantReferer {
@@ -354,11 +355,11 @@ func TestExecuteCallAgent_NestedRetry(t *testing.T) {
 
 			agentsDir := setupToolTestAgentsDir(t)
 			writeToolTestAgent(t, agentsDir, "helper", "name = \"helper\"\nmodel = \"anthropic/claude-test\"\n"+tc.retry)
-			result := ExecuteCallAgent(context.Background(), provider.ToolCall{
+			result := CallAgent(context.Background(), provider.ToolCall{
 				ID:        "call-1",
-				Name:      CallAgentToolName,
+				Name:      tool.CallAgentToolName,
 				Arguments: map[string]string{"agent": "helper", "task": "say hello"},
-			}, ExecuteOptions{AllowedAgents: []string{"helper"}, MaxDepth: 3})
+			}, Parent{AllowedAgents: []string{"helper"}, MaxDepth: 3})
 
 			mu.Lock()
 			got := requests
