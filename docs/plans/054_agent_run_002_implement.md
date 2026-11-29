@@ -168,7 +168,7 @@ Lint probe (evidence for blocker B1): a scratch copy of HEAD (`git archive`) wit
 
 S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps and the adapter's mapping functions. Readiness proof: after T4, `go test -race ./internal/agentrun/... ./pkg/runner/...` passes and every dry run goes through `agentrun.Plan`.
 
-- [ ] T1: seed-message rule set in `agentrun`; `validateMessages` delegates — **R2 (D2), R1**. Budget: 30 min
+- [x] T1: seed-message rule set in `agentrun`; `validateMessages` delegates — **R2 (D2), R1**. Budget: 30 min
   - New `internal/agentrun/messages.go`:
     - `ValidateMessages(msgs []provider.Message) error` carries the rules and the eight message texts verbatim from `pkg/runner/messages.go:19-65`. Each failure is a plain `error` whose `Error()` is today's `Msg`.
     - `validRole(role string) bool` is a `switch`, so there is no package `var`.
@@ -179,7 +179,7 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
   - Existing tests must pass unchanged (zero diff in `pkg/runner/messages_test.go`): `go test -race -run 'TestValidateMessages|TestRun_PreBuiltMessages_InvalidRole|TestRun_PreBuiltMessages_DanglingCallID' ./pkg/runner`.
   - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
-- [ ] T2: `Spec`, `DryRunInfo`, `Failure`, `prepare` and `Plan` — **R1, R2, R3**. Budget: 30 min
+- [x] T2: `Spec`, `DryRunInfo`, `Failure`, `prepare` and `Plan` — **R1, R2, R3**. Budget: 30 min
   - New `internal/agentrun/spec.go` with the types fixed above. The hook and observer types are declared here because `Spec` references them; they get no behaviour until T10.
   - New `internal/agentrun/prepare.go: prepare(spec Spec) (*prepared, *Failure)`. It runs steps 1–3 and 5–8 of the spec's "Codebase today" list in today's order, with today's `Msg`/`Err` pairs (`pkg/runner/run.go:79-327`, without the artifact block at `pkg/runner/run.go:157-223`). T7b adds the artifact step.
     - `Spec.Stdin` nil reads `resolve.Stdin()`. Stdin is read only when `len(spec.Messages) == 0`.
@@ -206,7 +206,7 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
       - expected: success; the cache directory stays empty; the recorder count stays 0.
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T3: R2 explicit/omitted adapter tests (characterization, test-only) — **R2**. Budget: 30 min
+- [x] T3: R2 explicit/omitted adapter tests (characterization, test-only) — **R2**. Budget: 30 min
   - New `pkg/runner/options_mapping_test.go`. Every test goes through public `Run`. Live rows use `testutil.NewMockLLMServer` with Anthropic responses and `AXE_ANTHROPIC_BASE_URL`, and read `mock.Requests[i].Body`. Explicit and omitted values are separate table rows:
     - `TestOptionsMapping_Tools`, TOML `tools = ["read_file"]`:
       - nil → the body contains `"read_file"`;
@@ -248,7 +248,7 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
     | `Setup.Construct` | — | T19 audit: `rg -n 'Construct' pkg/runner/run.go` shows only `specFromOptions` passing the `run` parameter, and `Run` passes nil |
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T4: the adapter's dry-run path goes through `Plan` — **R2, R3**. Budget: 30 min
+- [x] T4: the adapter's dry-run path goes through `Plan` — **R2, R3**. Budget: 30 min
   - In `pkg/runner/run.go`, add the adapter functions `specFromOptions`, `hookFromOptions`, `observerFromOptions`, `dryRunInfoFromPlan` and `failureError`:
     - `specFromOptions` follows the R2 table. `StreamWriter` is `Stdout` (nil → `os.Stdout`) only when `JSON` is false. `Messages` comes from `toProviderMessages(opts.Messages)`. `MCPServers` comes from `mcpServerConfigs(opts.MCPServers)`, which clones the header maps.
     - `failureError(f *agentrun.Failure) error` maps `CauseConfig` → `&ConfigError{Msg, Err}` and `CauseRuntime` or `CauseCancelled` → `&RuntimeError{Msg, Err}`. It is only called with a non-nil `f` and always returns one of those concrete pointers, unwrapped. T11 adds the provider-call branch.
