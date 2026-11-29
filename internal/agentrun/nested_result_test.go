@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
 	"github.com/jrswab/axe/internal/tool"
@@ -563,5 +565,231 @@ func TestCallAgent_ToolCallsWithoutToolsCountAsDone(t *testing.T) {
 	}
 	if _, ok := body["tools"]; ok {
 		t.Errorf("request body has a \"tools\" key, want none: %s", mock.Requests[0].Body)
+	}
+}
+
+// TestCallAgent_MemoryWarnings pins the nested memory warnings: printed only
+// under --verbose (probes 14-15).
+func TestCallAgent_MemoryWarnings(t *testing.T) {
+	tests := []struct {
+		name      string
+		dirPath   bool
+		maxOne    bool
+		verbose   bool
+		wantLines func(dir string) []string
+	}{
+		{
+			name:      "memory path is a directory, verbose off",
+			dirPath:   true,
+			wantLines: func(string) []string { return nil },
+		},
+		{
+			name:    "memory path is a directory, verbose on",
+			dirPath: true,
+			verbose: true,
+			wantLines: func(dir string) []string {
+				return []string{
+					`[sub-agent] Warning: failed to load memory for "h": read ` + dir + `: is a directory`,
+					`[sub-agent] Warning: failed to count memory entries for "h": read ` + dir + `: is a directory`,
+					`[sub-agent] Warning: failed to save memory for "h": failed to open memory file: open ` + dir + `: is a directory`,
+				}
+			},
+		},
+		{
+			name:    "max_entries reached, verbose on",
+			maxOne:  true,
+			verbose: true,
+			wantLines: func(string) []string {
+				return []string{`[sub-agent] Warning: agent "h" memory has 1 entries (max_entries: 1). Run 'axe gc h' to trim.`}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			dataHome := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", dataHome)
+			memDir := t.TempDir()
+			memTOML := "[memory]\nenabled = true\n"
+			if tc.dirPath {
+				memTOML += fmt.Sprintf("path = %q\n", memDir)
+			}
+			if tc.maxOne {
+				memTOML += "max_entries = 1\n"
+				if err := memory.AppendEntry(filepath.Join(dataHome, "axe", "memory", "h.md"), "Task: earlier", "earlier"); err != nil {
+					t.Fatalf("seed memory: %v", err)
+				}
+			}
+			writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+memTOML)
+			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{testutil.AnthropicResponse("ok")})
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+			var stderr bytes.Buffer
+
+			result := CallAgent(context.Background(), nestedCall("h"), Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+				Verbose:       tc.verbose,
+				Stderr:        &stderr,
+			})
+
+			if result.IsError || result.Content != "ok" {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "ok")
+			}
+			if !tc.verbose {
+				if stderr.Len() != 0 {
+					t.Errorf("stderr = %q, want empty", stderr.String())
+				}
+				return
+			}
+			var got []string
+			for _, line := range strings.Split(stderr.String(), "\n") {
+				if strings.Contains(line, "Warning:") {
+					got = append(got, line)
+				}
+			}
+			want := tc.wantLines(memDir)
+			if strings.Join(got, "\n") != strings.Join(want, "\n") {
+				t.Errorf("warning lines = %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// TestCallAgent_OwnCeilingsIgnored pins that a sub-agent's own max_depth and
+// budget do not apply to its nested run (R4).
+func TestCallAgent_OwnCeilingsIgnored(t *testing.T) {
+	tests := []struct {
+		name         string
+		toml         string
+		responses    []testutil.MockLLMResponse
+		wantContent  string
+		wantRequests int
+		wantCallTool bool
+	}{
+		{
+			name:         "own max_depth",
+			toml:         "sub_agents = [\"g\"]\n[sub_agents_config]\nmax_depth = 1\n",
+			responses:    []testutil.MockLLMResponse{testutil.AnthropicResponse("ok")},
+			wantContent:  "ok",
+			wantRequests: 1,
+			wantCallTool: true,
+		},
+		{
+			name: "own budget",
+			toml: "tools = [\"read_file\"]\n[budget]\nmax_tokens = 1\n",
+			responses: []testutil.MockLLMResponse{
+				testutil.AnthropicToolUseResponse("reading", []testutil.MockToolCall{
+					{ID: "rf1", Name: "read_file", Input: map[string]string{"path": "x.txt"}},
+				}),
+				testutil.AnthropicResponse("final"),
+			},
+			wantContent:  "final",
+			wantRequests: 2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+tc.toml)
+			writeToolTestAgent(t, agentsDir, "g", "name = \"g\"\n"+nestedResultModel)
+			mock := testutil.NewMockLLMServer(t, tc.responses)
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+			result := CallAgent(context.Background(), nestedCall("h"), Parent{
+				AllowedAgents: []string{"h"},
+				Depth:         0,
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+			})
+
+			if result.IsError || result.Content != tc.wantContent {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, tc.wantContent)
+			}
+			if got := mock.RequestCount(); got != tc.wantRequests {
+				t.Fatalf("LLM requests = %d, want %d", got, tc.wantRequests)
+			}
+			if tc.wantCallTool {
+				var body struct {
+					Tools []struct {
+						Name string `json:"name"`
+					} `json:"tools"`
+				}
+				if err := json.Unmarshal([]byte(mock.Requests[0].Body), &body); err != nil {
+					t.Fatalf("decode request body: %v", err)
+				}
+				offered := false
+				for _, tl := range body.Tools {
+					if tl.Name == tool.CallAgentToolName {
+						offered = true
+					}
+				}
+				if !offered {
+					t.Errorf("nested request tools = %+v, want %q offered", body.Tools, tool.CallAgentToolName)
+				}
+			}
+		})
+	}
+}
+
+// TestCallAgent_ZeroTimeoutUsesParentContext pins that Parent.Timeout 0 sets
+// no deadline of its own: the parent context alone bounds the nested run.
+func TestCallAgent_ZeroTimeoutUsesParentContext(t *testing.T) {
+	tests := []struct {
+		name           string
+		parentDeadline time.Duration
+		serverDelay    time.Duration
+		wantError      bool
+	}{
+		{name: "parent deadline ends the run", parentDeadline: 300 * time.Millisecond, serverDelay: 1500 * time.Millisecond, wantError: true},
+		{name: "no parent deadline waits for the server", serverDelay: 1200 * time.Millisecond},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(tc.serverDelay):
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, testutil.AnthropicResponse("slow ok").Body)
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+
+			ctx := context.Background()
+			if tc.parentDeadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.parentDeadline)
+				defer cancel()
+			}
+			start := time.Now()
+			result := CallAgent(ctx, nestedCall("h"), Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				Timeout:       0,
+				GlobalConfig:  &config.GlobalConfig{},
+			})
+			elapsed := time.Since(start)
+
+			if tc.wantError {
+				if !result.IsError || !strings.Contains(result.Content, "context deadline exceeded") {
+					t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped context deadline exceeded failure", result.IsError, result.Content)
+				}
+				if elapsed >= 3*time.Second {
+					t.Errorf("elapsed = %v, want under 3s", elapsed)
+				}
+				return
+			}
+			if result.IsError || result.Content != "slow ok" {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "slow ok")
+			}
+		})
 	}
 }
