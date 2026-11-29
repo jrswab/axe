@@ -55,9 +55,16 @@
 
 ### Decision ledger
 
+Current decisions (details in the gate entries below; report `pending` until the run-end PR body): D-AG7 MCP classification type-first with today's text fallback, exit codes unchanged (COMPATIBILITY.md:15); D-AG8 negative MaxTokens top-level unchanged, P3 stays parked; D-AG9 two comment-only edits in internal/tool/tool_test.go allowed; D-AG10 duplicated verbose `[sub-agent] failed` line kept until 005; D-AG11 new pkg/runner/negative_max_tokens_test.go allowed (addition only); D-AG12 reviews batched per slice.
+
 Bootstrap (B003): `none`. Tool mapping as in 001/002.
 
 ### Cap-state summary
+
+Current snapshot (supersedes the bootstrap line below):
+Planning: shared failing rounds `2` of 3 (spec r1, checklist r1); spec approved r2, checklist approved r2; unresolved `none`.
+Code review per slice (all round 1): T1-T9 Spec APPROVED WITH NITS, Standards+Design APPROVED WITH NITS; T10-T11b Spec APPROVED, Standards APPROVED, Design APPROVED WITH NITS; T12-T13b Spec APPROVED, Standards APPROVED WITH NITS, Design APPROVED WITH NITS; T14-T15 covered by the milestone review.
+Milestone review 339fcd5..83ad725 round 1 (split: production, tests, records): records CHANGES REQUESTED (this summary and the decision list stale; gate for T14/T15 unrecorded) - fixed in the following commit; production and tests in flight. Incomplete counts `0`. Round-four eligibility `not applicable`.
 
 Bootstrap (B003): no review gate yet; blockers `none`; unreviewed `none`; incomplete `none`; next: write spec.
 Planning: shared failing rounds `0`; unresolved findings `none`; post-cap fixes/check `not applicable`.
@@ -245,7 +252,7 @@ Commits 91d9c5e (T10), 7975ff5 (T11a), a1f0088 (T11b). Refactors (no RED): all T
 - Gate: T12-T15
 - Commands/results:
 Commits 1ee8e1e (T12), cc46b8c (T13a), 96c0be5 (T13b), 6226f3d (T14), 4e145d8 (T15), c7b09ff (review comment nits).
-RED: T12 TestCallAgent_ResponseFormat (nested response_format absent) and TestRun_ConstructReachesNestedRuns (child requests 0); T13a TestCallAgent_ParallelToolCalls (call A saw b=false); T13b call_agent_test.go:696 max-turns wording; T14 meaningful by two local breaks (shared provider var; sequential nested dispatch) both failing, reverted.
+RED: T12 TestCallAgent_ResponseFormat (nested response_format absent) and TestRun_ConstructReachesNestedRuns (child requests 0); T13a TestCallAgent_ParallelToolCalls (call A saw b=false); T13b call_agent_test.go:695 (failure reported at :696) max-turns wording; T14 meaningful by two local breaks (shared provider var; sequential nested dispatch) both failing, reverted.
 Approved rewrites (T13b): internal/agentrun/call_agent_test.go:695 needle "sub-agent exceeded maximum conversation turns (2)" -> "failed - agent exceeded maximum conversation turns (2). You may retry or proceed without this result."; pkg/runner/max_turns_option_test.go:191 "sub-agent exceeded maximum conversation turns" -> "agent exceeded maximum conversation turns" (non-vacuous: matches old and new).
 CHANGELOG: three Fixed entries (response_format, parallel, max-turns wording). TAGS.md agentrun meaning adds "MCP connect-error classification" for the new agentrun:policy anchor (TAGS rule).
 Assertion ledger (R8, 27 moved tests, internal/tool -> internal/agentrun, same names): call_agent_open_test.go (renamed file) TestExecuteCallAgent_{ConfigFileFallback,OllamaNoKey,NilGlobalConfigEnvOnly,OpenRouterAttribution,SetupErrorText,NestedRetry}; call_agent_test.go TestExecuteCallAgent_{EmptyAgentName,EmptyTask,AgentNotAllowed,DepthLimitReached,AgentNotFound,Success,ParamsPresence,CacheChoicePerTurn,DynamicContextOutsideStaticPrefix,WithContext,WithoutContext,APIError,MaxTurnsConfigured,DepthLimitNoTools,Timeout,MemoryEnabled_LoadsIntoPrompt,MemoryEnabled_AppendsEntry,MemoryDisabled_NoFileCreated,MemoryEnabled_Error_NoEntryAppended,LocalDirPropagated}, TestDispatchToolCall_PassesArtifactContext (rule-4 runState harness). Only edits: tool. qualifier, Parent{, CallAgent( entry, failure-message prefix, two D-AG9 comments, and the approved MaxTurnsConfigured needle. Verified by the T1-T9 Spec review (function-by-function diff).
@@ -269,6 +276,6 @@ T16 non-gate audit at 4e145d8: R1 grep empty; internal/tool imports no agentrun;
 
 ## Limitations & blockers
 
-- Limitations: none yet.
+- Limitations: P3 (negative --max-tokens panic, kept by D-AG8) and P4 (nested skill-path text) parked. Follow-ups for 004 from the T12-T13b design review: nested parallel tool calls now multiply concurrency at every depth (unbounded goroutines and concurrent provider requests), and sibling runs check the shared budget before adding tokens, so overshoot grows with depth; concurrent verbose stderr writes race with a non-thread-safe Options.Stderr (pre-existing at the top level). spec-lint stale-citation drift on spec/checklist is expected (citations valid at base 339fcd5).
 - Blockers: none.
 - Next action: Milestone review and T16 completion gate
