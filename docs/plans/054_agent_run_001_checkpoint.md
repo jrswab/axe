@@ -35,10 +35,10 @@
 - T7: `checked`
 - T8: `checked`
 - T9: `checked`
-- T10: `unchecked`
-- T10b: `unchecked`
-- T10a: `unchecked`
-- T11: `unchecked`
+- T10: `checked`
+- T10b: `checked`
+- T10a: `checked`
+- T11: `checked`
 - T12: `unchecked`
 - T12b: `unchecked`
 - T12c: `unchecked`
@@ -47,8 +47,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: T10b
-- Last completed phase/task/gate and timestamp: S2 review round 1 (R201 Standards, R202 Spec, R203 Design), 2026-11-29T12:50:22.439402+00:00
+- Next safe action: T12b
+- Last completed phase/task/gate and timestamp: S3 review round 1 (R301 Standards, R302 Spec, R303 Design), 2026-11-29T12:57:34.563713+00:00
 
 ## Gate evidence
 
@@ -367,8 +367,29 @@ X104 S2: T6a 3e0920a, T6 1162f39 (RED TestRun_OpenRouterThroughSeam conn refused
 
 - Next action: T10b
 
+### S3 review round 1 (R301 Standards, R302 Spec, R303 Design)
+
+- Gate: S3 review round 1 (R301 Standards, R302 Spec, R303 Design)
+- Commands/results:
+X105 S3: T10b 060dd9a (characterization), T10a+T11 aa51ee4 (RED TestExecuteCallAgent_OpenRouterAttribution HTTP-Referer empty; lint-forced combine; parity go test -race -run TestBedrock_AWSRunParity ./pkg/runner ok; bedrock_parity_test.go unchanged). Gate G104 factory-gate test aa51ee4 exit 0. R301 Standards APPROVED WITH NITS; R302 Spec APPROVED WITH NITS (anchor kept+reworded instead of removed: accepted, R12 allows; tests landed as subtests of TestExecuteCallAgent_SetupErrorText: name drift accepted); R303 Design APPROVED WITH NITS (SafeMessage fail-open default for future providers: logged non-blocking, not changed — behaviour change outside 001). Combined PASS. Comment nits applied 2836b12 (vet, lint 0, go test -race ./internal/tool ok). Coverage note: 060dd9a (T10b, test-only) fell outside S2/S3 slice ranges due to concurrent commit order; covered by milestone review base..HEAD. T10-T11 checked.
+- HEAD commit SHA: `ae1e86eda163da9a8ca3317c79e4100ab3dc1e50`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T12b
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: T10b
+- Next action: T12b

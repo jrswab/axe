@@ -284,15 +284,15 @@ After T5c. Runs in parallel with S3 and S4. Touches only `pkg/runner`. Planned o
 
 After T5c. Runs in parallel with S2 and S4. Touches only `internal/tool`; the `pkg/runner` parity tests are used read-only for evidence. Nested `[retry]` stays parked (P-B2). Planned order: T10b → T10a → T11. T10b is test-only, so it lands first as a safety net.
 
-- [ ] T10: nested path uses `Open` (parent; split below) — **R9, R7 nested, R2 nested**
-  - [ ] T10b: nested characterization tests (test-only, before the switch) — **R9**. Budget: 30 min
+- [x] T10: nested path uses `Open` (parent; split below) — **R9, R7 nested, R2 nested**
+  - [x] T10b: nested characterization tests (test-only, before the switch) — **R9**. Budget: 30 min
     - Every test here passes before and after T10a. Record the passing run before T10a. In `internal/tool/call_agent_open_test.go`:
       - `TestExecuteCallAgent_ConfigFileFallback`: no env, and `GlobalConfig.Providers["anthropic"]` holds a key and an `httptest` base URL; the request reaches the server with that key. Separate rows: env set (env wins) and env empty (config applies).
       - `TestExecuteCallAgent_OllamaNoKey`: ollama with no key anywhere, and `AXE_OLLAMA_BASE_URL` pointing at an `httptest` Ollama server; it succeeds. Rows: populated empty `GlobalConfig`, and nil `GlobalConfig` (env-only resolution, no panic).
       - `TestExecuteCallAgent_NilGlobalConfigEnvOnly`: nil `GlobalConfig` with the env key and base URL succeeds without a panic. With no env, it gives the missing-key text.
     - No nested retry test is added (P-B2; spec R9 says no new pin).
     - Verify: `go test -race ./internal/tool/...`; `golangci-lint run ./internal/tool/...`.
-  - [ ] T10a: switch `ExecuteCallAgent` to `Open` — **R9, R7**. Budget: 30 min
+  - [x] T10a: switch `ExecuteCallAgent` to `Open` — **R9, R7**. Budget: 30 min
     - Test first, in `internal/tool/call_agent_open_test.go`:
       - RED: `TestExecuteCallAgent_OpenRouterAttribution`. An `httptest` OpenRouter server, with env-over-config rows for `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES` against `GlobalConfig.Providers["openrouter"]`. It fails before the switch, because sub-agents send no attribution today.
       - Characterization (pass before and after):
@@ -309,7 +309,7 @@ After T5c. Runs in parallel with S2 and S4. Touches only `internal/tool`; the `p
     - Bedrock evidence, from existing tests that stay unchanged: `pkg/runner/bedrock_parity_test.go:481-487` (no path in the nested text), `pkg/runner/bedrock_parity_test.go:394-422` (invalid region), `pkg/runner/bedrock_parity_test.go:911-913` (one nested attempt).
     - Verify: `go test -race ./internal/tool/...`; separate evidence command `go test -race -run TestBedrock_AWSRunParity ./pkg/runner/` (the parity suite lives in `pkg/runner`, which this task does not touch); `golangci-lint run ./internal/tool/...`. `git diff --stat -- pkg/runner/bedrock_parity_test.go` must be empty.
 
-- [ ] T11: remove the tool `parseModel` copy — **R2**. Budget: 30 min
+- [x] T11: remove the tool `parseModel` copy — **R2**. Budget: 30 min
   - Depends on reads: `internal/tool/tool.go:158` `ExecuteCallAgent` Step 7, which T10a switches, so this task runs after T10a. No test calls the tool copy.
   - Remove the function at `internal/tool/tool.go:511-529`.
   - Verify: `go test -race ./internal/tool/...`; `golangci-lint run ./internal/tool/...`; `rg -n 'func parseModel' internal/tool` is empty.
