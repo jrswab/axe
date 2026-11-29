@@ -47,8 +47,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Implement T1
-- Last completed phase/task/gate and timestamp: planning review P104, 2026-11-29T12:04:46.855734+00:00
+- Next safe action: T1
+- Last completed phase/task/gate and timestamp: decision D1 + dispatch X101, 2026-11-29T12:04:59.680475+00:00
 
 ## Gate evidence
 
@@ -241,8 +241,29 @@ A  docs/plans/054_agent_run_001_implement.md
 
 - Next action: Implement T1
 
+### decision D1 + dispatch X101
+
+- Gate: decision D1 + dispatch X101
+- Commands/results:
+Decision D1: exception = batch per-task Standards/Spec reviews per slice instead of per task; scope = milestone 001 slices S1 (T1-T5c), S2 (T6a-T9), S3 (T10b-T11), S4 (T12b-T13), S5 (T14-T15); reason = ~22 tasks, per-task review dispatch count; eligibility: local yes, reversible yes, in milestone scope yes, acceptance/assertions unchanged yes, no gate bypassed (each task still commits separately and runs its per-task Go gate + lint; each slice review is pinned to the exact per-task commit range and covers every changed file, so full coverage), independent review kept, no cap reset; stricter instruction not applicable; tier: S1-S4 treated Standard+Design-bearing where they change error/exit contracts (Design risk axis added for S2-S4); intended gate = slice review batch; action pending; report pending. Also: slices implemented serially (not parallel) to avoid concurrent writers in one worktree. Dispatch X101 in flight: code agent implements T1-T4 with per-task commits.
+- HEAD commit SHA: `c6eda0ece797144e69cc4e8a1e1a8ee426b3ebd1`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: Implement T1
+- Next action: T1
