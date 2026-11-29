@@ -385,7 +385,7 @@ T14 can be drafted alongside S2–S4 once S1 is done. Check it against the integ
     6. `.agents/scripts/ci-check build`
   - `.agents/scripts/ci-check` offers `test|build|vet|integrity`. Its `test` subcommand is `go test -race -v ./...`, the same suite as gate 1, so it may be skipped as a duplicate; say so. Gates not run must be named with their reason. Docker smoke, actionlint and the Python helper tests apply only to workflow or script changes, and this milestone changes neither. `mdbook` follows T14.
   - (Superseded by T16.) The milestone checkbox stayed unchecked until P-B2 was resolved (see `docs/plans/054_agent_run_milestones_parked.md`).
-- [ ] T16: nested `[retry]` after P1 approval — **R11** (P-B2 resolved 2026-11-29). Budget: 20 min
+- [x] T16: nested `[retry]` after P1 approval — **R11** (P-B2 resolved 2026-11-29). Budget: 20 min
   - RED: in `pkg/runner/bedrock_parity_test.go`, nested attempts equal `tt.mainAttempts` (approved rewrite 911-913), and the nested `cancellation_after_request` text has no `timeout:` prefix (approved by Jaron for 001). With the old nested `Open` call, `go test -race -run 'TestBedrock_AWSRunParity/failure_boundaries/nested' ./pkg/runner` fails.
   - GREEN: `internal/tool/tool.go` Step 10 passes `cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr)` to `provider.Open`; update its `@anchor:provider:configuration` context.
   - Docs: `docs/src/configuration/retry.md:5` and a CHANGELOG Fixed entry; `retry_attempts` docs say sub-agent retries are not counted.

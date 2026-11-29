@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes provider construction, credential resolution, retry wiring and error-to-exit mapping (external contracts), so the fast-lane conditions fail.
-- Current phase: `blocked`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -46,9 +46,10 @@
 - T13: `checked`
 - T14: `checked`
 - T15: `checked`
+- T16: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
-- Last completed phase/task/gate and timestamp: run end, 2026-11-29T13:27:33.478114+00:00
+- Next safe action: Completion gate for 001
+- Last completed phase/task/gate and timestamp: T16 nested retry, 2026-11-29T17:02:51.221137+00:00
 
 ## Gate evidence
 
@@ -493,8 +494,29 @@ Run end: factory-sync --wip exit 0 (behind 0, HEAD 597262c unchanged); factory-g
 
 - Next action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
 
+### T16 nested retry
+
+- Gate: T16 nested retry
+- Commands/results:
+Jaron replied 'approved' to P1 on 2026-11-29 (resolves P1/P2). T16 commit 080d19b: tool.go passes cfg.Retry.ProviderRetry to provider.Open; approved rewrites bedrock_parity_test.go:911-913 and :925-929. Fact map: nested attempts 1 -> tt.attempts (approved); nested cancellation text drops timeout: prefix (approved); all other facts kept. RED: old tool.go with new test -> TestBedrock_AWSRunParity FAIL; GREEN go test -race ./pkg/runner ./internal/tool ok. Gate gate-test-080d19b85314-20261129T164042Z go test -race ./... exit 0. golangci-lint 0, make apidiff 0, ci-check integrity/vet/build 0, docs-lint 0 findings. Reviews round 1 (range 8a9e33f..080d19b): Standards APPROVED WITH NITS, Spec APPROVED WITH NITS, Design risk APPROVED WITH NITS. Nits batched in 38faabe: stale spec/checklist lines; TestExecuteCallAgent_NestedRetry (omitted/0/1) and nested/accepted_then_lost_without_retries; nestedUncategorised row field and mainAttempts->attempts rename; retry_attempts docs. Lint 0 and affected tests ok after nits. Not fixed (recorded): commit 080d19b typed feat: rather than fix: (no history rewrite); nested retry log lines lack agent attribution, timeout-during-backoff test, failed attempts not budgeted, parent-[retry]-ignored test (follow-ups, behaviour decisions).
+- HEAD commit SHA: `38faabe4fccade83e78c822a6d5e0e6eb5865a8f`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Completion gate for 001
+
 ## Limitations & blockers
 
 - Limitations: `mdbook build docs/` not run (mdbook not installed); docker smoke, actionlint and Python helper tests not run (no workflow or script changes); `ci-check test` skipped as a duplicate of `go test -race ./...`.
 - Blockers: none
-- Next action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
+- Next action: Completion gate for 001
