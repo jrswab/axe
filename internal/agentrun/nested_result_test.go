@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
@@ -297,5 +298,270 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 				t.Errorf("LLM requests = %d, want 0", got)
 			}
 		})
+	}
+}
+
+// assertOneMemoryEntry checks that agentName's memory file under dataHome
+// holds exactly one entry with task "Task: T" and the given result.
+func assertOneMemoryEntry(t *testing.T, dataHome, agentName, result string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dataHome, "axe", "memory", agentName+".md"))
+	if err != nil {
+		t.Fatalf("read memory file: %v", err)
+	}
+	text := string(data)
+	if got := strings.Count(text, "## "); got != 1 {
+		t.Errorf("memory entries = %d, want 1 (file %q)", got, text)
+	}
+	if want := "**Task:** Task: T\n**Result:** " + result + "\n"; !strings.Contains(text, want) {
+		t.Errorf("memory file = %q, want it to contain %q", text, want)
+	}
+}
+
+// TestCallAgent_BudgetBeforeFirstCall pins the nested result, request count
+// and verbose failure lines when the shared budget is already spent (probe 6).
+func TestCallAgent_BudgetBeforeFirstCall(t *testing.T) {
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel)
+	mock := testutil.NewMockLLMServer(t, nil)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	tracker := budget.New(5)
+	tracker.Add(3, 3)
+	var stderr bytes.Buffer
+
+	result := CallAgent(context.Background(), nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		GlobalConfig:  &config.GlobalConfig{},
+		BudgetTracker: tracker,
+		Verbose:       true,
+		Stderr:        &stderr,
+	})
+
+	want := `Error: sub-agent "h" failed - budget exceeded before first LLM call` + nestedResultSuffix
+	if !result.IsError || result.Content != want {
+		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
+	}
+	if got := mock.RequestCount(); got != 0 {
+		t.Errorf("LLM requests = %d, want 0", got)
+	}
+	if got := strings.Count(stderr.String(), "[sub-agent] \"h\" failed: budget exceeded before first LLM call\n"); got != 2 {
+		t.Errorf("failed lines = %d, want 2 (stderr %q)", got, stderr.String())
+	}
+}
+
+// TestCallAgent_BudgetAfterResponse pins that a nested run whose response
+// spends the shared budget still returns that response and saves memory.
+func TestCallAgent_BudgetAfterResponse(t *testing.T) {
+	tests := []struct {
+		name         string
+		toml         string
+		extraAgents  map[string]string
+		limit        int
+		responses    []testutil.MockLLMResponse
+		wantContent  string
+		wantRequests int
+	}{
+		{
+			name:         "final response pushes the budget over",
+			toml:         "",
+			limit:        5,
+			responses:    []testutil.MockLLMResponse{testutil.AnthropicResponseWithTokens("final", 10, 10)},
+			wantContent:  "final",
+			wantRequests: 1,
+		},
+		{
+			name:  "stop before tools",
+			toml:  "tools = [\"read_file\"]\n",
+			limit: 5,
+			responses: []testutil.MockLLMResponse{testutil.AnthropicToolUseResponseWithTokens("reading", []testutil.MockToolCall{
+				{ID: "rf1", Name: "read_file", Input: map[string]string{"path": "x.txt"}},
+			}, 10, 10)},
+			wantContent:  "reading",
+			wantRequests: 1,
+		},
+		{
+			name:        "budget check before a later turn",
+			toml:        "sub_agents = [\"g\"]\n",
+			extraAgents: map[string]string{"g": "name = \"g\"\n" + nestedResultModel},
+			limit:       45,
+			responses: []testutil.MockLLMResponse{
+				testutil.AnthropicToolUseResponse("Delegating", []testutil.MockToolCall{
+					{ID: "ca1", Name: tool.CallAgentToolName, Input: map[string]string{"agent": "g", "task": "G"}},
+				}),
+				testutil.AnthropicResponseWithTokens("g done", 10, 10),
+			},
+			wantContent:  "Delegating",
+			wantRequests: 2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+tc.toml+"[memory]\nenabled = true\n")
+			for name, toml := range tc.extraAgents {
+				writeToolTestAgent(t, agentsDir, name, toml)
+			}
+			dataHome := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", dataHome)
+			mock := testutil.NewMockLLMServer(t, tc.responses)
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+			result := CallAgent(context.Background(), nestedCall("h"), Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+				BudgetTracker: budget.New(tc.limit),
+			})
+
+			if result.IsError || result.Content != tc.wantContent {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, tc.wantContent)
+			}
+			if got := mock.RequestCount(); got != tc.wantRequests {
+				t.Errorf("LLM requests = %d, want %d", got, tc.wantRequests)
+			}
+			assertOneMemoryEntry(t, dataHome, "h", tc.wantContent)
+		})
+	}
+}
+
+// TestCallAgent_VerboseFailureLineCount pins the verbose lines a nested run
+// prints: two failed lines for a provider-call failure, one for a load
+// failure, the task preview and a nil Stderr (probe 5, D7).
+func TestCallAgent_VerboseFailureLineCount(t *testing.T) {
+	tests := []struct {
+		name            string
+		agent           string
+		toml            string
+		responses       []testutil.MockLLMResponse
+		task            string
+		nilStderr       bool
+		wantFailedLines int
+		wantCallingLine string
+		wantNoneOf      []string
+	}{
+		{
+			name:            "provider call failure",
+			agent:           "h",
+			toml:            "name = \"h\"\n" + nestedResultModel,
+			responses:       []testutil.MockLLMResponse{testutil.AnthropicErrorResponse(500, "api_error", "boom")},
+			task:            "T",
+			wantFailedLines: 2,
+			wantNoneOf:      []string{"Duration:", "[turn", "Tokens:"},
+		},
+		{
+			name:            "load failure",
+			agent:           "missing",
+			task:            "T",
+			wantFailedLines: 1,
+		},
+		{
+			name:            "task of 80 characters",
+			agent:           "missing",
+			task:            strings.Repeat("x", 80),
+			wantFailedLines: 1,
+			wantCallingLine: `[sub-agent] Calling "missing" (depth 1) with task: ` + strings.Repeat("x", 80) + "\n",
+		},
+		{
+			name:            "task of 81 characters",
+			agent:           "missing",
+			task:            strings.Repeat("y", 81),
+			wantFailedLines: 1,
+			wantCallingLine: `[sub-agent] Calling "missing" (depth 1) with task: ` + strings.Repeat("y", 80) + "...\n",
+		},
+		{
+			name:      "nil stderr",
+			agent:     "missing",
+			task:      "T",
+			nilStderr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			if tc.toml != "" {
+				writeToolTestAgent(t, agentsDir, tc.agent, tc.toml)
+			}
+			mock := testutil.NewMockLLMServer(t, tc.responses)
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+			call := provider.ToolCall{
+				ID:        "nested-1",
+				Name:      tool.CallAgentToolName,
+				Arguments: map[string]string{"agent": tc.agent, "task": tc.task},
+			}
+			parent := Parent{
+				AllowedAgents: []string{tc.agent},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+				AgentsDir:     t.TempDir(),
+				Verbose:       true,
+			}
+
+			var stderr bytes.Buffer
+			parent.Stderr = &stderr
+			result := CallAgent(context.Background(), call, parent)
+			if !result.IsError {
+				t.Fatalf("IsError = false, want true (content %q)", result.Content)
+			}
+
+			if tc.nilStderr {
+				parent.Stderr = nil
+				nilResult := CallAgent(context.Background(), call, parent)
+				if nilResult != result {
+					t.Errorf("nil Stderr result = %+v, want %+v", nilResult, result)
+				}
+				return
+			}
+
+			out := stderr.String()
+			if got := strings.Count(out, `[sub-agent] "`+tc.agent+`" failed: `); got != tc.wantFailedLines {
+				t.Errorf("failed lines = %d, want %d (stderr %q)", got, tc.wantFailedLines, out)
+			}
+			if tc.wantCallingLine != "" && !strings.Contains(out, tc.wantCallingLine) {
+				t.Errorf("stderr = %q, want calling line %q", out, tc.wantCallingLine)
+			}
+			for _, s := range tc.wantNoneOf {
+				if strings.Contains(out, s) {
+					t.Errorf("stderr = %q, want no %q", out, s)
+				}
+			}
+		})
+	}
+}
+
+// TestCallAgent_ToolCallsWithoutToolsCountAsDone pins that a sub-agent sent
+// no tools treats a tool-use reply as its final answer.
+func TestCallAgent_ToolCallsWithoutToolsCountAsDone(t *testing.T) {
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel)
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("partial", []testutil.MockToolCall{
+			{ID: "rf1", Name: "read_file", Input: map[string]string{"path": "x.txt"}},
+		}),
+	})
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+	result := CallAgent(context.Background(), nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		GlobalConfig:  &config.GlobalConfig{},
+	})
+
+	if result.IsError || result.Content != "partial" {
+		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "partial")
+	}
+	if got := mock.RequestCount(); got != 1 {
+		t.Fatalf("LLM requests = %d, want 1", got)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(mock.Requests[0].Body), &body); err != nil {
+		t.Fatalf("decode request body: %v", err)
+	}
+	if _, ok := body["tools"]; ok {
+		t.Errorf("request body has a \"tools\" key, want none: %s", mock.Requests[0].Body)
 	}
 }
