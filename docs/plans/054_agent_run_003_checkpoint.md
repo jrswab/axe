@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — merges the nested engine into `internal/agentrun`, deletes `tool.ExecuteCallAgent`, and changes sub-agent behaviour (response_format, parallel tools) and the call_agent tool-result text (external contract to the parent LLM; concurrency); fast-lane conditions fail.
-- Current phase: `setup`
+- Current phase: `spec`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- none
+none
 - Milestone checkbox: `unchecked`
-- Next safe action: Write the 003 spec.
-- Last completed phase/task/gate and timestamp: setup, 2026-11-29T19:25:01Z
+- Next safe action: Planning review round 1 of 003 spec
+- Last completed phase/task/gate and timestamp: spec draft, 2026-11-29T21:12:31.322033+00:00
 
 ## Gate evidence
 
@@ -44,8 +44,29 @@ Code review: none; combined outcome `not applicable`; round-four eligibility `no
 - 003 `needs: 002`; 002 is checked. Preflight from this run's B001 still applies (same session, same worktree).
 - HEAD `ab5334a33064c8127dca3b1fce2beb08ec4aae59`; `git status --porcelain` empty.
 
+### spec draft
+
+- Gate: spec draft
+- Commands/results:
+Spec written by spec agent (interrupted once by a usage limit, resumed). spec-lint exit 0 (144 citations). Decisions D1-D11 in spec. Orchestrator decisions: D-AG7: spec D9 amended so MCP classification checks error types first and keeps today's substring match as a compatibility fallback, preserving every exit code (COMPATIBILITY.md:15; the record settles the same conflict for unknown providers in COMPATIBILITY's favour); stricter instruction followed; report pending. D-AG8: spec blocker B1 (negative MaxTokens at top level = parked P3) not decided; 003 keeps today's top-level behaviour exactly and applies the before-first-call check to nested runs only; report pending. Planning review round 1 in flight.
+- HEAD commit SHA: `339fcd5458fe51ae98b95d8c189619492df349b8`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Planning review round 1 of 003 spec
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Write the 003 spec.
+- Next action: Planning review round 1 of 003 spec
