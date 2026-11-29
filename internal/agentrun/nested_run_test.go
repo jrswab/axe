@@ -5,11 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
@@ -330,5 +336,258 @@ func TestRun_NestedArtifactRouting(t *testing.T) {
 	want := provider.ToolResult{CallID: "wf-g", Content: "artifact directory not configured for this agent", IsError: true}
 	if got != want {
 		t.Errorf("grandchild write_file result = %+v, want %+v", got, want)
+	}
+}
+
+// blockingAgentServer answers Anthropic requests by system prompt: requests
+// whose body contains block hang until their context ends, and every other
+// request takes the next reply queued for the first marker it contains.
+func blockingAgentServer(t *testing.T, block string, replies map[string][]testutil.MockLLMResponse) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	next := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), block) {
+			<-r.Context().Done()
+			return
+		}
+		for marker, queue := range replies {
+			if !strings.Contains(string(body), marker) {
+				continue
+			}
+			mu.Lock()
+			i := next[marker]
+			next[marker]++
+			mu.Unlock()
+			if i >= len(queue) {
+				t.Errorf("unexpected request #%d for %s", i+1, marker)
+				http.Error(w, "unexpected", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(queue[i].StatusCode)
+			_, _ = io.WriteString(w, queue[i].Body)
+			return
+		}
+		t.Errorf("request matched no agent: %s", body)
+		http.Error(w, "unknown agent", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestCallAgent_DeadlineFromTopLevel pins that the top-level
+// sub_agents_config.timeout bounds a deep nested run, whatever the
+// sub-agent's own timeout (R4).
+func TestCallAgent_DeadlineFromTopLevel(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T) provider.ToolResult
+	}{
+		{
+			// Discriminating: with no context deadline, only Parent.Timeout
+			// can end a depth-2 run in time.
+			name: "CallAgent at depth 2",
+			run: func(t *testing.T) provider.ToolResult {
+				agentsDir := setupToolTestAgentsDir(t)
+				writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"system_prompt = \"CHILD\"\ntimeout = 100\n")
+				srv := blockingAgentServer(t, "CHILD", nil)
+				t.Setenv("ANTHROPIC_API_KEY", "k")
+				t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+				return CallAgent(context.Background(), nestedCall("h"), Parent{
+					AllowedAgents: []string{"h"},
+					Depth:         1,
+					MaxDepth:      3,
+					Timeout:       1,
+					GlobalConfig:  &config.GlobalConfig{},
+				})
+			},
+		},
+		{
+			// Supporting only: the child's own 1 s deadline also bounds the
+			// grandchild.
+			name: "Run child to grandchild",
+			run: func(t *testing.T) provider.ToolResult {
+				setupNestedRun(t,
+					"name = \"p\"\n"+nestedResultModel+"system_prompt = \"PARENT\"\nsub_agents = [\"c\"]\n[sub_agents_config]\ntimeout = 1\n",
+					map[string]string{
+						"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"CHILD\"\nsub_agents = [\"g\"]\n",
+						"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"GRANDCHILD\"\ntimeout = 100\n",
+					},
+				)
+				srv := blockingAgentServer(t, "GRANDCHILD", map[string][]testutil.MockLLMResponse{
+					"PARENT": {delegateTo("c"), testutil.AnthropicResponse("p done")},
+					"CHILD":  {delegateTo("g"), testutil.AnthropicResponse("c done")},
+				})
+				t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+				o := Run(context.Background(), Spec{
+					AgentName: "p",
+					Prompt:    "hello",
+					Stdin:     strings.NewReader(""),
+					Stderr:    io.Discard,
+					Construct: realAnthropic,
+				})
+				if o.Cause != CauseOK {
+					t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+				}
+				if len(o.Calls) != 1 {
+					t.Fatalf("Calls = %+v, want one call_agent call", o.Calls)
+				}
+				return provider.ToolResult{Content: o.Calls[0].Output, IsError: o.Calls[0].IsError}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			start := time.Now()
+			result := tc.run(t)
+			elapsed := time.Since(start)
+
+			if !result.IsError || !strings.HasPrefix(result.Content, "Error: sub-agent ") || !strings.Contains(result.Content, "context deadline exceeded") {
+				t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped context deadline exceeded failure", result.IsError, result.Content)
+			}
+			if elapsed >= 5*time.Second {
+				t.Errorf("elapsed = %v, want under 5s", elapsed)
+			}
+		})
+	}
+}
+
+// newMCPGateServer proxies to target only once the file at path exists,
+// polling for up to 10 s.
+func newMCPGateServer(t *testing.T, target *httptest.Server, path string) *httptest.Server {
+	t.Helper()
+	u, err := url.Parse(target.URL)
+	if err != nil {
+		t.Fatalf("parse target URL: %v", err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(u)
+	proxy.FlushInterval = -1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(path); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				http.Error(w, "gate timed out", http.StatusServiceUnavailable)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestRun_NestedBudgetSiblings pins that a sibling whose run starts after
+// another sibling spent the shared budget fails before its first call, in
+// both sequential and parallel dispatch (R6).
+func TestRun_NestedBudgetSiblings(t *testing.T) {
+	tests := []struct {
+		name     string
+		parallel string
+		gateB    bool
+	}{
+		{name: "parent parallel = false", parallel: "[sub_agents_config]\nparallel = false\n"},
+		{name: "parallel omitted", gateB: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dataHome := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", dataHome)
+			bTOML := "name = \"b\"\n" + nestedResultModel + "system_prompt = \"SIBLING-B\"\n"
+			if tc.gateB {
+				mcpSrv, _ := newMCPServersTestServer(t, "greet")
+				gate := newMCPGateServer(t, mcpSrv, filepath.Join(dataHome, "axe", "memory", "a.md"))
+				bTOML += "[[mcp_servers]]\nname = \"gate\"\nurl = \"" + gate.URL + "\"\ntransport = \"streamable-http\"\n"
+			}
+			setupNestedRun(t,
+				"name = \"p\"\n"+nestedResultModel+"system_prompt = \"PARENT\"\nsub_agents = [\"a\", \"b\"]\n"+tc.parallel,
+				map[string]string{
+					"a": "name = \"a\"\n" + nestedResultModel + "system_prompt = \"SIBLING-A\"\n[memory]\nenabled = true\n",
+					"b": bTOML,
+				},
+			)
+			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+				testutil.AnthropicToolUseResponse("Delegating", []testutil.MockToolCall{
+					{ID: "ca-a", Name: tool.CallAgentToolName, Input: map[string]string{"agent": "a", "task": "T"}},
+					{ID: "ca-b", Name: tool.CallAgentToolName, Input: map[string]string{"agent": "b", "task": "T"}},
+				}),
+				testutil.AnthropicResponseWithTokens("a done", 10, 10),
+			})
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+			var stderr bytes.Buffer
+			maxTokens := 45
+
+			o := Run(context.Background(), Spec{
+				AgentName: "p",
+				Prompt:    "hello",
+				Stdin:     strings.NewReader(""),
+				Stderr:    &stderr,
+				MaxTokens: &maxTokens,
+				Construct: realAnthropic,
+			})
+
+			if o.Cause != CauseCeiling {
+				t.Errorf("Cause = %q, want %q (err %v)", o.Cause, CauseCeiling, o.Err)
+			}
+			if len(o.Calls) != 2 {
+				t.Fatalf("Calls = %+v, want two call_agent calls", o.Calls)
+			}
+			if a := o.Calls[0]; a.IsError || a.Output != "a done" {
+				t.Errorf("A result = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", a.IsError, a.Output, "a done")
+			}
+			assertOneMemoryEntry(t, dataHome, "a", "a done")
+			wantB := `Error: sub-agent "b" failed - budget exceeded before first LLM call` + nestedResultSuffix
+			if b := o.Calls[1]; !b.IsError || b.Output != wantB {
+				t.Errorf("B result = {IsError: %v, Output: %q}, want {IsError: true, Output: %q}", b.IsError, b.Output, wantB)
+			}
+			for _, r := range mock.Requests {
+				if strings.Contains(r.Body, "SIBLING-B") {
+					t.Errorf("a request carries B's system prompt: %s", r.Body)
+				}
+			}
+			if got := mock.RequestCount(); got != 2 {
+				t.Errorf("LLM requests = %d, want 2 (parent, A)", got)
+			}
+			if got := strings.Count(stderr.String(), "budget exceeded:"); got != 1 {
+				t.Errorf("budget exceeded lines = %d, want 1\nstderr:\n%s", got, stderr.String())
+			}
+		})
+	}
+}
+
+// TestCallAgent_RetryWithinDeadline pins that a nested run's retry backoff
+// stays inside Parent.Timeout (R9).
+func TestCallAgent_RetryWithinDeadline(t *testing.T) {
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+
+		"[retry]\nmax_retries = 3\nbackoff = \"fixed\"\ninitial_delay_ms = 5000\nmax_delay_ms = 5000\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+
+	start := time.Now()
+	result := CallAgent(context.Background(), nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		Timeout:       1,
+		GlobalConfig:  &config.GlobalConfig{},
+	})
+	elapsed := time.Since(start)
+
+	if !result.IsError || !strings.HasPrefix(result.Content, `Error: sub-agent "h" failed - `) || !strings.HasSuffix(result.Content, nestedResultSuffix) {
+		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped failure", result.IsError, result.Content)
+	}
+	if elapsed >= 5*time.Second {
+		t.Errorf("elapsed = %v, want under 5s (the backoff)", elapsed)
 	}
 }
