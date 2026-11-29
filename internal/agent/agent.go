@@ -3,12 +3,14 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/toolname"
 	"github.com/jrswab/axe/internal/xdg"
 )
@@ -89,6 +91,19 @@ type RetryConfig struct {
 	Backoff        string `toml:"backoff"`
 	InitialDelayMs int    `toml:"initial_delay_ms"`
 	MaxDelayMs     int    `toml:"max_delay_ms"`
+}
+
+// ProviderRetry maps the agent's [retry] settings to the provider retry policy,
+// adding the caller's verbosity and diagnostic writer.
+func (r RetryConfig) ProviderRetry(verbose bool, stderr io.Writer) provider.RetryConfig {
+	return provider.RetryConfig{
+		MaxRetries:     r.MaxRetries,
+		Backoff:        r.Backoff,
+		InitialDelayMs: r.InitialDelayMs,
+		MaxDelayMs:     r.MaxDelayMs,
+		Verbose:        verbose,
+		Stderr:         stderr,
+	}
 }
 
 // BudgetConfig holds budget sub-configuration for an agent.

@@ -228,8 +228,8 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 	prov, modelName, err := provider.Open(provider.Setup{
 		Model:    cfg.Model,
 		Settings: globalCfg,
-		// Nested [retry] is not wired: a zero RetryConfig makes one attempt
-		// (parked item P-B2 in docs/plans/054_agent_run_milestones_parked.md).
+		// A sub-agent's [retry] is not applied yet: a zero RetryConfig makes
+		// one attempt.
 		Retry: provider.RetryConfig{Verbose: opts.Verbose, Stderr: opts.Stderr},
 	})
 	if err != nil {

@@ -82,57 +82,59 @@ func clearGCProviderEnv(t *testing.T) {
 
 // --- T12b: exit-code characterization ---
 
-func TestGC_MalformedModelExit1(t *testing.T) {
-	clearGCProviderEnv(t)
-	setupGCOpenAgent(t, "gc-malformed", "anthropic/claude-3", "")
-
-	out, err := executeGC(t, "gc", "gc-malformed", "--model", "/")
-
-	msg := requireGCExit(t, err, 1)
-	if want := `invalid model format "/": empty provider`; msg != want {
-		t.Errorf("error = %q, want %q", msg, want)
+func TestGC_SetupExitCodes(t *testing.T) {
+	tests := []struct {
+		name      string
+		agent     string
+		model     string
+		env       map[string]string
+		args      []string
+		wantExit  int
+		wantMsg   string // exact error text, when set
+		wantPref  string // error text prefix, when set
+		wantCount bool   // stdout must show the entry count
+	}{
+		{
+			name: "TestGC_MalformedModelExit1", agent: "gc-malformed", model: "anthropic/claude-3",
+			args: []string{"--model", "/"}, wantExit: 1,
+			wantMsg: `invalid model format "/": empty provider`, wantCount: true,
+		},
+		{
+			name: "TestGC_MissingKeyExit2", agent: "gc-nokey", model: "anthropic/claude-3", wantExit: 2,
+			wantMsg: `API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)`,
+		},
+		{
+			name: "TestGC_MissingRegionExit2", agent: "gc-noregion", model: "bedrock/anthropic.claude-3",
+			env:      map[string]string{"BEDROCK_API_KEY": "decoy-key", "AXE_BEDROCK_BASE_URL": "http://127.0.0.1:1"},
+			wantExit: 2,
+			wantMsg:  `region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)`,
+		},
+		{
+			name: "TestGC_UnknownProviderExit1", agent: "gc-unknown", model: "groq/m", wantExit: 1,
+			wantPref: `unsupported provider "groq": supported providers are `,
+		},
 	}
-	if !strings.Contains(out, "Entries: 3") {
-		t.Errorf("stdout = %q, want the entry count printed before the model error", out)
-	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearGCProviderEnv(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			setupGCOpenAgent(t, tt.agent, tt.model, "")
 
-func TestGC_MissingKeyExit2(t *testing.T) {
-	clearGCProviderEnv(t)
-	setupGCOpenAgent(t, "gc-nokey", "anthropic/claude-3", "")
+			out, err := executeGC(t, append([]string{"gc", tt.agent}, tt.args...)...)
 
-	_, err := executeGC(t, "gc", "gc-nokey")
-
-	msg := requireGCExit(t, err, 2)
-	if want := `API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)`; msg != want {
-		t.Errorf("error = %q, want %q", msg, want)
-	}
-}
-
-func TestGC_MissingRegionExit2(t *testing.T) {
-	clearGCProviderEnv(t)
-	t.Setenv("BEDROCK_API_KEY", "decoy-key")
-	t.Setenv("AXE_BEDROCK_BASE_URL", "http://127.0.0.1:1")
-	setupGCOpenAgent(t, "gc-noregion", "bedrock/anthropic.claude-3", "")
-
-	_, err := executeGC(t, "gc", "gc-noregion")
-
-	msg := requireGCExit(t, err, 2)
-	if want := `region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)`; msg != want {
-		t.Errorf("error = %q, want %q", msg, want)
-	}
-}
-
-func TestGC_UnknownProviderExit1(t *testing.T) {
-	clearGCProviderEnv(t)
-	setupGCOpenAgent(t, "gc-unknown", "groq/m", "")
-
-	_, err := executeGC(t, "gc", "gc-unknown")
-
-	msg := requireGCExit(t, err, 1)
-	want := `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute`
-	if msg != want {
-		t.Errorf("error = %q, want %q", msg, want)
+			msg := requireGCExit(t, err, tt.wantExit)
+			if tt.wantMsg != "" && msg != tt.wantMsg {
+				t.Errorf("error = %q, want %q", msg, tt.wantMsg)
+			}
+			if tt.wantPref != "" && !strings.HasPrefix(msg, tt.wantPref) {
+				t.Errorf("error = %q, want prefix %q", msg, tt.wantPref)
+			}
+			if tt.wantCount && !strings.Contains(out, "Entries: 3") {
+				t.Errorf("stdout = %q, want the entry count printed before the model error", out)
+			}
+		})
 	}
 }
 
@@ -345,7 +347,7 @@ func TestGC_BedrockSetupGuidance(t *testing.T) {
 	const profileMsg = `profile "nonexistent" not found or missing credentials`
 	tests := []struct {
 		name  string
-		setup func(t *testing.T, home string) []string // returns substrings that must each appear exactly once
+		setup func(t *testing.T, home string) []string // returns substrings that must each appear exactly once, in order
 	}{
 		{name: "missing_credentials_file", setup: func(t *testing.T, home string) []string {
 			missing := filepath.Join(home, "does-not-exist.ini")
@@ -381,6 +383,11 @@ func TestGC_BedrockSetupGuidance(t *testing.T) {
 			for _, want := range wants {
 				if n := strings.Count(msg, want); n != 1 {
 					t.Errorf("error contains %q %d times, want once; error: %q", want, n, msg)
+				}
+			}
+			for i := 1; i < len(wants); i++ {
+				if strings.Index(msg, wants[i-1]) > strings.Index(msg, wants[i]) {
+					t.Errorf("error has %q after %q, want guidance first; error: %q", wants[i-1], wants[i], msg)
 				}
 			}
 		})

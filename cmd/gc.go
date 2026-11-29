@@ -117,7 +117,8 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		modelStr = modelFlag
 	}
 
-	// D-B1: a malformed model exits 1 after the entry count is printed.
+	// Parse before loading config so a malformed model exits 1 after the
+	// entry count is printed, ahead of any config or credential error.
 	if _, _, err := provider.ParseModel(modelStr); err != nil {
 		return &ExitError{Code: 1, Err: err}
 	}
@@ -133,21 +134,15 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 	prov, modelName, err := provider.Open(provider.Setup{
 		Model:    modelStr,
 		Settings: globalCfg,
-		Retry: provider.RetryConfig{
-			MaxRetries:     cfg.Retry.MaxRetries,
-			Backoff:        cfg.Retry.Backoff,
-			InitialDelayMs: cfg.Retry.InitialDelayMs,
-			MaxDelayMs:     cfg.Retry.MaxDelayMs,
-			Verbose:        false,
-			Stderr:         cmd.ErrOrStderr(),
-		},
+		Retry:    cfg.Retry.ProviderRetry(false, cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		var configErr *provider.SetupConfigError
 		if errors.As(err, &configErr) {
 			return &ExitError{Code: 2, Err: err}
 		}
-		// Every other Open error is a *provider.SetupConstructError (D-B3 main-path form).
+		// Every other Open error is a *provider.SetupConstructError carrying the
+		// same Main Run text, including Bedrock setup guidance; it exits 1.
 		return &ExitError{Code: 1, Err: err}
 	}
 
@@ -259,6 +254,8 @@ func gcSendExitError(err error) error {
 			provider.ErrCategoryServer:
 			return &ExitError{Code: 3, Err: provErr}
 		case provider.ErrCategoryBadRequest:
+			// Kept from axe run's former mapping: a bad request exits 1 with the
+			// unwrapped *ProviderError rather than the caller's wrapped error.
 			return &ExitError{Code: 1, Err: provErr}
 		}
 	}

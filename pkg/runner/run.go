@@ -384,19 +384,13 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 	defer cancel()
 
 	// Step 14: Resolve credentials and create the retry-wrapped provider
+	// @anchor:provider:configuration Open the Main Run's provider from its model, overrides and [retry], mapping setup errors to runner error types.
 	prov, _, err := provider.Open(provider.Setup{
-		Model:    cfg.Model,
-		Settings: globalCfg,
-		APIKey:   opts.APIKey,
-		BaseURL:  opts.BaseURL,
-		Retry: provider.RetryConfig{
-			MaxRetries:     cfg.Retry.MaxRetries,
-			Backoff:        cfg.Retry.Backoff,
-			InitialDelayMs: cfg.Retry.InitialDelayMs,
-			MaxDelayMs:     cfg.Retry.MaxDelayMs,
-			Verbose:        opts.Verbose,
-			Stderr:         stderr,
-		},
+		Model:     cfg.Model,
+		Settings:  globalCfg,
+		APIKey:    opts.APIKey,
+		BaseURL:   opts.BaseURL,
+		Retry:     cfg.Retry.ProviderRetry(opts.Verbose, stderr),
 		Construct: construct,
 	})
 	if err != nil {
