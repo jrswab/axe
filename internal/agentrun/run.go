@@ -107,6 +107,12 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		req.Tools = append(req.Tools, resolvedTools...)
 	}
 
+	// Sub-agent depth and call_agent injection
+	depth := 0
+	if len(cfg.SubAgents) > 0 && depth < p.maxDepth {
+		req.Tools = append(req.Tools, tool.CallAgentTool(cfg.SubAgents))
+	}
+
 	// Resolve whether streaming is actually usable.
 	streamEnabled := spec.Stream || cfg.Stream
 	if streamEnabled && !retryProv.SupportsStream() {
@@ -210,14 +216,25 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			_, _ = fmt.Fprintf(stderr, "Stop:     %s\n", resp.StopReason)
 		}
 	} else {
+		// Determine parallel execution setting
+		parallel := true
+		if cfg.SubAgentsConf.Parallel != nil {
+			parallel = *cfg.SubAgentsConf.Parallel
+		}
 		rs := &runState{
 			cfg:             cfg,
+			globalCfg:       p.globalCfg,
 			registry:        registry,
+			depth:           depth,
+			maxDepth:        p.maxDepth,
+			parallel:        parallel,
 			verbose:         spec.Verbose,
 			stderr:          stderr,
 			workdir:         p.workdir,
 			artifactDir:     p.artifactDir,
 			artifactTracker: p.artifactTracker,
+			budgetTracker:   tracker,
+			agentsDirs:      spec.AgentsDirs,
 		}
 
 		// Conversation loop: handle tool calls

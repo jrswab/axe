@@ -7,6 +7,8 @@ import (
 
 	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/artifact"
+	"github.com/jrswab/axe/internal/budget"
+	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/tool"
 )
@@ -23,18 +25,48 @@ type toolExecResult struct {
 // Run.
 type runState struct {
 	cfg             *agent.AgentConfig
+	globalCfg       *config.GlobalConfig
 	registry        *tool.Registry
+	depth           int
+	maxDepth        int
+	parallel        bool
 	verbose         bool
 	stderr          io.Writer
 	workdir         string
 	artifactDir     string
 	artifactTracker *artifact.Tracker
+	budgetTracker   *budget.BudgetTracker
+	agentsDirs      []string
 }
 
 // executeToolCalls dispatches the turn's tool calls and returns their results
-// in model order.
+// in model order. When parallel is true and there are multiple calls, they
+// run concurrently.
 func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.ToolCall) ([]toolExecResult, *Failure) {
 	results := make([]toolExecResult, len(toolCalls))
+
+	agentsDir := ""
+	if len(rs.agentsDirs) > 0 {
+		agentsDir = rs.agentsDirs[0]
+	}
+
+	execOpts := tool.ExecuteOptions{
+		AllowedAgents:        rs.cfg.SubAgents,
+		ParentModel:          rs.cfg.Model,
+		Depth:                rs.depth,
+		MaxDepth:             rs.maxDepth,
+		Timeout:              rs.cfg.SubAgentsConf.Timeout,
+		GlobalConfig:         rs.globalCfg,
+		Verbose:              rs.verbose,
+		Stderr:               rs.stderr,
+		BudgetTracker:        rs.budgetTracker,
+		AgentsDir:            agentsDir,
+		AgentsBase:           rs.workdir,
+		AllowedHosts:         rs.cfg.AllowedHosts,
+		ArtifactDir:          rs.artifactDir,
+		ArtifactTracker:      rs.artifactTracker,
+		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
+	}
 
 	ec := tool.ExecContext{
 		Workdir:              rs.workdir,
@@ -46,17 +78,42 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
 	}
 
-	for i, tc := range toolCalls {
+	dispatch := func(call provider.ToolCall) toolExecResult {
 		start := time.Now()
 		var r provider.ToolResult
-		result, dispatchErr := rs.registry.Dispatch(ctx, tc, ec)
-		if dispatchErr != nil {
-			r = provider.ToolResult{CallID: tc.ID, Content: dispatchErr.Error(), IsError: true}
+		if call.Name == tool.CallAgentToolName {
+			r = tool.ExecuteCallAgent(ctx, call, execOpts)
 		} else {
-			r = result
+			result, dispatchErr := rs.registry.Dispatch(ctx, call, ec)
+			if dispatchErr != nil {
+				r = provider.ToolResult{CallID: call.ID, Content: dispatchErr.Error(), IsError: true}
+			} else {
+				r = result
+			}
 		}
-		results[i] = toolExecResult{Result: r, Duration: time.Since(start), Action: ToolAllow}
+		return toolExecResult{Result: r, Duration: time.Since(start), Action: ToolAllow}
 	}
 
+	if len(toolCalls) == 1 || !rs.parallel {
+		for i, tc := range toolCalls {
+			results[i] = dispatch(tc)
+		}
+		return results, nil
+	}
+
+	type indexedResult struct {
+		index  int
+		result toolExecResult
+	}
+	ch := make(chan indexedResult, len(toolCalls))
+	for i, tc := range toolCalls {
+		go func(idx int, call provider.ToolCall) {
+			ch <- indexedResult{index: idx, result: dispatch(call)}
+		}(i, tc)
+	}
+	for range toolCalls {
+		ir := <-ch
+		results[ir.index] = ir.result
+	}
 	return results, nil
 }

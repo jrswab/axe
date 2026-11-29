@@ -438,3 +438,98 @@ func TestRun_CacheUsageBoundaries(t *testing.T) {
 	// Nested own-run counters/Outcome privacy and independent choices are
 	// preserved separately by unchanged TestRun_IndependentCacheChoices.
 }
+
+func TestRun_ParallelToolExecution(t *testing.T) {
+	// Single response with two tool calls, then final text
+	prov := newScriptedProvider(
+		&provider.Response{Content: "Let me list two directories", Model: "claude-sonnet-4-20250514", StopReason: "tool_use", InputTokens: 10, OutputTokens: 5, ToolCalls: []provider.ToolCall{
+			{ID: "tool_1", Name: "list_directory", Arguments: map[string]string{"path": "."}},
+			{ID: "tool_2", Name: "list_directory", Arguments: map[string]string{"path": "."}},
+		}},
+		&provider.Response{Content: "Done with both", Model: "claude-sonnet-4-20250514", StopReason: "end_turn", InputTokens: 10, OutputTokens: 5},
+	)
+
+	setupTestEnv(t,
+		`[providers.anthropic]
+api_key = "fake-key"
+`,
+		"test-agent",
+		`name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["list_directory"]
+`,
+	)
+
+	stdout, stderr := newMockStdoutStderr()
+
+	spec := Spec{
+		AgentName:    "test-agent",
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Construct:    constructing(prov),
+	}
+
+	o := Run(context.Background(), spec)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
+	}
+
+	if o.Text != "Done with both" {
+		t.Errorf("Content = %q, want %q", o.Text, "Done with both")
+	}
+	if o.ToolCalls != 2 {
+		t.Errorf("ToolCalls = %d, want 2", o.ToolCalls)
+	}
+	if prov.RequestCount() != 2 {
+		t.Errorf("RequestCount = %d, want 2", prov.RequestCount())
+	}
+}
+
+func TestRun_SequentialToolExecution(t *testing.T) {
+	// Single response with two tool calls, but parallel = false
+	prov := newScriptedProvider(
+		&provider.Response{Content: "Let me list sequentially", Model: "claude-sonnet-4-20250514", StopReason: "tool_use", InputTokens: 10, OutputTokens: 5, ToolCalls: []provider.ToolCall{
+			{ID: "tool_1", Name: "list_directory", Arguments: map[string]string{"path": "."}},
+			{ID: "tool_2", Name: "list_directory", Arguments: map[string]string{"path": "."}},
+		}},
+		&provider.Response{Content: "Done sequentially", Model: "claude-sonnet-4-20250514", StopReason: "end_turn", InputTokens: 10, OutputTokens: 5},
+	)
+
+	setupTestEnv(t,
+		`[providers.anthropic]
+api_key = "fake-key"
+`,
+		"test-agent",
+		`name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["list_directory"]
+
+[sub_agents_config]
+parallel = false
+`,
+	)
+
+	stdout, stderr := newMockStdoutStderr()
+
+	spec := Spec{
+		AgentName:    "test-agent",
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Construct:    constructing(prov),
+	}
+
+	o := Run(context.Background(), spec)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
+	}
+
+	if o.Text != "Done sequentially" {
+		t.Errorf("Content = %q, want %q", o.Text, "Done sequentially")
+	}
+	if o.ToolCalls != 2 {
+		t.Errorf("ToolCalls = %d, want 2", o.ToolCalls)
+	}
+	if prov.RequestCount() != 2 {
+		t.Errorf("RequestCount = %d, want 2", prov.RequestCount())
+	}
+}
