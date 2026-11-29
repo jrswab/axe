@@ -41,7 +41,7 @@ When locating or changing tagged boundaries, surfaces, or roles, read [TAGS.md](
 ## Change-triggered references
 
 - **Public Go API, CLI, TOML, JSON, or defaults:** read [COMPATIBILITY.md](COMPATIBILITY.md).
-- **Execution or delegation:** read [GLOSSARY.md](GLOSSARY.md), [internal/agentrun](internal/agentrun) (the engine), [pkg/runner/run.go](pkg/runner/run.go) (the public adapter), and [internal/tool/tool.go](internal/tool/tool.go); inspect both execution paths and explicit task/context transfer. For the CLI adapter, inspect [cmd/run.go](cmd/run.go).
+- **Execution or delegation:** read [GLOSSARY.md](GLOSSARY.md), [internal/agentrun](internal/agentrun) (the engine for top-level and nested runs), [pkg/runner/run.go](pkg/runner/run.go) (the public adapter), and [internal/tool/tool.go](internal/tool/tool.go) (the `call_agent` definition); inspect both execution paths and explicit task/context transfer. For the CLI adapter, inspect [cmd/run.go](cmd/run.go).
 - **Configuration or defaults:** inspect [internal/agent/agent.go](internal/agent/agent.go), its loader and tests, and the consuming implementation and tests.
 - **Providers:** inspect [internal/provider/provider.go](internal/provider/provider.go).
 - **MCP:** inspect [internal/agent/agent.go](internal/agent/agent.go), [internal/mcpclient/mcpclient.go](internal/mcpclient/mcpclient.go), and [internal/mcpclient/router.go](internal/mcpclient/router.go).

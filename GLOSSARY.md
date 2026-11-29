@@ -8,7 +8,7 @@ A lightweight CLI for running single-purpose LLM agents: agents defined in TOML,
 - **Sub-agent**: The agent executing a Nested Run, invoked by its parent.
 
 **Agent Run**:
-A single conceptual execution of an agent definition: the agent's config, skill, and files are resolved, the LLM conversation loop executes (with tools, MCP, memory, artifacts), and a final result is produced. The `axe run` CLI command, the public `Run` function, and the `call_agent` tool are all adapters into the same Agent Run; they are entry points, not separate kinds of execution. A Nested Run launched via `call_agent` is the same kind of Agent Run, just entered through delegation.
+A single conceptual execution of an agent definition: the agent's config, skill, and files are resolved, the LLM conversation loop executes (with tools, MCP, memory, artifacts), and a final result is produced. The `axe run` CLI command, the public `Run` function, and the `call_agent` tool are all adapters into the same Agent Run; they are entry points, not separate kinds of execution. A Nested Run launched via `call_agent` is the same kind of Agent Run, just entered through delegation. `agentrun` is the single module behind the `axe run`, `Run`, and `call_agent` adapters.
 
 Execution policy — retry, streaming transport, tool parallelism, turn limits, provider setup, and memory lifecycle — is intrinsic to the Agent Run, not to the entry adapter. The `axe run` CLI command, the public `Run` function, and the `call_agent` tool translate inputs and project outputs but do not redefine these concerns. Internal streaming never crosses the Nested Outcome boundary.
 _Avoid_: session, invocation, execution (as a noun for the whole run)
