@@ -137,7 +137,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 	}
 
 	// Step 4: Parse model
-	provName, modelName, err := parseModel(cfg.Model)
+	provName, modelName, err := provider.ParseModel(cfg.Model)
 	if err != nil {
 		return nil, &ConfigError{Msg: "invalid model", Err: err}
 	}
@@ -1122,22 +1122,6 @@ func truncateOutput(s string) string {
 		i--
 	}
 	return s[:i] + "... (truncated)"
-}
-
-func parseModel(model string) (providerName, modelName string, err error) {
-	idx := strings.Index(model, "/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("invalid model format %q: expected provider/model-name", model)
-	}
-	providerName = model[:idx]
-	modelName = model[idx+1:]
-	if providerName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty provider", model)
-	}
-	if modelName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
-	}
-	return providerName, modelName, nil
 }
 
 func mapProviderError(err error) error {

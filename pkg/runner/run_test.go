@@ -1737,7 +1737,7 @@ tools = ["list_directory"]
 // --- parseModel edge case tests ---
 
 func TestParseModel_EmptyProvider(t *testing.T) {
-	_, _, err := parseModel("/model-name")
+	_, _, err := provider.ParseModel("/model-name")
 	if err == nil {
 		t.Fatal("expected error for empty provider")
 	}
@@ -1747,7 +1747,7 @@ func TestParseModel_EmptyProvider(t *testing.T) {
 }
 
 func TestParseModel_EmptyModelName(t *testing.T) {
-	_, _, err := parseModel("provider/")
+	_, _, err := provider.ParseModel("provider/")
 	if err == nil {
 		t.Fatal("expected error for empty model name")
 	}
@@ -1758,7 +1758,7 @@ func TestParseModel_EmptyModelName(t *testing.T) {
 
 func TestParseModel_MultipleSlashes(t *testing.T) {
 	// Should split on first slash only
-	prov, model, err := parseModel("anthropic/claude-sonnet-4-20250514/extra")
+	prov, model, err := provider.ParseModel("anthropic/claude-sonnet-4-20250514/extra")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
