@@ -31,14 +31,12 @@ const bedrockCredentialsGuidance = "AWS credentials not found: set AWS_ACCESS_KE
 // BedrockSetupDiagnostic projects a Bedrock construction error without exposing local credential-file details.
 // @anchor:provider:policy Keep Nested Bedrock setup diagnostics free of local credential-file details.
 func BedrockSetupDiagnostic(err error) string {
-	if errors.Is(err, errInvalidBedrockRegion) {
-		return errInvalidBedrockRegion.Error()
-	}
+	guidance := bedrockSetupGuidance(err)
 	var profileErr *awsProfileError
-	if errors.As(err, &profileErr) && safeAWSProfileName(profileErr.profile, profileErr.path) {
-		return bedrockCredentialsGuidance + ": " + profileErr.Error()
+	if guidance == bedrockCredentialsGuidance && errors.As(err, &profileErr) && safeAWSProfileName(profileErr.profile, profileErr.path) {
+		return guidance + ": " + profileErr.Error()
 	}
-	return bedrockCredentialsGuidance
+	return guidance
 }
 
 func safeAWSProfileName(profile, path string) bool {
@@ -128,6 +126,7 @@ func parseCredentialsFile(path, profile string) (*awsCredentials, error) {
 // bedrockSetupGuidance gives the generic Bedrock setup text printed before the
 // underlying error on the main and gc paths. It omits the profile suffix
 // because the underlying error already names the profile.
+// @anchor:provider:policy Prefix main and gc Bedrock setup errors with generic guidance that leaves out the profile suffix.
 func bedrockSetupGuidance(err error) string {
 	if errors.Is(err, errInvalidBedrockRegion) {
 		return errInvalidBedrockRegion.Error()

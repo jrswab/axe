@@ -5,16 +5,16 @@ import (
 	"strings"
 )
 
-// AuthKind says which credential a provider needs before it can be built.
-type AuthKind int
+// authKind says which credential a provider needs before it can be built.
+type authKind int
 
 const (
-	// AuthKey providers need an API key.
-	AuthKey AuthKind = iota
-	// AuthNone providers need no credential (for example a local Ollama server).
-	AuthNone
-	// AuthRegion providers need a region and resolve their own credentials (Bedrock).
-	AuthRegion
+	// authKey providers need an API key.
+	authKey authKind = iota
+	// authNone providers need no credential (for example a local Ollama server).
+	authNone
+	// authRegion providers need a region and resolve their own credentials (Bedrock).
+	authRegion
 )
 
 // Resolved holds the already-resolved values handed to a provider constructor.
@@ -27,7 +27,7 @@ type Resolved struct {
 // guidance printed before the underlying error on the main and gc paths.
 type descriptor struct {
 	name, envVar     string
-	auth             AuthKind
+	auth             authKind
 	construct        func(Resolved) (Provider, error)
 	diagnose, prefix func(error) string
 }
@@ -35,72 +35,81 @@ type descriptor struct {
 // descriptors lists every supported provider in unsupported-provider message order.
 // @anchor:provider:configuration List each provider's name, API-key env var, auth kind and constructor.
 var descriptors = []descriptor{
-	{name: "anthropic", envVar: "ANTHROPIC_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "anthropic", envVar: "ANTHROPIC_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		var opts []AnthropicOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithBaseURL(r.BaseURL))
 		}
 		return NewAnthropic(r.APIKey, opts...)
 	}},
-	{name: "atlascloud", envVar: "ATLASCLOUD_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "atlascloud", envVar: "ATLASCLOUD_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewAtlasCloud(r.APIKey, r.BaseURL)
 	}},
-	{name: "cheaperinference", envVar: "CHEAPER_INFERENCE_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "cheaperinference", envVar: "CHEAPER_INFERENCE_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewCheaperInference(r.APIKey, r.BaseURL)
 	}},
-	{name: "litellm", envVar: "LITELLM_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "litellm", envVar: "LITELLM_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewLiteLLM(r.APIKey, r.BaseURL)
 	}},
-	{name: "openai", envVar: "OPENAI_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "openai", envVar: "OPENAI_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		var opts []OpenAIOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithOpenAIBaseURL(r.BaseURL))
 		}
 		return NewOpenAI(r.APIKey, opts...)
 	}},
-	{name: "ollama", auth: AuthNone, construct: func(r Resolved) (Provider, error) {
+	{name: "ollama", auth: authNone, construct: func(r Resolved) (Provider, error) {
 		var opts []OllamaOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithOllamaBaseURL(r.BaseURL))
 		}
 		return NewOllama(opts...)
 	}},
-	{name: "opencode", envVar: "OPENCODE_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "opencode", envVar: "OPENCODE_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		var opts []OpenCodeOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithOpenCodeBaseURL(r.BaseURL))
 		}
 		return NewOpenCode(r.APIKey, opts...)
 	}},
-	{name: "google", envVar: "GEMINI_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "google", envVar: "GEMINI_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		var opts []GeminiOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithGeminiBaseURL(r.BaseURL))
 		}
 		return NewGemini(r.APIKey, opts...)
 	}},
-	{name: "minimax", envVar: "MINIMAX_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "minimax", envVar: "MINIMAX_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		var opts []AnthropicOption
 		if r.BaseURL != "" {
 			opts = append(opts, WithBaseURL(r.BaseURL))
 		}
 		return NewMiniMax(r.APIKey, opts...)
 	}},
-	{name: "bedrock", auth: AuthRegion, diagnose: BedrockSetupDiagnostic, prefix: bedrockSetupGuidance, construct: func(r Resolved) (Provider, error) {
+	{name: "bedrock", auth: authRegion, diagnose: BedrockSetupDiagnostic, prefix: bedrockSetupGuidance, construct: func(r Resolved) (Provider, error) {
 		return NewBedrock(r.Region)
 	}},
-	{name: "openrouter", envVar: "OPENROUTER_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "openrouter", envVar: "OPENROUTER_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewOpenRouterProvider(r.APIKey, r.BaseURL, r.Referer, r.Title, r.Categories)
 	}},
-	{name: "runcrate", envVar: "RUNCRATE_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "runcrate", envVar: "RUNCRATE_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewRuncrate(r.APIKey, r.BaseURL)
 	}},
-	{name: "edenai", envVar: "EDENAI_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "edenai", envVar: "EDENAI_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewEdenAI(r.APIKey, r.BaseURL)
 	}},
-	{name: "standardcompute", envVar: "STANDARDCOMPUTE_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
+	{name: "standardcompute", envVar: "STANDARDCOMPUTE_API_KEY", auth: authKey, construct: func(r Resolved) (Provider, error) {
 		return NewStandardCompute(r.APIKey, r.BaseURL)
 	}},
+}
+
+// resolved maps credentials onto a Resolved by auth kind: region providers take
+// only the region; the others take the API key and base URL.
+func (d descriptor) resolved(name, apiKey, baseURL, region string) Resolved {
+	if d.auth == authRegion {
+		return Resolved{Name: name, Region: region}
+	}
+	return Resolved{Name: name, APIKey: apiKey, BaseURL: baseURL}
 }
 
 // lookup returns the descriptor for an exact-case provider name.

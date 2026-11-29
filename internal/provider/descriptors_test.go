@@ -68,12 +68,12 @@ func TestDescriptors_SupportedExactlyTableNames(t *testing.T) {
 func TestDescriptors_AuthKinds(t *testing.T) {
 	for _, name := range tableProviderNames {
 		t.Run(name, func(t *testing.T) {
-			want := AuthKey
+			want := authKey
 			switch name {
 			case "ollama":
-				want = AuthNone
+				want = authNone
 			case "bedrock":
-				want = AuthRegion
+				want = authRegion
 			}
 			d, ok := lookup(name)
 			if !ok {

@@ -13,11 +13,7 @@ func New(providerName, apiKey, baseURL string) (Provider, error) {
 	if !ok {
 		return nil, unsupportedProviderError(providerName)
 	}
-	r := Resolved{Name: providerName, APIKey: apiKey, BaseURL: baseURL}
-	if d.auth == AuthRegion {
-		r = Resolved{Name: providerName, Region: apiKey}
-	}
-	return d.construct(r)
+	return d.construct(d.resolved(providerName, apiKey, baseURL, apiKey))
 }
 
 // NewOpenRouterProvider creates an OpenRouter provider with attribution headers.

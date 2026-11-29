@@ -170,12 +170,34 @@ func TestOpen_NilSettingsWithOverrides(t *testing.T) {
 func TestOpen_SeamReceivesResolvedForEveryProvider(t *testing.T) {
 	for _, name := range tableProviderNames {
 		t.Run(name, func(t *testing.T) {
-			settings := fakeSettings{"key:" + name: "k", "region:" + name: "us-east-1"}
+			settings := fakeSettings{
+				"key:" + name: "k", "url:" + name: "http://u", "region:" + name: "us-east-1",
+				"referer:" + name: "https://r", "title:" + name: "T", "categories:" + name: "c",
+			}
 			got := openWithSeam(t, Setup{Model: name + "/m", Settings: settings})
-			if got.Name != name {
-				t.Errorf("Resolved.Name = %q, want %q", got.Name, name)
+			want := Resolved{Name: name, APIKey: "k", BaseURL: "http://u", Referer: "https://r", Title: "T", Categories: "c"}
+			if name == "bedrock" {
+				want = Resolved{Name: name, Region: "us-east-1", Referer: "https://r", Title: "T", Categories: "c"}
+			}
+			if got != want {
+				t.Errorf("Resolved = %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestOpen_NilProviderFromConstructorIsConstructError(t *testing.T) {
+	nilSeam := func(Resolved) (Provider, error) { return nil, nil }
+	p, _, err := Open(Setup{Model: "ollama/m", Construct: nilSeam})
+	if p != nil {
+		t.Fatalf("Open() provider = %v, want nil", p)
+	}
+	var ce *SetupConstructError
+	if !errors.As(err, &ce) {
+		t.Fatalf("Open() error = %v, want *SetupConstructError", err)
+	}
+	if want := `provider "ollama" constructor returned no provider`; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
 }
 

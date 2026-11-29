@@ -23,7 +23,9 @@ type Setup struct {
 	APIKey, BaseURL string
 	// Retry is the calling agent's retry policy plus verbose output settings.
 	Retry RetryConfig
-	// Construct replaces the descriptor constructor when non-nil (test seam).
+	// Construct is the test seam: when non-nil it replaces the descriptor
+	// constructor. It runs after credential resolution and receives the
+	// Resolved values; its errors pass through without Bedrock guidance.
 	Construct func(Resolved) (Provider, error)
 }
 
@@ -55,28 +57,27 @@ func Open(s Setup) (Provider, string, error) {
 	if settings == nil {
 		settings = emptySettings{}
 	}
-	r := Resolved{
-		Name:       name,
-		Referer:    settings.ResolveReferer(name),
-		Title:      settings.ResolveTitle(name),
-		Categories: settings.ResolveCategories(name),
-	}
-	if d.auth == AuthRegion {
-		r.Region = settings.ResolveRegion(name)
+	var apiKey, baseURL, region string
+	if d.auth == authRegion {
+		region = settings.ResolveRegion(name)
 	} else {
-		r.APIKey, r.BaseURL = s.APIKey, s.BaseURL
-		if r.APIKey == "" {
-			r.APIKey = settings.ResolveAPIKey(name)
+		apiKey, baseURL = s.APIKey, s.BaseURL
+		if apiKey == "" {
+			apiKey = settings.ResolveAPIKey(name)
 		}
-		if r.BaseURL == "" {
-			r.BaseURL = settings.ResolveBaseURL(name)
+		if baseURL == "" {
+			baseURL = settings.ResolveBaseURL(name)
 		}
 	}
+	r := d.resolved(name, apiKey, baseURL, region)
+	r.Referer = settings.ResolveReferer(name)
+	r.Title = settings.ResolveTitle(name)
+	r.Categories = settings.ResolveCategories(name)
 
 	switch {
-	case d.auth == AuthKey && r.APIKey == "":
+	case d.auth == authKey && r.APIKey == "":
 		return nil, "", &SetupConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", name, APIKeyEnvVar(name))}
-	case d.auth == AuthRegion && r.Region == "":
+	case d.auth == authRegion && r.Region == "":
 		return nil, "", &SetupConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", name)}
 	}
 
@@ -95,6 +96,9 @@ func Open(s Setup) (Provider, string, error) {
 			ce.Prefix = d.prefix(err)
 		}
 		return nil, "", ce
+	}
+	if p == nil {
+		return nil, "", &SetupConstructError{Err: fmt.Errorf("provider %q constructor returned no provider", name)}
 	}
 	return NewRetry(p, s.Retry), model, nil
 }
