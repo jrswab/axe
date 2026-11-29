@@ -21,21 +21,21 @@
 - Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- T1: `unchecked`
-- T2: `unchecked`
-- T3: `unchecked`
-- T4: `unchecked`
-- T5: `unchecked`
-- T6: `unchecked`
-- T7: `unchecked`
-- T7a: `unchecked`
-- T7b: `unchecked`
-- T7c: `unchecked`
-- T8: `unchecked`
-- T8a: `unchecked`
-- T8b: `unchecked`
-- T8c: `unchecked`
-- T9: `unchecked`
+- T1: `checked`
+- T2: `checked`
+- T3: `checked`
+- T4: `checked`
+- T5: `checked`
+- T6: `checked`
+- T7: `checked`
+- T7a: `checked`
+- T7b: `checked`
+- T7c: `checked`
+- T8: `checked`
+- T8a: `checked`
+- T8b: `checked`
+- T8c: `checked`
+- T9: `checked`
 - T10: `unchecked`
 - T11: `unchecked`
 - T11a: `unchecked`
@@ -48,8 +48,8 @@
 - T15: `unchecked`
 - T16: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Implement T1
-- Last completed phase/task/gate and timestamp: planning review checklist r2, 2026-11-29T21:53:35.387390+00:00
+- Next safe action: Gate at a1f0088, T10-T11b reviews, T12-T13b
+- Last completed phase/task/gate and timestamp: T1-T9, 2026-11-29T22:21:02.448635+00:00
 
 ## Gate evidence
 
@@ -198,8 +198,29 @@ Planning review round 2 (checklist, 67d5ba1; shared round 3, last): APPROVED WIT
 
 - Next action: Implement T1
 
+### T1-T9
+
+- Gate: T1-T9
+- Commands/results:
+Commits a2ce260 (T1), 382cc5f (T2), 97a85c7 (T3), e287a59 (T4), 53c65d2 (T5), 84cb6f1 (T6), 6d7ff74 (T7a), 66f3fd6 (T7b), 2aca658 (T7c), a03bf3e (T8a), c4ca01e (T8b), 7325acb (T8c), f59c74f (T9). RED: T1 transport_error_test.go:18 and mcp_classify_test.go:28 against stubs; moves T4-T6 ledger (27 tests, same names, only qualifier/Parent{/CallAgent( and message-prefix edits, TestDispatchToolCall_PassesArtifactContext rule-4 harness, two D-AG9 comments); characterization T7a-T9 pass against today's engine. Gate gate-test-f59c74fd9727-20261129T221258Z go test -race ./... exit 0. Reviews round 1 (11de9fd..f59c74f): Spec APPROVED WITH NITS (every moved assertion preserved; D-AG7 holds; boundaries ok); Standards+Design APPROVED WITH NITS (anchor role on CallAgent -> integration in T13a; TAGS.md in T15; mcpSetupError name comment; gate server should honour r.Context(); non-overlapping markers in blockingAgentServer; skill-path leak parked as P4). Nits folded into T12-T13b dispatch.
+- HEAD commit SHA: `a1f0088b5c1079078f1fb976ca2550b9f919bb8b`
+- Relevant work: `committed` — stash ref `c5f61db28d83f39315d420b1cb40e9a15afa9d46` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Gate at a1f0088, T10-T11b reviews, T12-T13b
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Implement T1
+- Next action: Gate at a1f0088, T10-T11b reviews, T12-T13b

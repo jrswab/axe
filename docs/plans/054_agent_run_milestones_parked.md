@@ -33,3 +33,11 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Evidence.** S2 design review: a negative `Options.MaxTokens` (CLI `--max-tokens -1`) on an agent with tools makes `budget.Exceeded` true at turn 0, the loop breaks with `resp == nil`, and `internal/agentrun/run.go` reads `resp.Content` (and `resp.StopReason` with `--verbose`), a nil dereference. The old engine did the same (`git show 6baadba:pkg/runner/run.go`: the loop's budget break at lines 623-624, then `resp.StopReason` at 761 under verbose and `resp.Content` at 769). `prepare` rejects a negative `MaxTurns` and TOML rejects a negative `budget.max_tokens` (`internal/agent/agent.go`), but nothing checks the flag/option value.
 - **Recommendation.** Reject `MaxTokens < 0` in `agentrun.prepare` as a config error (exit 2), mirroring the negative `MaxTurns` check, with tests for the flag and the `runner.Options` value, plus a CHANGELOG Fixed entry. Today the process panics, so no working caller depends on the current behaviour.
 - **What the run did instead.** Left the behaviour unchanged in 002 (no user-visible change allowed).
+
+## P4 — 003: A sub-agent's missing-skill error shows an absolute path to the parent LLM (pre-existing; decision)
+
+- **Milestone:** 003 (does not block it; recorded for a later decision).
+- **Kind:** decision (security/opacity boundary; changing the text is a behaviour change outside 003's outcome).
+- **Evidence.** 003 T1–T9 design review: when a sub-agent's `skill` file is missing, the `call_agent` tool result returned to the parent LLM reads `skill not found: tried <absolute config path>/axe/<skill>/SKILL.md`. AGENTS.md says sub-agent execution stays opaque and results do not expose files. The 003 characterization tests (`internal/agentrun/nested_result_test.go`, `TestCallAgent_SetupFailureText` skill row and `TestCallAgent_CheckOrder` skill row) pin today's text. Spec row 24 makes only provider-construct errors path-free (milestone 001).
+- **Recommendation.** Decide whether nested setup failures (skill, files, workdir) should become path-free like the provider-construct errors. If yes, do it in 005 (Nested Outcome text), which already rewrites nested failure text, and update those two test rows as an approved rewrite.
+- **What the run did instead.** Kept today's text in 003 (no behaviour change beyond the 003 outcome).
