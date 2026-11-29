@@ -155,7 +155,8 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 		return errorResult(call.ID, agentName, fmt.Sprintf("failed to load agent %q: %s", agentName, err), opts)
 	}
 
-	// Step 7: Parse sub-agent's model
+	// Step 7: Validate the sub-agent's model early to keep today's check order
+	// and wording; provider.Open parses it again below.
 	if _, _, err := provider.ParseModel(cfg.Model); err != nil {
 		return errorResult(call.ID, agentName, fmt.Sprintf("invalid model for agent %q: %s", agentName, err), opts)
 	}
@@ -215,7 +216,8 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 		}
 	}
 
-	// Step 9: Resolve provider configuration
+	// Step 9: Default a nil GlobalConfig. A typed nil inside the Settings
+	// interface would bypass Open's nil-Settings handling.
 	globalCfg := opts.GlobalConfig
 	if globalCfg == nil {
 		globalCfg = &config.GlobalConfig{}
@@ -226,7 +228,8 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 	prov, modelName, err := provider.Open(provider.Setup{
 		Model:    cfg.Model,
 		Settings: globalCfg,
-		// Nested [retry] is not wired: a zero RetryConfig makes one attempt.
+		// Nested [retry] is not wired: a zero RetryConfig makes one attempt
+		// (parked item P-B2 in docs/plans/054_agent_run_milestones_parked.md).
 		Retry: provider.RetryConfig{Verbose: opts.Verbose, Stderr: opts.Stderr},
 	})
 	if err != nil {
