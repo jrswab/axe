@@ -76,7 +76,7 @@ func prepare(spec Spec, live bool) (*prepared, func(), *Failure) {
 	// Step 2: Load agent config
 	searchDirs := agent.BuildSearchDirs("", cwd)
 	if len(spec.AgentsDirs) > 0 {
-		searchDirs = append(spec.AgentsDirs, searchDirs...)
+		searchDirs = append(append([]string(nil), spec.AgentsDirs...), searchDirs...)
 	}
 	cfg, err := agent.Load(spec.AgentName, searchDirs)
 	if err != nil {
