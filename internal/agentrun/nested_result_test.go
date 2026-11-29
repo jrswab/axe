@@ -1,0 +1,301 @@
+package agentrun
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/testutil"
+	"github.com/jrswab/axe/internal/tool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// nestedResultModel is the model line every characterization sub-agent uses.
+const nestedResultModel = "model = \"anthropic/claude-sonnet-4-20250514\"\n"
+
+// nestedResultSuffix ends every wrapped sub-agent failure.
+const nestedResultSuffix = ". You may retry or proceed without this result."
+
+// nestedCall builds a call_agent tool call for agentName with task "T".
+func nestedCall(agentName string) provider.ToolCall {
+	return provider.ToolCall{
+		ID:        "nested-1",
+		Name:      tool.CallAgentToolName,
+		Arguments: map[string]string{"agent": agentName, "task": "T"},
+	}
+}
+
+// newListErrorMCPServer serves a real MCP session whose tools/list answer is
+// replaced by a JSON-RPC error.
+func newListErrorMCPServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "list-error", Version: "1.0.0"}, nil)
+	h := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server { return s }, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(body, &msg) == nil && msg.Method == "tools/list" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"list exploded"}}`, msg.ID)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// TestCallAgent_CheckOrder breaks a sub-agent in two places and pins that the
+// earlier setup check reports first (probes 4, 9-11).
+func TestCallAgent_CheckOrder(t *testing.T) {
+	longName := strings.Repeat("a", 4096)
+	tests := []struct {
+		name       string
+		agentName  string
+		toml       string
+		homeEmpty  bool
+		keyEmpty   bool
+		want       string
+		wantPrefix string
+		wantSuffix string
+		wantLen    int
+	}{
+		{
+			name:      "model before workdir",
+			agentName: "h",
+			toml:      "name = \"h\"\nmodel = \"/\"\nworkdir = \"~/x\"\n",
+			homeEmpty: true,
+			want:      `Error: sub-agent "h" failed - invalid model for agent "h": invalid model format "/": empty provider` + nestedResultSuffix,
+		},
+		{
+			name:      "workdir before files",
+			agentName: "h",
+			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = \"~/x\"\nfiles = [\"[\"]\n",
+			homeEmpty: true,
+			want:      `Error: sub-agent "h" failed - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultSuffix,
+		},
+		{
+			name:      "files before skill",
+			agentName: "h",
+			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = %WORKDIR%\nfiles = [\"[\"]\nskill = \"missing/SKILL.md\"\n",
+			want:      `Error: sub-agent "h" failed - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultSuffix,
+		},
+		{
+			name:       "skill before provider open",
+			agentName:  "h",
+			toml:       "name = \"h\"\n" + nestedResultModel + "skill = \"missing/SKILL.md\"\n",
+			keyEmpty:   true,
+			wantPrefix: `Error: sub-agent "h" failed - failed to load skill for agent "h": skill not found: tried `,
+			wantSuffix: nestedResultSuffix,
+		},
+		{
+			name:      "long name not allowed",
+			agentName: longName,
+			want:      `call_agent error: agent "` + longName + `" is not in this agent's sub_agents list`,
+			wantLen:   4161,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			if tc.toml != "" {
+				toml := strings.ReplaceAll(tc.toml, "%WORKDIR%", fmt.Sprintf("%q", t.TempDir()))
+				writeToolTestAgent(t, agentsDir, tc.agentName, toml)
+			}
+			if tc.homeEmpty {
+				t.Setenv("HOME", "")
+			}
+			if tc.keyEmpty {
+				t.Setenv("ANTHROPIC_API_KEY", "")
+			}
+
+			result := CallAgent(context.Background(), nestedCall(tc.agentName), Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+			})
+
+			if !result.IsError {
+				t.Fatalf("IsError = false, want true (content %q)", result.Content)
+			}
+			if tc.want != "" && result.Content != tc.want {
+				t.Errorf("Content = %q\nwant %q", result.Content, tc.want)
+			}
+			if tc.wantPrefix != "" && !strings.HasPrefix(result.Content, tc.wantPrefix) {
+				t.Errorf("Content = %q, want prefix %q", result.Content, tc.wantPrefix)
+			}
+			if tc.wantSuffix != "" && !strings.HasSuffix(result.Content, tc.wantSuffix) {
+				t.Errorf("Content = %q, want suffix %q", result.Content, tc.wantSuffix)
+			}
+			if tc.wantLen != 0 && len(result.Content) != tc.wantLen {
+				t.Errorf("len(Content) = %d, want %d", len(result.Content), tc.wantLen)
+			}
+		})
+	}
+}
+
+// TestCallAgent_SetupFailureText pins the wrapped text of each setup failure
+// broken alone (probes 10-11).
+func TestCallAgent_SetupFailureText(t *testing.T) {
+	tests := []struct {
+		name      string
+		toml      string
+		homeEmpty bool
+		want      func(configHome string) string
+	}{
+		{
+			name:      "workdir",
+			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = \"~/x\"\n",
+			homeEmpty: true,
+			want: func(string) string {
+				return `Error: sub-agent "h" failed - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultSuffix
+			},
+		},
+		{
+			name: "files",
+			toml: "name = \"h\"\n" + nestedResultModel + "workdir = %WORKDIR%\nfiles = [\"[\"]\n",
+			want: func(string) string {
+				return `Error: sub-agent "h" failed - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultSuffix
+			},
+		},
+		{
+			name: "skill",
+			toml: "name = \"h\"\n" + nestedResultModel + "skill = \"missing/SKILL.md\"\n",
+			want: func(configHome string) string {
+				return `Error: sub-agent "h" failed - failed to load skill for agent "h": skill not found: tried ` +
+					filepath.Join(configHome, "axe", "missing", "SKILL.md") + nestedResultSuffix
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "h", strings.ReplaceAll(tc.toml, "%WORKDIR%", fmt.Sprintf("%q", t.TempDir())))
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			if tc.homeEmpty {
+				t.Setenv("HOME", "")
+			}
+
+			call := nestedCall("h")
+			result := CallAgent(context.Background(), call, Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+			})
+
+			if !result.IsError {
+				t.Errorf("IsError = false, want true")
+			}
+			if want := tc.want(os.Getenv("XDG_CONFIG_HOME")); result.Content != want {
+				t.Errorf("Content = %q\nwant %q", result.Content, want)
+			}
+			if result.CallID != call.ID {
+				t.Errorf("CallID = %q, want %q", result.CallID, call.ID)
+			}
+		})
+	}
+}
+
+// TestCallAgent_MCPFailureText pins the wrapped text of each MCP setup failure
+// and that none of them reaches the provider (probe 12).
+func TestCallAgent_MCPFailureText(t *testing.T) {
+	const unsetVar = "AXE_T7A_UNSET_HEADER_ZZ"
+	tests := []struct {
+		name         string
+		servers      func(t *testing.T) string
+		want         string
+		wantPrefix   string
+		wantContains string
+	}{
+		{
+			name: "connect refused",
+			servers: func(*testing.T) string {
+				return "[[mcp_servers]]\nname = \"s\"\nurl = \"http://127.0.0.1:1/mcp\"\ntransport = \"streamable-http\"\n"
+			},
+			wantPrefix:   `Error: sub-agent "h" failed - failed to connect MCP server "s": connect MCP server "s": `,
+			wantContains: "connection refused",
+		},
+		{
+			name: "unset header variable",
+			servers: func(*testing.T) string {
+				return "[[mcp_servers]]\nname = \"s\"\nurl = \"http://127.0.0.1:1/mcp\"\ntransport = \"streamable-http\"\n[mcp_servers.headers]\nAuthorization = \"${" + unsetVar + "}\"\n"
+			},
+			want: `Error: sub-agent "h" failed - failed to connect MCP server "s": header "Authorization": environment variable "` + unsetVar + `" is not set or empty` + nestedResultSuffix,
+		},
+		{
+			name: "list error",
+			servers: func(t *testing.T) string {
+				srv := newListErrorMCPServer(t)
+				return "[[mcp_servers]]\nname = \"s\"\nurl = \"" + srv.URL + "\"\ntransport = \"streamable-http\"\n"
+			},
+			want: `Error: sub-agent "h" failed - failed to list MCP tools from "s": calling "tools/list": list exploded` + nestedResultSuffix,
+		},
+		{
+			name: "register collision",
+			servers: func(t *testing.T) string {
+				a, _ := newMCPServersTestServer(t, "greet")
+				b, _ := newMCPServersTestServer(t, "greet")
+				return "[[mcp_servers]]\nname = \"a\"\nurl = \"" + a.URL + "\"\ntransport = \"streamable-http\"\n" +
+					"[[mcp_servers]]\nname = \"b\"\nurl = \"" + b.URL + "\"\ntransport = \"streamable-http\"\n"
+			},
+			want: `Error: sub-agent "h" failed - failed to register MCP tools from "b": MCP tool "greet" collision between servers "a" and "b"` + nestedResultSuffix,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+tc.servers(t))
+			unsetEnv(t, unsetVar)
+			mock := testutil.NewMockLLMServer(t, nil)
+			t.Setenv("ANTHROPIC_API_KEY", "k")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+			result := CallAgent(context.Background(), nestedCall("h"), Parent{
+				AllowedAgents: []string{"h"},
+				MaxDepth:      3,
+				GlobalConfig:  &config.GlobalConfig{},
+			})
+
+			if !result.IsError {
+				t.Errorf("IsError = false, want true")
+			}
+			if tc.want != "" && result.Content != tc.want {
+				t.Errorf("Content = %q\nwant %q", result.Content, tc.want)
+			}
+			if tc.wantPrefix != "" {
+				if !strings.HasPrefix(result.Content, tc.wantPrefix) {
+					t.Errorf("Content = %q, want prefix %q", result.Content, tc.wantPrefix)
+				}
+				if !strings.Contains(result.Content, tc.wantContains) {
+					t.Errorf("Content = %q, want it to contain %q", result.Content, tc.wantContains)
+				}
+				if !strings.HasSuffix(result.Content, nestedResultSuffix) {
+					t.Errorf("Content = %q, want suffix %q", result.Content, nestedResultSuffix)
+				}
+			}
+			if got := mock.RequestCount(); got != 0 {
+				t.Errorf("LLM requests = %d, want 0", got)
+			}
+		})
+	}
+}
