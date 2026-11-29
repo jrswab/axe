@@ -76,6 +76,25 @@ func newOllamaTextServer(t *testing.T, rec *headerRecorder) *httptest.Server {
 	return srv
 }
 
+func newOpenRouterTextServer(t *testing.T, rec *headerRecorder) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.record(r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "gen-1", "model": "openai/gpt-4o",
+			"choices": []map[string]any{{
+				"index":         0,
+				"message":       map[string]any{"role": "assistant", "content": "done"},
+				"finish_reason": "stop",
+			}},
+			"usage": map[string]int{"prompt_tokens": 1, "completion_tokens": 1},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // runHelper writes a sub-agent named "helper" with model and calls it once.
 func runHelper(t *testing.T, model string, globalCfg *config.GlobalConfig) provider.ToolResult {
 	t.Helper()
@@ -186,3 +205,112 @@ func TestExecuteCallAgent_NilGlobalConfigEnvOnly(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestExecuteCallAgent_OpenRouterAttribution(t *testing.T) {
+	cfgEntry := config.ProviderConfig{APIKey: "or-key", Referer: "https://cfg.example", Title: "Cfg Title", Categories: "cfg-cat"}
+	tests := []struct {
+		name           string
+		env            map[string]string
+		wantReferer    string
+		wantTitle      string
+		wantCategories string
+	}{
+		{
+			name:        "config only",
+			wantReferer: "https://cfg.example", wantTitle: "Cfg Title", wantCategories: "cfg-cat",
+		},
+		{
+			name: "env wins over config",
+			env: map[string]string{
+				"AXE_OPENROUTER_REFERER":    "https://env.example",
+				"AXE_OPENROUTER_TITLE":      "Env Title",
+				"AXE_OPENROUTER_CATEGORIES": "env-cat",
+			},
+			wantReferer: "https://env.example", wantTitle: "Env Title", wantCategories: "env-cat",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &headerRecorder{}
+			srv := newOpenRouterTextServer(t, rec)
+			for _, k := range []string{"OPENROUTER_API_KEY", "AXE_OPENROUTER_BASE_URL", "AXE_OPENROUTER_REFERER", "AXE_OPENROUTER_TITLE", "AXE_OPENROUTER_CATEGORIES"} {
+				unsetEnv(t, k)
+			}
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			entry := cfgEntry
+			entry.BaseURL = srv.URL
+			globalCfg := &config.GlobalConfig{Providers: map[string]config.ProviderConfig{"openrouter": entry}}
+
+			result := runHelper(t, "openrouter/openai/gpt-4o", globalCfg)
+
+			if result.IsError {
+				t.Fatalf("ExecuteCallAgent() error = %s", result.Content)
+			}
+			h := rec.first(t)
+			if got := h.Get("HTTP-Referer"); got != tc.wantReferer {
+				t.Errorf("HTTP-Referer = %q, want %q", got, tc.wantReferer)
+			}
+			if got := h.Get("X-OpenRouter-Title"); got != tc.wantTitle {
+				t.Errorf("X-OpenRouter-Title = %q, want %q", got, tc.wantTitle)
+			}
+			if got := h.Get("X-OpenRouter-Categories"); got != tc.wantCategories {
+				t.Errorf("X-OpenRouter-Categories = %q, want %q", got, tc.wantCategories)
+			}
+		})
+	}
+}
+
+func TestExecuteCallAgent_SetupErrorText(t *testing.T) {
+	const suffix = ". You may retry or proceed without this result."
+	tests := []struct {
+		name  string
+		model string
+		unset []string
+		env   map[string]string
+		want  string
+	}{
+		{
+			name:  "MissingKeyText",
+			model: "anthropic/claude-test",
+			unset: []string{"ANTHROPIC_API_KEY", "AXE_ANTHROPIC_BASE_URL"},
+			want:  `Error: sub-agent "helper" failed - API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)` + suffix,
+		},
+		{
+			name:  "MissingRegionText",
+			model: "bedrock/anthropic.claude-test",
+			unset: []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AXE_BEDROCK_REGION"},
+			env:   map[string]string{"BEDROCK_API_KEY": "decoy-key"},
+			want:  `Error: sub-agent "helper" failed - region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)` + suffix,
+		},
+		{
+			name:  "UnknownProviderNoKey",
+			model: "groq/llama-3",
+			unset: []string{"GROQ_API_KEY"},
+			want: `Error: sub-agent "helper" failed - failed to create provider for agent "helper": unsupported provider "groq": supported providers are ` +
+				`anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute` + suffix,
+		},
+		{
+			name:  "MalformedModelText",
+			model: "/",
+			want:  `Error: sub-agent "helper" failed - invalid model for agent "helper": invalid model format "/": empty provider` + suffix,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, k := range tc.unset {
+				unsetEnv(t, k)
+			}
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+
+			result := runHelper(t, tc.model, &config.GlobalConfig{})
+
+			if !result.IsError || result.Content != tc.want {
+				t.Errorf("result = {IsError: %v, Content: %q}\nwant {IsError: true, Content: %q}", result.IsError, result.Content, tc.want)
+			}
+		})
+	}
+}

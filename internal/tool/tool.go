@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -155,8 +156,7 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 	}
 
 	// Step 7: Parse sub-agent's model
-	provName, modelName, err := parseModel(cfg.Model)
-	if err != nil {
+	if _, _, err := provider.ParseModel(cfg.Model); err != nil {
 		return errorResult(call.ID, agentName, fmt.Sprintf("invalid model for agent %q: %s", agentName, err), opts)
 	}
 
@@ -221,30 +221,20 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 		globalCfg = &config.GlobalConfig{}
 	}
 
-	var apiKey, baseURL string
-	// @anchor:provider:configuration Match Main's Bedrock region and AWS credential setup for Nested Runs.
-	if provName == "bedrock" {
-		region := globalCfg.ResolveRegion(provName)
-		if region == "" {
-			return errorResult(call.ID, agentName, fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName), opts)
-		}
-		apiKey = region // Bedrock's provider constructor takes the region in the key position.
-	} else {
-		apiKey = globalCfg.ResolveAPIKey(provName)
-		baseURL = globalCfg.ResolveBaseURL(provName)
-		if provider.Supported(provName) && provName != "ollama" && apiKey == "" {
-			envVar := config.APIKeyEnvVar(provName)
-			return errorResult(call.ID, agentName, fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar), opts)
-		}
-	}
-
 	// Step 10: Create provider
-	prov, err := provider.New(provName, apiKey, baseURL)
+	// @anchor:provider:configuration Open each Nested Run's provider from its own model with a single attempt and path-free setup errors.
+	prov, modelName, err := provider.Open(provider.Setup{
+		Model:    cfg.Model,
+		Settings: globalCfg,
+		// Nested [retry] is not wired: a zero RetryConfig makes one attempt.
+		Retry: provider.RetryConfig{Verbose: opts.Verbose, Stderr: opts.Stderr},
+	})
 	if err != nil {
-		if provName == "bedrock" {
-			return errorResult(call.ID, agentName, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, provider.BedrockSetupDiagnostic(err)), opts)
+		var ce *provider.SetupConstructError
+		if errors.As(err, &ce) {
+			return errorResult(call.ID, agentName, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, ce.SafeMessage()), opts)
 		}
-		return errorResult(call.ID, agentName, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, err), opts)
+		return errorResult(call.ID, agentName, err.Error(), opts)
 	}
 
 	// Step 11: Build user message
@@ -506,24 +496,4 @@ func errorResult(callID, agentName, errMsg string, opts ExecuteOptions) provider
 		Content: fmt.Sprintf("Error: sub-agent %q failed - %s. You may retry or proceed without this result.", agentName, errMsg),
 		IsError: true,
 	}
-}
-
-// parseModel splits a "provider/model-name" string into provider and model parts.
-func parseModel(model string) (providerName, modelName string, err error) {
-	idx := strings.Index(model, "/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("invalid model format %q: expected provider/model-name", model)
-	}
-
-	providerName = model[:idx]
-	modelName = model[idx+1:]
-
-	if providerName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty provider", model)
-	}
-	if modelName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
-	}
-
-	return providerName, modelName, nil
 }
