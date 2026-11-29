@@ -13,11 +13,42 @@ import (
 	"github.com/jrswab/axe/internal/provider"
 )
 
+// mcpStep names the MCP setup step that failed.
+type mcpStep int
+
+const (
+	mcpStepConnect mcpStep = iota
+	mcpStepList
+	mcpStepRegister
+)
+
+// mcpSetupError records which MCP setup step failed for which server, so each
+// adapter can render its own text from one connect path.
+type mcpSetupError struct {
+	step   mcpStep
+	server string
+	err    error
+}
+
+// mainFailure renders the setup error as a top-level Failure: connect failures
+// are classified by classifyConnectError, list failures are runtime and
+// register failures are config.
+func (e *mcpSetupError) mainFailure() *Failure {
+	switch e.step {
+	case mcpStepList:
+		return &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("failed to list tools from MCP server %q", e.server), Err: e.err}
+	case mcpStepRegister:
+		return &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to register MCP tools from %q", e.server), Err: e.err}
+	default:
+		return &Failure{Cause: classifyConnectError(e.err), Msg: fmt.Sprintf("failed to connect MCP server %q", e.server), Err: e.err}
+	}
+}
+
 // connectMCP connects every MCP server in order, registers their tools behind
 // the request's built-in tools and appends them to req.Tools. It returns nil
 // when there are no servers. On failure it closes the router itself; on
 // success the caller closes it. Verbose lines never print header values.
-func connectMCP(ctx context.Context, servers []agent.MCPServerConfig, req *provider.Request, verbose bool, stderr io.Writer) (*mcpclient.Router, *Failure) {
+func connectMCP(ctx context.Context, servers []agent.MCPServerConfig, req *provider.Request, verbose bool, stderr io.Writer) (*mcpclient.Router, *mcpSetupError) {
 	if len(servers) == 0 {
 		return nil, nil
 	}
@@ -35,24 +66,21 @@ func connectMCP(ctx context.Context, servers []agent.MCPServerConfig, req *provi
 		client, connErr := mcpclient.Connect(ctx, serverCfg)
 		if connErr != nil {
 			_ = mcpRouter.Close()
-			if classifyConnectError(connErr) == CauseConfig {
-				return nil, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
-			}
-			return nil, &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
+			return nil, &mcpSetupError{step: mcpStepConnect, server: serverCfg.Name, err: connErr}
 		}
 
 		mcpTools, listErr := client.ListTools(ctx)
 		if listErr != nil {
 			_ = client.Close()
 			_ = mcpRouter.Close()
-			return nil, &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("failed to list tools from MCP server %q", serverCfg.Name), Err: listErr}
+			return nil, &mcpSetupError{step: mcpStepList, server: serverCfg.Name, err: listErr}
 		}
 
 		filtered, registerErr := mcpRouter.Register(client, mcpTools, builtinNames)
 		if registerErr != nil {
 			_ = client.Close()
 			_ = mcpRouter.Close()
-			return nil, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to register MCP tools from %q", serverCfg.Name), Err: registerErr}
+			return nil, &mcpSetupError{step: mcpStepRegister, server: serverCfg.Name, err: registerErr}
 		}
 
 		if verbose {

@@ -115,9 +115,9 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		req.Tools = append(req.Tools, tool.CallAgentTool(cfg.SubAgents))
 	}
 
-	mcpRouter, f := connectMCP(ctx, p.effectiveMCP, req, spec.Verbose, stderr)
-	if f != nil {
-		return failed(f)
+	mcpRouter, setupErr := connectMCP(ctx, p.effectiveMCP, req, spec.Verbose, stderr)
+	if setupErr != nil {
+		return failed(setupErr.mainFailure())
 	}
 	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
