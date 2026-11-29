@@ -21,6 +21,7 @@ const defaultUserMessage = "Execute the task described in your instructions."
 // prepared holds the resolved inputs shared by Plan and Run.
 type prepared struct {
 	cfg            *agent.AgentConfig
+	globalCfg      *config.GlobalConfig
 	provName       string
 	modelName      string
 	workdir        string
@@ -103,7 +104,8 @@ func prepare(spec Spec) (*prepared, *Failure) {
 	}
 
 	// Step 5: Load global config
-	if _, err := config.Load(); err != nil {
+	globalCfg, err := config.Load()
+	if err != nil {
 		return nil, &Failure{Cause: CauseConfig, Msg: "failed to load global config", Err: err}
 	}
 
@@ -212,6 +214,7 @@ func prepare(spec Spec) (*prepared, *Failure) {
 
 	return &prepared{
 		cfg:            cfg,
+		globalCfg:      globalCfg,
 		provName:       provName,
 		modelName:      modelName,
 		workdir:        workdir,

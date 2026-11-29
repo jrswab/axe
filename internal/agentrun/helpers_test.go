@@ -3,9 +3,12 @@ package agentrun
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/jrswab/axe/internal/provider"
@@ -72,4 +75,109 @@ func makeStream(events []provider.StreamEvent) *provider.EventStream {
 		i++
 		return ev, nil
 	})
+}
+
+// realAnthropic builds the real Anthropic provider through Spec.Construct,
+// for copies whose assertions read the HTTP mock's request bodies (D11).
+func realAnthropic(r provider.Resolved) (provider.Provider, error) {
+	var opts []provider.AnthropicOption
+	if r.BaseURL != "" {
+		opts = append(opts, provider.WithBaseURL(r.BaseURL))
+	}
+	return provider.NewAnthropic(r.APIKey, opts...)
+}
+
+// scriptedProvider is a Send-only fake that replays queued replies and
+// records every request.
+type scriptedProvider struct {
+	mu       sync.Mutex
+	replies  []any // *provider.Response or error
+	requests []provider.Request
+	sends    int
+}
+
+func newScriptedProvider(replies ...any) *scriptedProvider {
+	return &scriptedProvider{replies: replies}
+}
+
+func (p *scriptedProvider) next(req *provider.Request) any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cp := *req
+	cp.Messages = append([]provider.Message(nil), req.Messages...)
+	p.requests = append(p.requests, cp)
+	if len(p.replies) == 0 {
+		return errors.New("scriptedProvider: no reply queued")
+	}
+	r := p.replies[0]
+	p.replies = p.replies[1:]
+	return r
+}
+
+func (p *scriptedProvider) Send(_ context.Context, req *provider.Request) (*provider.Response, error) {
+	p.mu.Lock()
+	p.sends++
+	p.mu.Unlock()
+	switch r := p.next(req).(type) {
+	case *provider.Response:
+		cp := *r
+		return &cp, nil
+	case error:
+		return nil, r
+	default:
+		return nil, fmt.Errorf("scriptedProvider: reply %T is not a Send reply", r)
+	}
+}
+
+// RequestCount returns the number of recorded requests.
+func (p *scriptedProvider) RequestCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.requests)
+}
+
+// Requests returns a copy of the recorded requests.
+func (p *scriptedProvider) Requests() []provider.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]provider.Request(nil), p.requests...)
+}
+
+// Sends returns how many times Send was called.
+func (p *scriptedProvider) Sends() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.sends
+}
+
+// scriptedStreamProvider adds SendStream from queued event slices.
+type scriptedStreamProvider struct {
+	scriptedProvider
+	streams int
+}
+
+func (p *scriptedStreamProvider) SendStream(_ context.Context, req *provider.Request) (*provider.EventStream, error) {
+	p.mu.Lock()
+	p.streams++
+	p.mu.Unlock()
+	switch r := p.next(req).(type) {
+	case []provider.StreamEvent:
+		return makeStream(r), nil
+	case error:
+		return nil, r
+	default:
+		return nil, fmt.Errorf("scriptedStreamProvider: reply %T is not a stream reply", r)
+	}
+}
+
+// Streams returns how many times SendStream was called.
+func (p *scriptedStreamProvider) Streams() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.streams
+}
+
+// constructing returns a Spec.Construct that hands back prov.
+func constructing(prov provider.Provider) func(provider.Resolved) (provider.Provider, error) {
+	return func(provider.Resolved) (provider.Provider, error) { return prov, nil }
 }
