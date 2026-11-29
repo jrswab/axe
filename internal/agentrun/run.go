@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/memory"
@@ -40,8 +41,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 	defer cancel()
 
 	// Resolve credentials and create the retry-wrapped provider.
-	// @anchor:provider:configuration Open the Main Run's provider from its model, overrides and [retry], mapping setup errors to Outcome causes.
-	prov, _, err := provider.Open(provider.Setup{
+	prov, _, err := openProvider(provider.Setup{
 		Model:     cfg.Model,
 		Settings:  p.globalCfg,
 		APIKey:    spec.APIKey,
@@ -71,29 +71,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		messages = []provider.Message{{Role: "user", Content: p.userMessage}}
 	}
 
-	// cacheEnabled defaults to true; agent TOML can opt out via params.cache_enabled.
-	cacheEnabled := true
-	if cfg.Params.CacheEnabled != nil {
-		cacheEnabled = *cfg.Params.CacheEnabled
-	}
-
-	req := &provider.Request{
-		Model:           p.modelName,
-		System:          p.systemPrompt,
-		Messages:        messages,
-		Temperature:     cfg.Params.Temperature,
-		TemperatureSet:  cfg.Params.TemperatureSet,
-		MaxTokens:       cfg.Params.MaxTokens,
-		ReasoningEffort: cfg.Params.ReasoningEffort,
-		CacheConfig:     cacheEnabled,
-	}
-
-	if cfg.Params.ResponseFormat.IsSet() {
-		req.ResponseFormat = provider.ResponseFormat{
-			Type:   cfg.Params.ResponseFormat.Type,
-			Schema: cfg.Params.ResponseFormat.Schema,
-		}
-	}
+	req := newRequest(cfg, p.modelName, p.systemPrompt, messages)
 
 	tracker := budget.New(p.maxTokens)
 
@@ -417,6 +395,43 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		Artifacts: artifacts,
 		Streamed:  streamed,
 	}
+}
+
+// openProvider opens the retry-wrapped provider for one run. Each caller maps
+// its own Open errors.
+//
+// @anchor:provider:configuration Open the provider of a Main or Nested Run from its model, [retry] and the constructor seam; Main Runs also pass overrides, and Nested setup text stays path-free.
+func openProvider(s provider.Setup) (provider.Provider, string, error) {
+	return provider.Open(s)
+}
+
+// newRequest builds the first request of a run from the agent's params.
+func newRequest(cfg *agent.AgentConfig, model, system string, messages []provider.Message) *provider.Request {
+	// cacheEnabled defaults to true; agent TOML can opt out via params.cache_enabled.
+	// @anchor:provider:policy Resolve each run's own cache choice, defaulting to enabled, at every depth.
+	cacheEnabled := true
+	if cfg.Params.CacheEnabled != nil {
+		cacheEnabled = *cfg.Params.CacheEnabled
+	}
+
+	req := &provider.Request{
+		Model:           model,
+		System:          system,
+		Messages:        messages,
+		Temperature:     cfg.Params.Temperature,
+		TemperatureSet:  cfg.Params.TemperatureSet,
+		MaxTokens:       cfg.Params.MaxTokens,
+		ReasoningEffort: cfg.Params.ReasoningEffort,
+		CacheConfig:     cacheEnabled,
+	}
+
+	if cfg.Params.ResponseFormat.IsSet() {
+		req.ResponseFormat = provider.ResponseFormat{
+			Type:   cfg.Params.ResponseFormat.Type,
+			Schema: cfg.Params.ResponseFormat.Schema,
+		}
+	}
+	return req
 }
 
 // saveMemory appends the run's task and result to the agent's memory file.
