@@ -117,38 +117,37 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		modelStr = modelFlag
 	}
 
-	provName, modelName, err := parseModel(modelStr)
-	if err != nil {
+	// D-B1: a malformed model exits 1 after the entry count is printed.
+	if _, _, err := provider.ParseModel(modelStr); err != nil {
 		return &ExitError{Code: 1, Err: err}
 	}
 
-	// Step 7: Load global config and resolve API key (Req 3.8)
+	// Step 7: Load global config (Req 3.8)
 	globalCfg, err := config.Load()
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
 	}
 
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	region := globalCfg.ResolveRegion(provName)
-
-	// For bedrock, use region as apiKey parameter and clear baseURL
-	if provName == "bedrock" {
-		if region == "" {
-			return &ExitError{Code: 2, Err: fmt.Errorf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = "" // Don't pass baseURL to bedrock
-	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return &ExitError{Code: 2, Err: fmt.Errorf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
-	}
-
-	// Step 8: Create provider (Req 3.7)
-	prov, err := provider.New(provName, apiKey, baseURL)
+	// Step 8: Create provider with the collected agent's retry policy (Req 3.7)
+	// @anchor:provider:configuration Open gc's provider from the collected agent's model and [retry], mapping setup errors to gc exit codes.
+	prov, modelName, err := provider.Open(provider.Setup{
+		Model:    modelStr,
+		Settings: globalCfg,
+		Retry: provider.RetryConfig{
+			MaxRetries:     cfg.Retry.MaxRetries,
+			Backoff:        cfg.Retry.Backoff,
+			InitialDelayMs: cfg.Retry.InitialDelayMs,
+			MaxDelayMs:     cfg.Retry.MaxDelayMs,
+			Verbose:        false,
+			Stderr:         cmd.ErrOrStderr(),
+		},
+	})
 	if err != nil {
+		var configErr *provider.SetupConfigError
+		if errors.As(err, &configErr) {
+			return &ExitError{Code: 2, Err: err}
+		}
+		// Every other Open error is a *provider.SetupConstructError (D-B3 main-path form).
 		return &ExitError{Code: 1, Err: err}
 	}
 

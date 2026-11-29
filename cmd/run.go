@@ -237,23 +237,3 @@ func mapRunnerError(err error) error {
 	}
 	return &ExitError{Code: 1, Err: err}
 }
-
-// parseModel splits a "provider/model-name" string into provider and model parts.
-func parseModel(model string) (providerName, modelName string, err error) {
-	idx := strings.Index(model, "/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("invalid model format %q: expected provider/model-name", model)
-	}
-
-	providerName = model[:idx]
-	modelName = model[idx+1:]
-
-	if providerName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty provider", model)
-	}
-	if modelName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
-	}
-
-	return providerName, modelName, nil
-}

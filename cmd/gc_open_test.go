@@ -233,3 +233,156 @@ func TestGCSendExitError(t *testing.T) {
 		})
 	}
 }
+
+// --- T12a: gc builds its provider through provider.Open ---
+
+func TestGC_RetryHonoured(t *testing.T) {
+	tests := []struct {
+		name      string
+		retry     string
+		wantCalls int
+		wantExit  int
+	}{
+		{name: "max_retries_1_retries_once", retry: "\n[retry]\nmax_retries = 1\nbackoff = \"fixed\"\ninitial_delay_ms = 1\n", wantCalls: 2, wantExit: 0},
+		{name: "max_retries_0_single_attempt", retry: "\n[retry]\nmax_retries = 0\nbackoff = \"fixed\"\ninitial_delay_ms = 1\n", wantCalls: 1, wantExit: 3},
+		{name: "retry_omitted_single_attempt", retry: "", wantCalls: 1, wantExit: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearGCProviderEnv(t)
+			var mu sync.Mutex
+			calls := 0
+			var body string
+			success := startGCMockServer(t, &body, &mu, "analysis result")
+			t.Cleanup(success.Close)
+			failOnce := startGCMockServerError(t)
+			t.Cleanup(failOnce.Close)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				calls++
+				n := calls
+				mu.Unlock()
+				if n == 1 {
+					failOnce.Config.Handler.ServeHTTP(w, r)
+					return
+				}
+				success.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("ANTHROPIC_API_KEY", "test-key")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", server.URL)
+			setupGCOpenAgent(t, "gc-retry", "anthropic/claude-3", tt.retry)
+
+			_, err := executeGC(t, "gc", "gc-retry", "--dry-run")
+
+			if tt.wantExit == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else {
+				requireGCExit(t, err, tt.wantExit)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if calls != tt.wantCalls {
+				t.Errorf("server saw %d requests, want %d", calls, tt.wantCalls)
+			}
+		})
+	}
+}
+
+func TestGC_OpenRouterAttribution(t *testing.T) {
+	const cfg = "[providers.openrouter]\nreferer = \"https://cfg.example\"\ntitle = \"Cfg Title\"\ncategories = \"cfg-cat\"\n"
+	tests := []struct {
+		name                            string
+		env                             bool
+		wantReferer, wantTitle, wantCat string
+	}{
+		{name: "env_over_config", env: true, wantReferer: "https://env.example", wantTitle: "Env Title", wantCat: "env-cat"},
+		{name: "config_when_env_empty", env: false, wantReferer: "https://cfg.example", wantTitle: "Cfg Title", wantCat: "cfg-cat"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearGCProviderEnv(t)
+			var mu sync.Mutex
+			var gotReferer, gotTitle, gotCat string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				gotReferer = r.Header.Get("HTTP-Referer")
+				gotTitle = r.Header.Get("X-OpenRouter-Title")
+				gotCat = r.Header.Get("X-OpenRouter-Categories")
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"analysis result"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+			}))
+			t.Cleanup(server.Close)
+			t.Setenv("OPENROUTER_API_KEY", "test-key")
+			t.Setenv("AXE_OPENROUTER_BASE_URL", server.URL)
+			if tt.env {
+				t.Setenv("AXE_OPENROUTER_REFERER", "https://env.example")
+				t.Setenv("AXE_OPENROUTER_TITLE", "Env Title")
+				t.Setenv("AXE_OPENROUTER_CATEGORIES", "env-cat")
+			}
+			tmpDir := setupGCOpenAgent(t, "gc-openrouter", "openrouter/some/model", "")
+			writeGCConfig(t, tmpDir, cfg)
+
+			_, err := executeGC(t, "gc", "gc-openrouter", "--dry-run")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if gotReferer != tt.wantReferer || gotTitle != tt.wantTitle || gotCat != tt.wantCat {
+				t.Errorf("attribution = (%q, %q, %q), want (%q, %q, %q)", gotReferer, gotTitle, gotCat, tt.wantReferer, tt.wantTitle, tt.wantCat)
+			}
+		})
+	}
+}
+
+func TestGC_BedrockSetupGuidance(t *testing.T) {
+	const guidance = "if AWS_SHARED_CREDENTIALS_FILE is set, correct or unset it"
+	const profileMsg = `profile "nonexistent" not found or missing credentials`
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, home string) []string // returns substrings that must each appear exactly once
+	}{
+		{name: "missing_credentials_file", setup: func(t *testing.T, home string) []string {
+			missing := filepath.Join(home, "does-not-exist.ini")
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
+			return []string{guidance, missing}
+		}},
+		{name: "missing_profile", setup: func(t *testing.T, home string) []string {
+			shared := filepath.Join(home, "credentials.ini")
+			if err := os.WriteFile(shared, []byte("[default]\naws_access_key_id = FAKE\naws_secret_access_key = fake-secret\n"), 0o600); err != nil {
+				t.Fatalf("write credentials: %v", err)
+			}
+			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", shared)
+			t.Setenv("AWS_PROFILE", "nonexistent")
+			return []string{guidance, profileMsg}
+		}},
+		{name: "invalid_region", setup: func(t *testing.T, home string) []string {
+			t.Setenv("AWS_REGION", "us_east_1")
+			return []string{"invalid Bedrock region: use a single lowercase DNS label"}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearGCProviderEnv(t)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("AWS_REGION", "us-west-2")
+			wants := tt.setup(t, home)
+			setupGCOpenAgent(t, "gc-bedrock", "bedrock/anthropic.claude-3", "")
+
+			_, err := executeGC(t, "gc", "gc-bedrock")
+
+			msg := requireGCExit(t, err, 1)
+			for _, want := range wants {
+				if n := strings.Count(msg, want); n != 1 {
+					t.Errorf("error contains %q %d times, want once; error: %q", want, n, msg)
+				}
+			}
+		})
+	}
+}
