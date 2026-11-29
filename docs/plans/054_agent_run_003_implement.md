@@ -2,7 +2,7 @@
 
 ## Context summary
 
-Axe has two engines today. Top-level runs go through `internal/agentrun` (built in 002), and every `call_agent` tool call goes through a second, older engine in `internal/tool`: `ExecuteCallAgent` (`internal/tool/tool.go:91`), its 16-field `ExecuteOptions` (`internal/tool/tool.go:30-47`), its own `runConversationLoop` (`internal/tool/tool.go:377`) and a second dispatch, `dispatchToolCall` (`internal/tool/tool.go:465`). Milestone 003 deletes that engine, so Nested Runs recurse through `agentrun`. Dispatch (MCP → `call_agent` → registry) and MCP connect and classification are written once. As a result, sub-agents gain their own `response_format` and parallel tool calls, and they report the merged loop's max-turns wording. All three are documented bug fixes. Everything else a parent, a provider, an MCP server, the file system or a user can observe stays byte-identical to `339fcd5`. Nested timeout, depth and budget keep today's rules (004). The `call_agent` result text keeps today's wrapper and has no cause text (005). Nested runs create no artifact directory, and memory warnings stay `--verbose`-only (006). The top-level response to a negative `MaxTokens` stays exactly as today (D-AG8; P3 stays parked). MCP classification checks error types first and keeps today's text match as a compatibility fallback, so every exit code is unchanged (D-AG7). Only two assertions change, the approved R7 rewrites. The 27 moved tests keep every assertion. `pkg/runner` gains no export, and `internal/tool` never imports `internal/agentrun`. Decisions D1–D11 and the orchestrator decisions D-AG7–D-AG10 in the [spec](054_agent_run_003_spec.md) are settled and are not re-evaluated here.
+Axe has two engines today. Top-level runs go through `internal/agentrun` (built in 002), and every `call_agent` tool call goes through a second, older engine in `internal/tool`: `ExecuteCallAgent` (`internal/tool/tool.go:91`), its 16-field `ExecuteOptions` (`internal/tool/tool.go:30-47`), its own `runConversationLoop` (`internal/tool/tool.go:377`) and a second dispatch, `dispatchToolCall` (`internal/tool/tool.go:465`). Milestone 003 deletes that engine, so Nested Runs recurse through `agentrun`. Dispatch (MCP → `call_agent` → registry) and MCP connect and classification are written once. As a result, sub-agents gain their own `response_format` and parallel tool calls, and they report the merged loop's max-turns wording. All three are documented bug fixes. Everything else a parent, a provider, an MCP server, the file system or a user can observe stays byte-identical to `339fcd5`. Nested timeout, depth and budget keep today's rules (004). The `call_agent` result text keeps today's wrapper and has no cause text (005). Nested runs create no artifact directory, and memory warnings stay `--verbose`-only (006). The top-level response to a negative `MaxTokens` stays exactly as today (D-AG8; P3 stays parked). MCP classification checks error types first and keeps today's text match as a compatibility fallback, so every exit code is unchanged (D-AG7). Only two assertions change, the approved R7 rewrites. The 27 moved tests keep every assertion. `pkg/runner` gains no export, and `internal/tool` never imports `internal/agentrun`. Decisions D1–D11 and the orchestrator decisions D-AG7–D-AG11 in the [spec](054_agent_run_003_spec.md) are settled and are not re-evaluated here.
 
 ## Execution and evidence rules
 
@@ -93,6 +93,7 @@ These names are binding, so that parallel lanes agree. All are in `internal/agen
   - `loopResult` holds `resp *provider.Response`, `budgetExceeded bool`, the four token totals, `toolCalls int`, `calls []CallRecord` and `failure *Failure`.
   - It owns the budget check before each call and before tools, the token accounting, the no-tools-sent rule, dispatch through `executeToolCalls`, the observer events and call records, and the max-turns failure `agent exceeded maximum conversation turns (N)`.
   - The `[turn N]` lines print only when `rs.verbose && !rs.nested`.
+  - `turnLoop` prints no `Duration:` line; it has no run start time. On a send failure it returns `Failure{Cause: CauseRuntime, Err: err, ProviderCall: true}`, and `Run` (top level only) prints `Duration: %dms` under `--verbose` exactly when `loopResult.failure.ProviderCall` is true, as `internal/agentrun/run.go:275-279` does today. A hook-cancel failure (`internal/agentrun/run.go:317-320`) and the max-turns failure print no `Duration:` line, as today.
   - A nil `budgetTracker` means no check and no accounting.
   - At turn 0 with an exhausted budget:
     - a nested run returns `Failure{Cause: CauseCeiling, Msg: "budget exceeded before first LLM call"}`;
@@ -104,7 +105,7 @@ These names are binding, so that parallel lanes agree. All are in `internal/agen
   - The budget-before-first-call Outcome has `Cause: CauseCeiling` with a non-nil `Err`. T13b updates the `Outcome.Err` comment (`internal/agentrun/spec.go:119`) to "nil for ok, and for ceiling once a provider call was made".
   - The defensive tool-resolve path returns today's plain result (`internal/tool/tool.go:279-283`) straight from `CallAgent`, not through the projection.
 - **No package-level `var`** in non-test `internal/agentrun` files (unchanged from 002).
-- **Import direction.** `internal/agentrun` keeps importing `internal/tool`. `internal/tool` loses `agent`, `artifact`, `budget`, `config`, `mcpclient`, `memory`, `resolve` and `xdg` in T10, and it never imports `internal/agentrun`.
+- **Import direction.** `internal/agentrun` keeps importing `internal/tool`. `internal/tool/tool.go` drops its imports of `agent`, `artifact`, `budget`, `config`, `mcpclient`, `memory`, `resolve` and `xdg` in T10 (other `internal/tool` files, such as `registry.go` and `write_file.go`, keep the imports they use), and it never imports `internal/agentrun`.
 - **Test helpers in `internal/agentrun`.** `unused` also checks test files, so each helper lands in the task of its first caller and never earlier:
 
   | Helper | File | Lands in | First caller |
@@ -138,7 +139,7 @@ Searches ran repository-wide at HEAD `23a775f` with `rg -n '<pattern>' --glob '*
 | | | `internal/tool/call_agent_open_test.go:107`, `:361`; `internal/tool/tool_test.go` literals beside each call above | T4, T5, T6 |
 | `runConversationLoop` (`internal/tool/tool.go:377`) | Deleted | `internal/tool/tool.go:336` | T10 moves it as `nestedConversationLoop`; T13b deletes it after switching to `turnLoop` |
 | `dispatchToolCall` (`internal/tool/tool.go:465`) | Deleted | `internal/tool/tool.go:431`, `:450`; `internal/tool/tool_test.go:1397` | T6 rewrites the test call to `executeToolCalls`; T10 moves the function as `dispatchNestedToolCall`; T13a deletes it |
-| `errorResult` (`internal/tool/tool.go:491`) | Moves | 18 call sites in `ExecuteCallAgent`, for example `internal/tool/tool.go:155`, `internal/tool/tool.go:343` | T10 moves it as `nestedErrorResult`; T13b makes it the projection's wrapper |
+| `errorResult` (`internal/tool/tool.go:491`) | Moves | 12 call sites in `ExecuteCallAgent`, for example `internal/tool/tool.go:155`, `internal/tool/tool.go:343` | T10 moves it as `nestedErrorResult`; T13b makes it the projection's wrapper |
 | `defaultMaxConversationTurns` in `internal/tool` (`internal/tool/tool.go:27`) | Deleted | `internal/tool/tool.go:380` | T10 reuses the `agentrun` constant (`internal/agentrun/prepare.go:27`, same value 50) |
 | `connectMCP` (`internal/agentrun/mcp.go:20`) | Returns `*mcpSetupError` | `internal/agentrun/run.go:118` (`Run`) | T2 (`mainFailure`); T13a adds the nested caller |
 | `mcpclient.Connect` (`internal/mcpclient/mcpclient.go:25`) | Same signature; unsupported transport becomes a typed error with the same text | `internal/agentrun/mcp.go:35`; `internal/tool/tool.go:302` | T1; the nested caller moves in T10 and is replaced by `connectMCP` in T13a |
@@ -176,12 +177,12 @@ Pre-flight: no checklist command runs `go install` or sets `GOPROXY=`. `make api
 
 ### S1 — MCP classification written once (R2, D9, D-AG7)
 
-S1 enables S2: T13a routes nested MCP through `connectMCP`. It runs in parallel with T3–T9. Readiness proof: after T2, `go test -race ./internal/agentrun/... ./internal/mcpclient/...` passes, and `connectMCP` returns `*mcpSetupError`.
+S1 enables S2: T13a routes nested MCP through `connectMCP`. T1 runs in parallel with T3–T9. T2 and T3 both edit `internal/agentrun/run.go`, so T2 lands before T3 (see Ordering). Readiness proof: after T2, `go test -race ./internal/agentrun/... ./internal/mcpclient/...` passes, and `connectMCP` returns `*mcpSetupError`.
 
 - [ ] T1: typed unsupported-transport error and `classifyConnectError` — **R2, D9, D-AG7**. Budget: 30 min
   - Test first:
     - New `internal/mcpclient/transport_error_test.go: TestConnect_UnsupportedTransportErrorType`. `Connect(ctx, agent.MCPServerConfig{Name: "s", URL: "http://127.0.0.1", Transport: "bogus"})` returns an error for which `errors.As` finds `*UnsupportedTransportError` with `Transport == "bogus"`, and `err.Error()` is exactly `unsupported MCP transport "bogus"`. RED: today's `fmt.Errorf` (`internal/mcpclient/mcpclient.go:40`) fails `errors.As`.
-    - New `internal/agentrun/mcp_classify_test.go: TestClassifyConnectError` (table). RED against a stub that returns `CauseRuntime`:
+    - New `internal/agentrun/mcp_classify_test.go: TestClassifyConnectError` (table). The behavioural RED of this task is `TestConnect_UnsupportedTransportErrorType` above; classification is outcome-neutral by D-AG7 (every input keeps today's cause). This table is still written first and observed failing against a stub that returns `CauseRuntime`:
       - `fmt.Errorf("header %q: %w", "A", envinterp.ErrUnsetEnv)` → config;
       - `&mcpclient.UnsupportedTransportError{Transport: "x"}`, also wrapped with `%w` → config;
       - `errors.New("environment variable FOO missing")` → config (fallback, D-AG7);
@@ -191,19 +192,19 @@ S1 enables S2: T13a routes nested MCP through `connectMCP`. It runs in parallel 
     - `internal/mcpclient/mcpclient.go`: add `UnsupportedTransportError` and return it at line 40.
     - `internal/agentrun/mcp.go`: add `classifyConnectError` and replace the inline condition at `internal/agentrun/mcp.go:38` with `classifyConnectError(connErr) == CauseConfig`.
   - No CHANGELOG entry (D-AG7).
-  - Evidence, unchanged: `go test -race ./internal/mcpclient/...` (`internal/mcpclient/mcpclient_test.go` zero diff); `go test -race -run 'TestMCPServers_UnsetHeaderEnvConfigError|TestMCPServers_InvalidServerNoConnect|TestOutcomeMapping_Causes' ./pkg/runner`; cmd evidence `go test -run 'TestIntegration_MCP' ./cmd`.
+  - Evidence, unchanged: `go test -race ./internal/mcpclient/...` (`internal/mcpclient/mcpclient_test.go` zero diff); `go test -run 'TestMCPServers_UnsetHeaderEnvConfigError|TestMCPServers_InvalidServerNoConnect|TestOutcomeMapping_Causes' ./pkg/runner` (not touched, so without `-race`); cmd evidence `go test -run 'TestIntegration_MCP' ./cmd`.
   - Verify: `go test -race ./internal/mcpclient/... ./internal/agentrun/...`; `golangci-lint run ./internal/mcpclient/... ./internal/agentrun/...`.
 
 - [ ] T2: `connectMCP` reports a structured setup error — **R2**. Budget: 20 min
   - `internal/agentrun/mcp.go: connectMCP` returns `(*mcpclient.Router, *mcpSetupError)`. It keeps its order, its verbose lines and the router close on failure (`internal/agentrun/mcp.go:35-56`).
   - Add `mcpSetupError` with `mainFailure() *Failure`, which gives today's `Msg`/`Err`/cause for connect, list and register (`internal/agentrun/mcp.go:37-55`). The call site at `internal/agentrun/run.go:118-121` uses it.
   - `nestedDetail` is not added here: it has no reader until T13a.
-  - No RED (refactor). Evidence, unchanged: `go test -race -run 'TestOutcomeMapping_Causes|TestMCPServers_UnsetHeaderEnvConfigError|TestMCPServers_DuplicateNameConfigError' ./pkg/runner`; `go test -race ./internal/agentrun/...` (`mcp_servers_test.go`, `hook_mcp_test.go`, `tools_option_test.go` unchanged).
+  - No RED (refactor). Evidence, unchanged: `go test -run 'TestOutcomeMapping_Causes|TestMCPServers_UnsetHeaderEnvConfigError|TestMCPServers_DuplicateNameConfigError' ./pkg/runner` (not touched, so without `-race`); `go test -race ./internal/agentrun/...` (`mcp_servers_test.go`, `hook_mcp_test.go`, `tools_option_test.go` unchanged).
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
 ### S2 — Nested Runs through `agentrun` (R1, R4, R5, R6, R8)
 
-Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use its helpers) and touch only new test files, so they can run in parallel with T5–T6. T9 runs any time before T11b. T10 needs T6, T7 and T8. T11a → T11b follow T10 and T2.
+Order: T2 → T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use its helpers) and touch only new test files, so they can run in parallel with T5–T6. T9 runs any time before T11b. T10 needs T6, T7 and T8. T11a → T11b follow T10 and T2.
 
 - [ ] T3: the nested entry `CallAgent` lands as an adapter over today's engine — **R1 (D5), R8 (parity helper), D3**. Budget: 30 min
   - New `internal/agentrun/nested.go`:
@@ -280,9 +281,14 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
   - [ ] T7b: budget rows, verbose line counts and the no-tools-sent rule — **R5, R6, D7, D-AG10**. Budget: 30 min
     - In `internal/agentrun/nested_result_test.go`:
       - `TestCallAgent_BudgetBeforeFirstCall`: `BudgetTracker` from `budget.New(5)` with `Add(3, 3)`, verbose stderr buffer. The result is the probe 6 text with `IsError` true, the mock count is 0, and the stderr buffer has exactly two `[sub-agent] "h" failed: budget exceeded before first LLM call` lines.
-      - `TestCallAgent_BudgetAfterResponse`: `budget.New(5)`, memory enabled with `XDG_DATA_HOME=t.TempDir()`, and one response with 10+10 tokens. The result is `final` with `IsError` false. The memory file holds an entry whose task is `Task: T` and whose result is `final`.
+      - `TestCallAgent_BudgetAfterResponse` (table). Memory is enabled with `XDG_DATA_HOME=t.TempDir()` in every row, and each row asserts the memory file holds one entry whose task is `Task: T` and whose result is the row's result text:
+        - final-text row: `budget.New(5)`, one `testutil.AnthropicResponseWithTokens("final", 10, 10)`. Result `final`, `IsError` false, 1 request (edge row "final response pushes the budget over").
+        - tool-use row (the stop-before-tools branch, `internal/tool/tool.go:414-417`): sub-agent `tools = ["read_file"]`, `budget.New(5)`, one `testutil.AnthropicToolUseResponseWithTokens("reading", <one read_file call>, 10, 10)`. Result `reading`, `IsError` false, exactly 1 request (the tool never runs).
+        - turn > 0 row (the before-call branch with an earlier response, `internal/tool/tool.go:386-388`): sub-agent `sub_agents = ["g"]` with `Parent{MaxDepth: 3}` and `budget.New(45)`. The sub-agent's first reply is `testutil.AnthropicToolUseResponse("Delegating", <call_agent g>)` (10+20 tokens); the grandchild answers `testutil.AnthropicResponseWithTokens("g done", 10, 10)`, which exhausts the shared tracker (50 of 45). The sub-agent's turn-2 check then stops it: result `Delegating`, `IsError` false, exactly 2 requests (sub-agent, grandchild).
+
+        All rows pass against today's engine through T3's adapter, before T10.
       - `TestCallAgent_VerboseFailureLineCount` (table):
-        - provider-call failure (`testutil.AnthropicErrorResponse(500, "api_error", "boom")`, `[retry]` omitted) → 2 `failed:` lines;
+        - provider-call failure (`testutil.AnthropicErrorResponse(500, "api_error", "boom")`, `[retry]` omitted) → 2 `failed:` lines, and no `Duration:`, `[turn` or `Tokens:` line in the buffer (pins the top-level-only `Duration:` print of the design choices);
         - load failure (unknown agent dir) → 1 line;
         - task of 80 characters → the `Calling` line shows it whole;
         - 81 characters → the first 80 plus `...`;
@@ -308,7 +314,7 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
   - Each subtask records its passing run before T10. There is no RED.
   - [ ] T8a: stdin, streaming, tool order and diagnostics — **R4, R5**. Budget: 30 min
     - `TestRun_NestedNeverReadsStdin`: the parent `Spec` has pre-built `Messages` and `Stdin: &recordingReader{}`, and the parent delegates once. Afterwards the reader's count is 0.
-    - `TestRun_NestedNeverStreams`: the child TOML has `stream = true`, and the parent `Spec` has `StreamWriter: buf`. The child's request bodies have no `"stream":true`, the parent's tool result for the child is the child's text, and `buf` stays empty (edge row "`stream = true`").
+    - `TestRun_NestedNeverStreams`: the child TOML has `stream = true`, and the parent `Spec` has `StreamWriter: buf`. The child's request bodies have no `"stream":true` and the parent's tool result for the child is the child's text (edge row "`stream = true`"). The request-body check is the pre-switch evidence; `buf` is not asserted, because a parent with tools never streams to it. T12 adds a fake row asserting `Streams() == 0`.
     - `TestCallAgent_NestedToolOrder`: the sub-agent has `sub_agents = ["g"]` and `tools = ["read_file"]`. Its request's `tools[].name` order is `call_agent`, then `read_file` (D6).
     - `TestRun_NestedPrintsNoTopLevelDiagnostics`: a verbose parent with `MaxTokens` 45, a parent tool-use reply of 10+20 tokens and a child reply of 10+10 tokens. Parent stderr has exactly:
       - 2 `[turn ` lines (both turn 1);
@@ -332,8 +338,8 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T8c: deadline, sibling budget and retry under a deadline — **R4, R6, R9, D-AG8 (nested only)**. Budget: 30 min
     - `TestCallAgent_DeadlineFromTopLevel` (table):
-      - `CallAgent` with `Parent{Depth: 1, MaxDepth: 3, Timeout: 1}`; the sub-agent has its own `timeout = 100`, and the server blocks until the request context ends. The result is a wrapped failure containing `context deadline exceeded`, returned in under 5 s;
-      - `Run` with a top-level `sub_agents_config.timeout = 1`, child → grandchild, and a grandchild with `timeout = 100` whose server blocks. The parent's tool result for the child is a wrapped failure, and `Run` returns in under 5 s.
+      - `CallAgent` with `Parent{Depth: 1, MaxDepth: 3, Timeout: 1}`; the sub-agent has its own `timeout = 100`, and the server blocks until the request context ends. The result is a wrapped failure containing `context deadline exceeded`, returned in under 5 s. This row is the discriminating one: with a context that has no deadline, only `Parent.Timeout` can end a depth-2 run in time;
+      - `Run` with a top-level `sub_agents_config.timeout = 1`, child → grandchild, and a grandchild with `timeout = 100` whose server blocks. The parent's tool result for the child is a wrapped failure, and `Run` returns in under 5 s. This row is supporting evidence only: the child's own 1 s deadline also bounds the grandchild, so it cannot tell the two deadlines apart.
     - `TestRun_NestedBudgetSiblings` (table). The parent sends two `call_agent` calls (A and B) in one turn, and `Spec.MaxTokens` is 45. Parent tool-use is 10+20 tokens; A's reply is 10+10 tokens, so A's response pushes the budget over. A has memory enabled.
       - row `parent parallel = false`: the calls run in model order;
       - row `parallel omitted`: B's sub-agent has one MCP server reached through a gate `httptest` server. The gate polls (up to 10 s) for A's memory file before proxying to `newMCPServersTestServer`. A's memory is saved only after A's turn loop has added its tokens, and B checks the budget only after its MCP servers connect (`internal/tool/tool.go:288-336`), so B's check deterministically sees the exhausted budget.
@@ -346,7 +352,7 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
       - expected: a wrapped failure, returned in under 5 s (the backoff).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T9: D-AG8 characterization at the top level — **R6, D-AG8**. Budget: 15 min. Location per blocker B1 (recommended answer applied).
+- [ ] T9: D-AG8 characterization at the top level — **R6, D-AG8**. Budget: 15 min. Location per decision D-AG11 (new file in `pkg/runner`).
   - New `pkg/runner/negative_max_tokens_test.go: TestRun_NegativeMaxTokensSingleShot`. It goes through public `Run` with an agent that has no tools, `MaxTokens` pointing to -1, and one `testutil.AnthropicResponseWithTokens("hello", 3, 4)`. Assert the probe 13 values:
     - exactly 1 request, and stdout `hello`;
     - `IsBudgetExceededError(err)`, with `Error()` equal to `budget exceeded: used 7 of -1 tokens; increase --max-tokens or reduce prompt/tool output`;
@@ -368,7 +374,7 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
   - `internal/tool/tool.go` keeps only `CallAgentToolName`, `CallAgentTool` and `EffectiveAllowedHosts` (`internal/tool/tool.go:23-86`). Everything else in the file leaves with the move: the options type, the entry, the loop, the second dispatch, the error wrapper, the turn-limit constant, and the imports nothing else uses.
     - Depends on reads: `internal/agentrun/dispatch.go:133` (switched in T3); `pkg/runner/bedrock_parity_test.go:137-140` (T3); `internal/tool/call_agent_open_test.go` (deleted in T4); the `internal/tool/tool_test.go` callers (moved in T5 and T6). Every remaining reader is inside the deleted code. Runs after T6.
   - `internal/tool/registry.go:94`: the comment reads `// Both cmd/run.go and internal/agentrun call this after NewRegistry().` (D11).
-  - No RED (move). Evidence, all unchanged: `go test -race ./internal/agentrun/... ./internal/tool/...` (every T4–T8 test), `go test -race ./pkg/runner/...`, and cmd evidence `go test ./cmd/...`.
+  - No RED (move). Evidence, all unchanged: `go test -race ./internal/agentrun/... ./internal/tool/...` (every T4–T8 test), `go test ./pkg/runner/...` (not touched, so without `-race`), and cmd evidence `go test ./cmd/...`.
   - R1 checks after this task:
     - `go build ./...` passes;
     - `go list -deps ./internal/tool | grep -c internal/agentrun` prints `0`;
@@ -377,19 +383,19 @@ Order: T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (they use
 
 - [ ] T11: top-level pieces the nested run will share (parent; split below) — **R2, R6 (enabling S3)**
   - [ ] T11a: `openProvider` and `newRequest` — **D10**. Budget: 20 min
-    - In `internal/agentrun/run.go`, add `openProvider` around the one `provider.Open` call (`internal/agentrun/run.go:43-51`). It carries `// @anchor:provider:configuration Open the provider of a Main or Nested Run from its model, [retry] and the constructor seam; Main Runs also pass overrides, and Nested setup text stays path-free.`
+    - In `internal/agentrun/run.go`, add `openProvider` around the one `provider.Open` call (`internal/agentrun/run.go:43-51`). It carries `// @anchor:provider:configuration Open the provider of a Main or Nested Run from its model, [retry] and the constructor seam; Main Runs also pass overrides, and Nested setup text stays path-free.` This anchor replaces the one at `internal/agentrun/run.go:43`, which moves with the call and is not left behind.
     - Add `newRequest`. It builds the request of `internal/agentrun/run.go:74-96` and carries `// @anchor:provider:policy Resolve each run's own cache choice, defaulting to enabled, at every depth.` on the cache choice.
     - `Run` uses both, and its error mapping stays where it is. The nested code still has its own `Open` and request until T12.
-    - No RED (refactor). Evidence, unchanged: `go test -race ./internal/agentrun/...`; `go test -race -run 'TestRun_OpenErrorMapping|TestRun_ParamsOutput|TestBedrock_AWSRunParity|TestCredentialsOption_' ./pkg/runner`.
+    - No RED (refactor). Evidence, unchanged: `go test -race ./internal/agentrun/...`; `go test -run 'TestRun_OpenErrorMapping|TestRun_ParamsOutput|TestBedrock_AWSRunParity|TestCredentialsOption_' ./pkg/runner` (not touched, so without `-race`).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T11b: `turnLoop` — **R6, D-AG8**. Budget: 30 min
-    - New `internal/agentrun/loop.go`. Move the turn loop (`internal/agentrun/run.go:252-362`) out of `Run` and into `(*runState).turnLoop`, as the design choices say. Add the `runState` fields `maxTurns`, `observer` and `streamEnabled`.
+    - New `internal/agentrun/loop.go`. Move the turn loop (`internal/agentrun/run.go:252-362`) out of `Run` and into `(*runState).turnLoop`, as the design choices say. Add the `runState` fields `maxTurns`, `observer` and `streamEnabled`. The verbose `Duration:` print on a send failure (`internal/agentrun/run.go:276-278`) stays in `Run`, which prints it only when `loopResult.failure.ProviderCall` is true; `turnLoop` has no start time and prints no `Duration:` line.
     - `Run` keeps the single-shot path (`internal/agentrun/run.go:194-227`, no budget check before its call), the post-loop budget line and summary (`internal/agentrun/run.go:364-378`), and the Outcome build.
     - The turn-0 path for an exhausted budget is unchanged. It breaks with `budgetExceeded` and a nil response, so the top-level behaviour with a negative `MaxTokens` and tools is kept exactly (D-AG8).
     - No nested branch is added yet; it lands in T13b with its first reader.
     - No RED (refactor). Evidence, unchanged:
       - `go test -race ./internal/agentrun/...` (`TestRun_BudgetTracking`, `TestRun_MaxTurnsConfigured`, `TestRun_ParallelCallsOverlap` and the hook and observer copies);
-      - `go test -race ./pkg/runner/...` (T9, `TestRun_BudgetExceeded`, `TestToolObserverDryRunAndBudget`);
+      - `go test ./pkg/runner/...` (not touched, so without `-race`; T9, `TestRun_BudgetExceeded`, `TestToolObserverDryRunAndBudget`);
       - cmd evidence: `go test -run 'TestRun_BudgetExceeded|TestRun_BudgetJSON_IncludesFields|TestRun_BudgetTomlUsedWhenFlagZero|TestRun_MaxTurns' ./cmd`.
     - Verify: `golangci-lint run ./internal/agentrun/...`.
 
@@ -410,29 +416,31 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
       - setup: the parent model is `anthropic/…` and the child model is `openai/gpt-4o`, with API keys for both in `config.toml`. `AXE_OPENAI_BASE_URL` points at a closed `httptest` server, so nothing leaves the machine before the switch. `Construct` is `constructByName(map[string]provider.Provider{"anthropic": parentFake, "openai": childFake})`, both `scriptedProvider`. `constructByName` lands here.
       - expected: `childFake.RequestCount()` is 1, and the parent's second request carries the tool result `child text` with `IsError` false.
       - RED against T11b: the child uses the default constructor and fails with connection refused.
+    - Add a `fake` row to T8a's `TestRun_NestedNeverStreams` (an addition; the pre-switch row is unchanged). Same TOMLs, with `Construct: constructByName` returning a `scriptedProvider` for the parent and a `scriptedStreamProvider` (`internal/agentrun/helpers_test.go:155-180`) for the child, whose queue holds one `*provider.Response`. Expected: the child fake's `Streams()` is 0 and `Sends()` is 1. Before T12 this row cannot reach the child, so it lands here and passes at once; the behaviour it pins (no nested streaming) is unchanged.
   - Implement in `internal/agentrun/nested.go`:
     - the nested `Open` goes through `openProvider` with `Construct: parent.Construct`, keeping today's error texts (`internal/tool/tool.go:233-239`);
     - the nested request goes through `newRequest`;
     - add `Parent.Construct` and `runState.construct`. `Run` sets it from `spec.Construct`. Dispatch and the grandchild `Parent` in `nestedConversationLoop` pass it on;
     - delete the two moved nested anchors. The `openProvider` and `newRequest` anchors now cover both depths (D10). Depends on reads: none; the anchored code is replaced in this task.
   - `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains the R11 `response_format` entry verbatim: "Sub-agents now send their own `params.response_format`. Previously it was ignored for sub-agent runs."
-  - Evidence, unchanged: every T4–T9 test; `go test -race -run 'TestBedrock_AWSRunParity|TestRun_IndependentCacheChoices|TestCredentialsOption_' ./pkg/runner`.
-  - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/...`.
+  - Evidence, unchanged: every T4–T9 test; `go test -run 'TestBedrock_AWSRunParity|TestRun_IndependentCacheChoices|TestCredentialsOption_' ./pkg/runner` (not touched, so without `-race`).
+  - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
 - [ ] T13: one dispatch, one MCP setup and one loop at every depth (parent; split below) — **R2, R3, R6, R7**
   - [ ] T13a: nested dispatch and MCP through the single implementations — **R2, R3 (parallel tool calls)**. Budget: 30 min
     - Test first, in `internal/agentrun/nested_fixes_test.go`: `TestCallAgent_ParallelToolCalls` (table). It follows `TestRun_ParallelCallsOverlap` (`internal/agentrun/dispatch_test.go:18`) and reuses `overlapCommand` (`internal/agentrun/dispatch_test.go:14-16`).
       - setup: the sub-agent has `tools = ["run_command"]` and `workdir` set to a temp dir. The mock's child replies are an Anthropic tool use with two `run_command` calls (`call_a`, `call_b`), then a final text. The results come from the child's second request through `anthropicToolResults`.
+      - Poll counts follow `TestRun_ParallelCallsOverlap`: 100 polls for the overlapping rows (1 and 3), 10 polls for the sequential row (2).
       - row 1, sub-agent `parallel` omitted, through `CallAgent`: both results contain their `saw-` marker. RED against T12, where call A waits out its bound before B starts.
       - row 2, sub-agent `[sub_agents_config] parallel = false`: `call_a` has no `saw-b`, and `call_b` has `saw-a` (the sequential guard, which passes before and after).
       - row 3, through `Run`: the parent sets `parallel = false` and the sub-agent omits it. Both markers are present. RED against T12.
     - Implement:
-      - `runNested` builds a nested `runState` (design choices; add `nested`, `subAgentTimeout` and `defaultArtifactWrite`). Its tool calls go through `(*runState).executeToolCalls`, which replaces `dispatchNestedToolCall` and the inline grandchild `Parent` in `nestedConversationLoop`. The loop itself stays until T13b.
+      - T13a splits `runNested` out of `CallAgent`: `CallAgent` keeps argument validation, the depth check and the verbose `Calling` line, and calls `runNested` for everything from the sub-agent load on (still ending in `nestedConversationLoop` and `nestedErrorResult` until T13b). `runNested` builds a nested `runState` (design choices; add `nested`, `subAgentTimeout` and `defaultArtifactWrite`). Its tool calls go through `(*runState).executeToolCalls`, which replaces `dispatchNestedToolCall` and the inline grandchild `Parent` in `nestedConversationLoop`. The loop itself stays until T13b.
       - In `executeToolCalls`: the `[mcp] Routing` line prints only when `!rs.nested`; `tool.ExecContext.DefaultArtifactWrite` reads `rs.defaultArtifactWrite`; the grandchild `Parent` takes `Timeout` from `rs.subAgentTimeout` and sets its artifact fields only when `!rs.nested`.
       - Nested MCP goes through `connectMCP(ctx, cfg.MCPServers, req, false, nil)`. Failures are wrapped with `mcpSetupError.nestedDetail()`, and the router closes when the nested run returns. The deadline still starts after MCP connects (`internal/tool/tool.go:322-330`).
       - Delete `dispatchNestedToolCall`. Depends on reads: `nestedConversationLoop`'s two dispatch calls, switched in this task.
     - `CHANGELOG.md` `### Fixed` gains the R11 parallel entry verbatim: "Sub-agents now run several tool calls from one turn concurrently, following their own `[sub_agents_config] parallel` setting (default true). Previously they always ran them one at a time."
-    - Evidence, unchanged: T7a MCP rows, T8b routing, every moved test; `go test -race -run 'TestMCPServers_SubAgentNotInherited|TestTools_SubAgentNotInherited|TestToolObserverSubAgentNoHook|TestRun_SubAgent|TestOutcomeMapping_Causes' ./pkg/runner`; cmd evidence `go test -run 'TestIntegration_SubAgent|TestIntegration_Tools_MixedWithSubAgents|TestRun_SubAgent|TestIntegration_MCP' ./cmd`. Apply the order-dependence stop rule.
+    - Evidence, unchanged: T7a MCP rows, T8b routing, every moved test; `go test -run 'TestMCPServers_SubAgentNotInherited|TestTools_SubAgentNotInherited|TestToolObserverSubAgentNoHook|TestRun_SubAgent|TestOutcomeMapping_Causes' ./pkg/runner` (not touched, so without `-race`); cmd evidence `go test -run 'TestIntegration_SubAgent|TestIntegration_Tools_MixedWithSubAgents|TestRun_SubAgent|TestIntegration_MCP' ./cmd`. Apply the order-dependence stop rule.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T13b: the merged loop at every depth, the projection and the R7 rewrites — **R6, R7, R1 (no second loop), D2, D7, D10**. Budget: 30 min
     - Test first (the approved rewrites):
@@ -457,7 +465,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
 - [ ] T14: race test for parallel nested runs — **R9**. Budget: 30 min. After T13b; may run in parallel with T15.
   - In `internal/agentrun/concurrency_test.go`, add `TestCallAgent_ConcurrentNestedRuns` (table). `funcProvider` lands here. Each fake answers by the request's system prompt and message count, so the order of parallel calls never matters.
-    - row `parallel siblings`: the parent sends two `call_agent` calls in one turn. Each sub-agent has `tools = ["run_command"]` and makes two `run_command` calls (`echo a`, `echo b`) in one turn, then answers. One `Construct` serves the parent and both children. Expected: the Outcome cause is `ok`, the parent's second request carries both children's texts, and each child's fake saw exactly 2 requests.
+    - row `parallel siblings`: the parent sends two `call_agent` calls in one turn. Each sub-agent has `tools = ["run_command"]` and makes two `run_command` calls (`echo a`, `echo b`) in one turn, then answers. One `Construct` serves the parent and both children: it returns a single `funcProvider` that routes each request by its system prompt (parent, child 1, child 2) and counts requests per prompt. Expected: the Outcome cause is `ok`, the parent's second request carries both children's texts, and each child's fake saw exactly 2 requests.
     - row `concurrent runs`: two goroutines run `Run` at the same time, each with its own constructor and its own parent and child fakes, and distinct prompts. Each run's fakes see only their own run's requests (edge row "Concurrent `runner.Run` calls with sub-agents").
   - New behaviour is covered by T12 and T13a. This test has no RED of its own; it must pass under `-race`.
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
@@ -494,7 +502,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
   - Zero-diff checks:
     - `git diff 339fcd5 -- cmd` prints nothing.
-    - `git diff --stat 339fcd5 -- pkg/runner` lists only `pkg/runner/max_turns_option_test.go` (line 191) and `pkg/runner/bedrock_parity_test.go` (imports and the `parityNested` body), plus the new `pkg/runner/negative_max_tokens_test.go` under blocker B1's recommended answer.
+    - `git diff --stat 339fcd5 -- pkg/runner` lists only `pkg/runner/max_turns_option_test.go` (line 191) and `pkg/runner/bedrock_parity_test.go` (imports and the `parityNested` body), plus the new `pkg/runner/negative_max_tokens_test.go` (decision D-AG11; spec R8 as amended).
     - `git diff 339fcd5 -- internal/mcpclient/mcpclient_test.go` prints nothing.
     - In `git diff 339fcd5 -- internal/tool/tool_test.go`, every hunk is a whole moved function, a removed helper or import, or one of the two D-AG9 comment lines. `TestCallAgentTool_Definition`, `TestCallAgentTool_EmptyAgents` and the body of `TestEffectiveAllowedHosts` are byte-identical, and `git diff 339fcd5 -- internal/tool/verbose_test.go` prints nothing.
   - Assertion ledger: the checkpoint holds one row per moved function (27, from T4–T6), naming where each original assertion now lives, plus the one R7 change (T13b). Any assertion without a surviving copy is a blocker: stop and report.
@@ -595,7 +603,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
 ## Ordering and parallel work
 
-1. **S1:** T1 → T2. These run in parallel with T3–T9 (they touch `internal/mcpclient` and `internal/agentrun/mcp.go`). T2 must land before T11a (both edit `run.go`).
+1. **S1:** T1 → T2, then T2 → T3. T1 may run in parallel with T3–T9 (it edits only `internal/mcpclient` and `internal/agentrun/mcp.go`). T2 and T3 both edit `internal/agentrun/run.go` (T2 the `connectMCP` call site, T3 the `allowedHosts` field set in `Run`), so they are serialised: T2 lands before T3. T2 also lands before T11a.
 2. **S2:** T3 → T4 → T5 → T6, in sequence (T5 and T6 edit the same two files).
    - After T4: T7a → T7b → T7c (same new file) and T8a → T8b → T8c (same new file), the two chains in parallel with each other and with T5–T6.
    - T9 is independent (`pkg/runner` only) and runs any time before T11b.
