@@ -50,6 +50,9 @@ type runState struct {
 	budgetTracker   *budget.BudgetTracker
 	agentsDirs      []string
 	hook            ToolHook
+	maxTurns        int
+	observer        ToolObserver
+	streamEnabled   bool
 }
 
 // executeToolCalls decides all calls before dispatching any and returns their

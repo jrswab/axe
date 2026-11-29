@@ -140,30 +140,27 @@ func Run(ctx context.Context, spec Spec) Outcome {
 	var resp *provider.Response
 	var streamed bool
 
-	sendRequest := func() error {
+	sendRequest := func() (*provider.Response, error) {
 		if streamEnabled {
 			stream, streamErr := retryProv.SendStream(ctx, req)
 			if streamErr != nil {
-				return streamErr
+				return nil, streamErr
 			}
 			var textWriter io.Writer
 			if spec.StreamWriter != nil && len(req.Tools) == 0 {
 				textWriter = spec.StreamWriter
 			}
-			var drainErr error
-			resp, drainErr = DrainEventStream(stream, textWriter)
+			r, drainErr := DrainEventStream(stream, textWriter)
 			if drainErr != nil {
-				return drainErr
+				return nil, drainErr
 			}
-			resp.Model = req.Model
+			r.Model = req.Model
 			if textWriter != nil {
 				streamed = true
 			}
-			return nil
+			return r, nil
 		}
-		var sendErr error
-		resp, sendErr = retryProv.Send(ctx, req)
-		return sendErr
+		return retryProv.Send(ctx, req)
 	}
 
 	var totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheWriteTokens, totalToolCalls int
@@ -171,7 +168,8 @@ func Run(ctx context.Context, spec Spec) Outcome {
 
 	if len(req.Tools) == 0 {
 		// Single-shot: no tools, no conversation loop
-		if err := sendRequest(); err != nil {
+		var err error
+		if resp, err = sendRequest(); err != nil {
 			if spec.Verbose {
 				_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
 			}
@@ -226,119 +224,26 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			budgetTracker:   tracker,
 			agentsDirs:      spec.AgentsDirs,
 			hook:            spec.ToolHook,
+			maxTurns:        p.maxTurns,
+			observer:        spec.ToolObserver,
+			streamEnabled:   streamEnabled,
 		}
 
 		// Conversation loop: handle tool calls
-		budgetExceeded := false
-		for turn := 0; turn < p.maxTurns; turn++ {
-			// Check budget before making LLM call
-			if tracker.Exceeded() {
-				budgetExceeded = true
-				break
+		lr := rs.turnLoop(ctx, req, sendRequest)
+		if lr.failure != nil {
+			if lr.failure.ProviderCall && spec.Verbose {
+				_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
 			}
-
-			if spec.Verbose {
-				pendingToolCalls := 0
-				for _, m := range req.Messages {
-					if m.Role == "tool" {
-						pendingToolCalls += len(m.ToolResults)
-					}
-				}
-				if streamEnabled {
-					_, _ = fmt.Fprintf(stderr, "[turn %d] Streaming request (%d messages)\n", turn+1, len(req.Messages))
-				} else {
-					_, _ = fmt.Fprintf(stderr, "[turn %d] Sending request (%d messages, %d tool calls pending)\n", turn+1, len(req.Messages), pendingToolCalls)
-				}
-			}
-
-			if err := sendRequest(); err != nil {
-				if spec.Verbose {
-					_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
-				}
-				return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
-			}
-
-			totalInputTokens += resp.InputTokens
-			totalOutputTokens += resp.OutputTokens
-			totalCacheReadTokens += resp.CacheReadTokens
-			totalCacheWriteTokens += resp.CacheWriteTokens
-			tracker.Add(resp.InputTokens, resp.OutputTokens)
-
-			if spec.Verbose {
-				label := "Received response"
-				if streamEnabled {
-					label = "Stream complete"
-				}
-				_, _ = fmt.Fprintf(stderr, "[turn %d] %s: %s (%d tool calls)\n", turn+1, label, resp.StopReason, len(resp.ToolCalls))
-			}
-
-			// Append assistant response to history before deciding if we continue
-			req.Messages = append(req.Messages, provider.Message{
-				Role:      "assistant",
-				Content:   resp.Content,
-				ToolCalls: resp.ToolCalls,
-			})
-
-			// No tool calls: conversation is done
-			if len(resp.ToolCalls) == 0 {
-				break
-			}
-
-			// Stop before executing tools if budget is exceeded
-			if tracker.Exceeded() {
-				budgetExceeded = true
-				break
-			}
-
-			totalToolCalls += len(resp.ToolCalls)
-
-			// Execute tool calls
-			results, f := rs.executeToolCalls(ctx, resp.ToolCalls)
-			if f != nil {
-				return failed(f)
-			}
-
-			if spec.ToolObserver != nil {
-				for i, tc := range resp.ToolCalls {
-					ev := ToolEvent{
-						Call:          ToolCall{ID: tc.ID, Name: tc.Name, Arguments: cloneArguments(tc.Arguments)},
-						Action:        results[i].Action,
-						CallID:        tc.ID,
-						IsError:       results[i].Result.IsError,
-						ContentLength: len(results[i].Result.Content),
-						Duration:      results[i].Duration,
-						Turn:          turn,
-					}
-					callToolObserver(ctx, spec.ToolObserver, ev, stderr)
-				}
-			}
-
-			for i, tc := range resp.ToolCalls {
-				calls = append(calls, CallRecord{
-					Name:      tc.Name,
-					Arguments: tc.Arguments,
-					Output:    results[i].Result.Content,
-					IsError:   results[i].Result.IsError,
-					Turn:      turn,
-					Duration:  results[i].Duration,
-				})
-			}
-
-			// Append tool result message
-			toolResults := make([]provider.ToolResult, len(results))
-			for i, r := range results {
-				toolResults[i] = r.Result
-			}
-			req.Messages = append(req.Messages, provider.Message{
-				Role:        "tool",
-				ToolResults: toolResults,
-			})
+			return failed(lr.failure)
 		}
-
-		// Check if we exhausted turns
-		if !budgetExceeded && resp != nil && len(resp.ToolCalls) > 0 {
-			return failed(&Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", p.maxTurns)})
-		}
+		resp = lr.resp
+		totalInputTokens = lr.inputTokens
+		totalOutputTokens = lr.outputTokens
+		totalCacheReadTokens = lr.cacheReadTokens
+		totalCacheWriteTokens = lr.cacheWriteTokens
+		totalToolCalls = lr.toolCalls
+		calls = lr.calls
 
 		if tracker.Exceeded() {
 			_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
