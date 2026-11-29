@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jrswab/axe/internal/provider"
 )
 
 // gcOpenAgentTOML returns a memory-enabled agent definition for gc provider tests.
@@ -193,6 +196,39 @@ func TestGC_ConfigFileKeyAndBaseURLFallback(t *testing.T) {
 			}
 			if len(got) != 1 || got[0] != tt.wantKey {
 				t.Errorf("x-api-key values = %q, want [%q]", got, tt.wantKey)
+			}
+		})
+	}
+}
+
+// --- T12c: gc Send exit mapping ---
+
+func TestGCSendExitError(t *testing.T) {
+	provErr := func(cat provider.ErrorCategory) error {
+		return &provider.ProviderError{Category: cat, Message: "boom"}
+	}
+	tests := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "auth", err: provErr(provider.ErrCategoryAuth), want: 3},
+		{name: "rate_limit", err: provErr(provider.ErrCategoryRateLimit), want: 3},
+		{name: "timeout", err: provErr(provider.ErrCategoryTimeout), want: 3},
+		{name: "overloaded", err: provErr(provider.ErrCategoryOverloaded), want: 3},
+		{name: "server", err: provErr(provider.ErrCategoryServer), want: 3},
+		{name: "bad_request", err: provErr(provider.ErrCategoryBadRequest), want: 1},
+		{name: "unknown_category", err: provErr(provider.ErrorCategory("other")), want: 1},
+		{name: "wrapped_server", err: fmt.Errorf("send: %w", provErr(provider.ErrCategoryServer)), want: 3},
+		{name: "non_provider_error", err: errors.New("plain failure"), want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := gcSendExitError(tt.err)
+
+			requireGCExit(t, got, tt.want)
+			if !strings.Contains(got.Error(), strings.TrimPrefix(tt.err.Error(), "send: ")) {
+				t.Errorf("error text = %q, want it to keep %q", got.Error(), tt.err.Error())
 			}
 		})
 	}
