@@ -26,6 +26,9 @@ type GlobalConfig struct {
 	Providers map[string]ProviderConfig `toml:"providers"`
 }
 
+// GlobalConfig resolves provider settings for provider.Open.
+var _ provider.Settings = (*GlobalConfig)(nil)
+
 // Load reads and parses the global config file at $XDG_CONFIG_HOME/axe/config.toml.
 // If the file does not exist, it returns a valid GlobalConfig with an empty Providers map.
 func Load() (*GlobalConfig, error) {
