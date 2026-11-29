@@ -76,6 +76,8 @@ func TestRun_ParamsOutput(t *testing.T) {
 			want:   "temperature=0.7, max_tokens=4096, response_format=json_object, reasoning_effort=high",
 		},
 	}
+	// Only the dry-run mode stays here (DryRunInfo is adapter-owned, R10 rule 4);
+	// the verbose mode moved to internal/agentrun.
 	for _, mode := range []struct {
 		name   string
 		dryRun bool
@@ -131,6 +133,10 @@ func TestRun_CacheUsageBoundaries(t *testing.T) {
 	// https://platform.claude.com/docs/en/build-with-claude/prompt-caching
 	// (contract research retrieved 2026-11-18). Final stream usage is authoritative;
 	// message_start alone does not establish a completed turn's usage.
+	//
+	// Usage, budget and stop fields for these rows are asserted in the
+	// internal/agentrun copy (loop_test.go); this pkg/runner copy checks error
+	// pass-through and the JSON cache_* keys on stdout (R10 rule 4).
 	normal := func(body string) testutil.MockLLMResponse {
 		return testutil.MockLLMResponse{StatusCode: 200, Body: body}
 	}
@@ -1272,6 +1278,8 @@ func TestToolHookErrorDenies(t *testing.T) {
 		name string
 		json bool
 	}{
+		// The text row's denial and no-leak checks are asserted in
+		// internal/agentrun/hook_test.go; here it only guards the Run error.
 		{name: "text"},
 		{name: "JSON", json: true},
 	} {
@@ -1312,6 +1320,37 @@ func TestToolHookErrorDenies(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestToolHookPanicDenies(t *testing.T) {
+	// R10 rule 4 remnant: the denial and no-leak checks are asserted in
+	// internal/agentrun/hook_test.go; this copy keeps the adapter-level guard.
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("List directory", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t,
+		"[providers.anthropic]\napi_key = \"fake-key\"\n",
+		"test-agent",
+		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"list_directory\"]\n",
+	)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	stdout, stderr := newMockStdoutStderr()
+	result, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   t.TempDir(),
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		ToolHook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
+			panic("secret-panic-456")
+		},
+	})
+	if err != nil || result == nil {
+		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
 	}
 }
 
@@ -1416,6 +1455,44 @@ func TestToolObserverNilUnchanged(t *testing.T) {
 	}
 	if result.ToolCallDetails != nil {
 		t.Errorf("ToolCallDetails = %+v, want nil with JSON off", result.ToolCallDetails)
+	}
+}
+
+func TestToolObserverPanicLine(t *testing.T) {
+	// R10 rule 4 remnant: the observer count, stderr line and tool-result
+	// checks are asserted in internal/agentrun/observer_test.go; this copy
+	// keeps the adapter-level guard.
+	workdir := t.TempDir()
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("List twice", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
+			{ID: "tool_2", Name: "list_directory", Input: map[string]string{"path": "."}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t,
+		"[providers.anthropic]\napi_key = \"fake-key\"\n",
+		"test-agent",
+		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"list_directory\"]\n",
+	)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	var observed int
+	stdout, stderr := newMockStdoutStderr()
+	result, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   workdir,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		ToolObserver: func(_ context.Context, _ ToolEvent) {
+			observed++
+			if observed == 1 {
+				panic("secret-observer-789")
+			}
+		},
+	})
+	if err != nil || result == nil {
+		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
 	}
 }
 

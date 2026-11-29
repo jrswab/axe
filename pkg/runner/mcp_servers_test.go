@@ -153,6 +153,8 @@ transport = "streamable-http"
 }
 
 func TestMCPServers_InvalidServerNoConnect(t *testing.T) {
+	// The no-connect recorder counts are asserted in
+	// internal/agentrun/mcp_servers_test.go; this copy keeps the ConfigError checks.
 	for _, tt := range []struct {
 		name      string
 		server    MCPServer
@@ -370,6 +372,9 @@ transport = "streamable-http"
 				return mock.Requests[0].Body, err
 			}
 
+			// The live request-body equality is asserted in
+			// internal/agentrun/mcp_servers_test.go; here the live runs only
+			// guard the Run error before the dry-run URL comparisons.
 			_, _ = live(nil, false)
 			_, _ = live(tt.servers, true)
 
