@@ -2,9 +2,12 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -195,6 +198,85 @@ func TestRun_OpenErrorMapping(t *testing.T) {
 		want := `invalid model: invalid model format "/": empty provider`
 		if err.Error() != want {
 			t.Errorf("error = %q, want %q", err, want)
+		}
+	})
+}
+
+func TestRun_BedrockSetupGuidance(t *testing.T) {
+	const guidance = "if AWS_SHARED_CREDENTIALS_FILE is set, correct or unset it"
+	const profileText = `profile "nonexistent" not found or missing credentials`
+	const regionText = "invalid Bedrock region: use a single lowercase DNS label"
+
+	// setup isolates the fixture with no AWS credentials in the environment.
+	setup := func(t *testing.T) parityFixture {
+		t.Helper()
+		f := newParityFixture(t)
+		f.agent(t, "main", "Static setup.", "")
+		f.config(t, "us-west-2", false)
+		paritySetCredentials(t, parityCredentials{})
+		return f
+	}
+	// runMain runs the main agent and requires a provider-creation RuntimeError before inference.
+	runMain := func(t *testing.T) error {
+		t.Helper()
+		exchanges := parityIntercept(t, "", parityCredentials{}, nil)
+		result, err := Run(context.Background(), parityMainOptions(io.Discard))
+		if result != nil || !IsRuntimeError(err) {
+			t.Fatalf("Run() = %+v, %T %v; want RuntimeError and no result", result, err, err)
+		}
+		parityCount(t, exchanges, 0, err)
+		return err
+	}
+	// inOrder reports whether each part appears in msg after the previous one.
+	inOrder := func(msg string, parts ...string) bool {
+		rest := msg
+		for _, part := range parts {
+			i := strings.Index(rest, part)
+			if i < 0 {
+				return false
+			}
+			rest = rest[i+len(part):]
+		}
+		return true
+	}
+
+	t.Run("missing credentials file keeps guidance and path", func(t *testing.T) {
+		f := setup(t)
+		missing := filepath.Join(f.home, "does-not-exist.ini")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", missing)
+		err := runMain(t)
+		if msg := err.Error(); !inOrder(msg, "failed to create provider", guidance, missing) {
+			t.Errorf("error = %q; want provider creation, then guidance, then the file path", msg)
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("errors.Is(err, os.ErrNotExist) = false for %v", err)
+		}
+	})
+
+	t.Run("missing profile names the profile once", func(t *testing.T) {
+		f := setup(t)
+		shared := filepath.Join(f.home, "fixture-credentials.ini")
+		parityWrite(t, shared, "[default]\naws_access_key_id = FAKEDEFAULTACCESS\naws_secret_access_key = fixture-default-secret\n")
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", shared)
+		t.Setenv("AWS_PROFILE", "nonexistent")
+		msg := runMain(t).Error()
+		if !inOrder(msg, "failed to create provider", guidance) {
+			t.Errorf("error = %q; want provider creation, then guidance", msg)
+		}
+		if n := strings.Count(msg, profileText); n != 1 {
+			t.Errorf("profile text appears %d times in %q, want 1", n, msg)
+		}
+	})
+
+	t.Run("invalid region keeps its diagnostic once", func(t *testing.T) {
+		setup(t)
+		t.Setenv("AWS_REGION", "us_east_1")
+		msg := runMain(t).Error()
+		if !inOrder(msg, "failed to create provider", regionText) {
+			t.Errorf("error = %q; want provider creation, then the invalid-region diagnostic", msg)
+		}
+		if n := strings.Count(msg, regionText); n != 1 {
+			t.Errorf("invalid-region text appears %d times in %q, want 1", n, msg)
 		}
 	})
 }

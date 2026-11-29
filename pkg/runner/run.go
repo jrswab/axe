@@ -406,7 +406,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 		}
 		var constructErr *provider.SetupConstructError
 		if errors.As(err, &constructErr) {
-			return nil, &RuntimeError{Msg: "failed to create provider", Err: constructErr.Err}
+			return nil, &RuntimeError{Msg: "failed to create provider", Err: constructErr}
 		}
 		return nil, &RuntimeError{Msg: "failed to create provider", Err: err}
 	}
