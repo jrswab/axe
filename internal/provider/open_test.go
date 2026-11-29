@@ -328,3 +328,72 @@ func TestOpen_BedrockGuidance(t *testing.T) {
 		}
 	})
 }
+
+// openScripted opens anthropic/m through a seam that returns the scripted provider.
+func openScripted(t *testing.T, inner *retryMockProvider, retry RetryConfig) Provider {
+	t.Helper()
+	p, _, err := Open(Setup{
+		Model:     "anthropic/m",
+		APIKey:    "k",
+		Retry:     retry,
+		Construct: func(Resolved) (Provider, error) { return inner, nil },
+	})
+	if err != nil {
+		t.Fatalf("Open() error = %v, want nil", err)
+	}
+	return p
+}
+
+func TestOpen_AlwaysRetryWrapped(t *testing.T) {
+	p := openScripted(t, &retryMockProvider{}, RetryConfig{})
+	if _, ok := p.(*RetryProvider); !ok {
+		t.Fatalf("Open() provider type = %T, want *RetryProvider", p)
+	}
+}
+
+func TestOpen_ZeroRetryPassThrough(t *testing.T) {
+	tests := []struct {
+		name  string
+		retry RetryConfig
+	}{
+		{name: "zero RetryConfig", retry: RetryConfig{}},
+		{name: "MaxRetries 0 with backoff set", retry: RetryConfig{MaxRetries: 0, Backoff: "fixed", InitialDelayMs: 1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serverErr := &ProviderError{Category: ErrCategoryServer, Status: 500, Message: "boom"}
+			inner := &retryMockProvider{errors: []error{serverErr, nil}, responses: []*Response{nil, {Content: "ok"}}}
+			p := openScripted(t, inner, tt.retry)
+
+			_, err := p.Send(context.Background(), &Request{})
+
+			if inner.calls != 1 || err != error(serverErr) {
+				t.Fatalf("Send calls = %d, err = %v; want 1 call and the unchanged server error", inner.calls, err)
+			}
+		})
+	}
+}
+
+func TestOpen_RetriesWhenConfigured(t *testing.T) {
+	serverErr := &ProviderError{Category: ErrCategoryServer, Status: 500, Message: "boom"}
+	inner := &retryMockProvider{errors: []error{serverErr, nil}, responses: []*Response{nil, {Content: "ok"}}}
+	p := openScripted(t, inner, RetryConfig{MaxRetries: 2, Backoff: "fixed", InitialDelayMs: 1})
+
+	resp, err := p.Send(context.Background(), &Request{})
+
+	if err != nil || inner.calls != 2 || resp.Content != "ok" {
+		t.Fatalf("Send = %v, %v after %d calls; want success after 2 calls", resp, err, inner.calls)
+	}
+}
+
+func TestOpen_VerboseNilStderrNoPanic(t *testing.T) {
+	serverErr := &ProviderError{Category: ErrCategoryServer, Status: 500, Message: "boom"}
+	inner := &retryMockProvider{errors: []error{serverErr, nil}, responses: []*Response{nil, {Content: "ok"}}}
+	p := openScripted(t, inner, RetryConfig{MaxRetries: 1, Backoff: "fixed", InitialDelayMs: 1, Verbose: true, Stderr: nil})
+
+	_, err := p.Send(context.Background(), &Request{})
+
+	if err != nil || inner.calls != 2 {
+		t.Fatalf("Send err = %v after %d calls; want success after a forced retry", err, inner.calls)
+	}
+}

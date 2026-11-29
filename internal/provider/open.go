@@ -37,8 +37,10 @@ func (emptySettings) ResolveReferer(string) string    { return "" }
 func (emptySettings) ResolveTitle(string) string      { return "" }
 func (emptySettings) ResolveCategories(string) string { return "" }
 
-// Open parses the model, resolves credentials and builds the provider.
-// It returns the provider and the model name without its provider prefix.
+// Open parses the model, resolves credentials, builds the provider and wraps it
+// in the retry policy. It returns the provider and the model name without its
+// provider prefix. The returned provider is always a *RetryProvider.
+// @anchor:provider:entry Build every path's provider from one model string, credential lookup and retry policy.
 func Open(s Setup) (Provider, string, error) {
 	name, model, err := ParseModel(s.Model)
 	if err != nil {
@@ -94,7 +96,7 @@ func Open(s Setup) (Provider, string, error) {
 		}
 		return nil, "", ce
 	}
-	return p, model, nil
+	return NewRetry(p, s.Retry), model, nil
 }
 
 // SetupConfigError reports a setup problem the user fixes in configuration:
