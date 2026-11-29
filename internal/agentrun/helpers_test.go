@@ -281,3 +281,27 @@ func anthropicToolResults(t *testing.T, body string) map[string]provider.ToolRes
 	}
 	return results
 }
+
+// funcProvider is a Send-only fake that answers through fn and records every
+// request. fn runs outside the lock, so concurrent callers may block in it.
+type funcProvider struct {
+	fn       func(*provider.Request) (*provider.Response, error)
+	mu       sync.Mutex
+	requests []provider.Request
+}
+
+func (p *funcProvider) Send(_ context.Context, req *provider.Request) (*provider.Response, error) {
+	cp := *req
+	cp.Messages = append([]provider.Message(nil), req.Messages...)
+	p.mu.Lock()
+	p.requests = append(p.requests, cp)
+	p.mu.Unlock()
+	return p.fn(&cp)
+}
+
+// Requests returns a copy of the recorded requests.
+func (p *funcProvider) Requests() []provider.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]provider.Request(nil), p.requests...)
+}
