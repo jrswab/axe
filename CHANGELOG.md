@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep required tool-schema names in stable order for Anthropic Messages and OpenAI Chat.
 - Preserve all tool-call arguments, text, finish reasons, and usage when OpenAI-compatible streaming chunks combine them (#95).
 - Ignore malformed optional gateway cost metadata without breaking OpenAI-compatible streams or JSON results (#95).
+- `axe gc` now honours the collected agent's `[retry]` settings.
+- Sub-agents and `axe gc` now send OpenRouter attribution from `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES` or `[providers.openrouter]`, as `axe run` already did.
+- `axe run` Bedrock setup failures now include the setup guidance, followed by the underlying error.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.
