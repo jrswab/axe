@@ -56,9 +56,16 @@
 
 ### Decision ledger
 
+Current decisions (details in the gate entries below): D-AG1 AGENTS.md:44,48 pointer update (required doc update); D-AG2 `errStream` leaves pkg/runner with its only caller (lint repair); D-AG3 real Anthropic provider for the agentrun copy of `TestRun_CacheUsageBoundaries` (spec D11 amended); D-AG4 per-task reviews batched per slice; D-AG5 errors.As guard kept (stricter reviewer instruction over checklist T4 wording); D-AG6 CHANGELOG Fixed line for the `AgentsDirs` race (spec R13 and checklist T18/T19 amended). All report `pending` until the run-end PR body.
+
 Bootstrap (B002): `none`. Tool mapping as in 001: no `run_script` tool; Factory scripts run from `~/.agents/scripts/` with cwd = repository root. `code` → general-purpose, `review` → general-purpose briefed read-only, `explore` → Explore.
 
 ### Cap-state summary
+
+Current snapshot (supersedes the bootstrap line below):
+Planning: shared failing rounds `2` of 3 (spec r1, checklist r1); spec approved r2, checklist approved r2; unresolved findings `none`; post-cap fixes/check `not applicable`.
+Code review per slice: S1 r1 APPROVED WITH NITS x3; S2 r1 APPROVED WITH NITS x3; S3 Standards r1 APPROVED WITH NITS, S3 Spec r1 CHANGES REQUESTED -> r2 APPROVED WITH NITS; S4 covered by the milestone review.
+Milestone review 6baadba..5da53b0 round 1 (split: production, tests, records): records CHANGES REQUESTED (spec R13/:80/:12 vs CHANGELOG; this summary stale) - fixed in the following commit; production and tests in flight. Incomplete counts `0`. Round-four eligibility `not applicable`.
 
 Bootstrap (B002): no review gate yet; blockers `none`; unreviewed `none`; incomplete `none`; next: write spec.
 Planning: shared failing rounds `0`; unresolved findings `none`; post-cap fixes/check `not applicable`.
@@ -272,6 +279,6 @@ S3 commits 8f7c0e2 (T12), 37f2d9c (T13), 0d5788d (T14), 1056cbe (T15), 1a0ddc3 (
 
 ## Limitations & blockers
 
-- Limitations: none yet.
+- Limitations: P3 parked (negative `--max-tokens` panics a tool-using run; pre-existing; behaviour change out of 002's scope). spec-lint on the checklist reports stale line citations after the move (citations are valid at base 6baadba).
 - Blockers: none.
 - Next action: S3 Spec re-review round 2, then milestone review and T19 completion gate

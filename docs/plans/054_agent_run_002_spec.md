@@ -9,7 +9,7 @@ This spec covers milestone 002 of [the milestone record](054_agent_run_milestone
 - `runner.run()` becomes `agentrun.Run` and `agentrun.Plan`, with `Spec` and `Outcome`.
 - `runner.Run` maps the `Outcome` back to the unchanged error types and output.
 - Moved tests drive `agentrun` with scripted fake providers through the 001 constructor seam.
-- No user-visible behaviour change. `call_agent` still uses the old engine.
+- No user-visible behaviour change, apart from the D-AG6 documented bug fix (the run no longer writes into spare capacity of the caller's `Options.AgentsDirs`). `call_agent` still uses the old engine.
 - Acceptance: no existing assertion changes, and `make apidiff` is clean.
 
 This is a pure refactor. Every observable result of `runner.Run` and `axe run` is the same before and after: stdout bytes, `--json` fields, returned error types and texts, exit codes, files written (memory, artifacts), requests sent to providers and MCP servers, and stderr lines that tests pin.
@@ -77,7 +77,7 @@ From **Standing decisions**, **Constraints**, **Rejected approaches**, **-ilitie
 - Gates for every milestone: `go test -race ./...`, `golangci-lint run`, `make apidiff` (no change to `pkg/runner`).
 - Each setting's resolution order is preserved, with explicit and omitted values tested separately (AGENTS.md).
 - An `// @anchor:` tag goes on the `agentrun` entry point in 002, following `TAGS.md`.
-- 002 has no docs row in the milestone record's docs table and changes no behaviour, so it gets no CHANGELOG entry.
+- 002 has no docs row in the milestone record's docs table and changes no intended behaviour. Its only CHANGELOG entry is the D-AG6 `### Fixed` line for the pre-existing `AgentsDirs` spare-capacity race that review found (COMPATIBILITY.md allows behaviour changes only as documented bug fixes).
 - Rejected, settled: temporary switches that keep old nested behaviour during the engine merge; nested streaming; exported outcome types.
 - Stability: concurrent `runner.Run` calls must be race-free under `go test -race`. The record pairs this with removing the setenv, which is assigned to 006; 002 must not add any new shared mutable state.
 - Factory builds test-first in vertical slices.
@@ -276,7 +276,7 @@ The adapter maps it as follows:
 ### R13 — Gates
 
 - `go test -race ./...`, `golangci-lint run`, `make apidiff`, and `.agents/scripts/ci-check integrity`, `vet` and `build` pass. Any gate not run is reported with the reason.
-- No CHANGELOG entry. Docs change only in `TAGS.md` (R12) and the two `AGENTS.md` references (D12): `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun` for execution and artifact routing, and keep `pkg/runner/run.go` as the public adapter. `GLOSSARY.md` is unchanged.
+- CHANGELOG gains only the D-AG6 `### Fixed` line (`AgentsDirs` spare-capacity race). Other docs change only in `TAGS.md` (R12) and the two `AGENTS.md` references (D12): `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun` for execution and artifact routing, and keep `pkg/runner/run.go` as the public adapter. `GLOSSARY.md` is unchanged.
 
 ### Edge cases
 
