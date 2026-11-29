@@ -692,7 +692,7 @@ tools = ["list_directory"]
 	if !result.IsError {
 		t.Fatal("expected IsError=true for max turns exceeded")
 	}
-	if !strings.Contains(result.Content, "sub-agent exceeded maximum conversation turns (2)") {
+	if !strings.Contains(result.Content, "failed - agent exceeded maximum conversation turns (2). You may retry or proceed without this result.") {
 		t.Errorf("Content = %q, want configured max turns error", result.Content)
 	}
 	if requestCount != 2 {

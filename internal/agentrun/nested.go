@@ -47,7 +47,7 @@ type Parent struct {
 // result for the parent. It never returns an error: failures travel in the
 // result's Content with IsError set.
 //
-// @anchor:agentrun:entry Run one call_agent tool call as a Nested Run and return its tool result to the parent.
+// @anchor:agentrun:integration Project a Nested Run's Outcome onto the call_agent tool result.
 func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provider.ToolResult {
 	// Step 1: Extract arguments
 	agentName := call.Arguments["agent"]
@@ -105,12 +105,36 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Calling %q (depth %d) with task: %s\n", agentName, opts.Depth+1, taskPreview)
 	}
 
-	return runNested(ctx, call, opts, time.Now())
+	start := time.Now()
+	o, plain := runNested(ctx, call, opts)
+	if plain != nil {
+		return *plain
+	}
+
+	// Project the Outcome: only Text, Cause and Err.Error() are read.
+	if o.Err != nil {
+		return nestedErrorResult(call.ID, agentName, o.Err.Error(), opts)
+	}
+	if opts.Verbose && opts.Stderr != nil {
+		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q completed in %dms (%d chars returned)\n", agentName, time.Since(start).Milliseconds(), len(o.Text))
+	}
+	return provider.ToolResult{
+		CallID:  call.ID,
+		Content: o.Text,
+		IsError: false,
+	}
+}
+
+// nestedFailed is the Outcome of a Nested Run that failed during setup with
+// msg as its whole text.
+func nestedFailed(cause Cause, msg string) (Outcome, *provider.ToolResult) {
+	return failed(&Failure{Cause: cause, Msg: msg}), nil
 }
 
 // runNested runs a validated call_agent call from the sub-agent load on and
-// returns its tool result. start is when CallAgent began the call.
-func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start time.Time) provider.ToolResult {
+// returns its Outcome. A non-nil ToolResult is the defensive tool-resolve
+// failure, which CallAgent returns as is, without the wrapper.
+func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcome, *provider.ToolResult) {
 	agentName := call.Arguments["agent"]
 	task := call.Arguments["task"]
 	taskContext := call.Arguments["context"]
@@ -119,13 +143,13 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 	searchDirs := agent.BuildSearchDirs(opts.AgentsDir, opts.AgentsBase)
 	cfg, err := agent.Load(agentName, searchDirs)
 	if err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to load agent %q: %s", agentName, err), opts)
+		return nestedFailed(CauseConfig, fmt.Sprintf("failed to load agent %q: %s", agentName, err))
 	}
 
 	// Step 7: Validate the sub-agent's model early to keep today's check order
 	// and wording; provider.Open parses it again below.
 	if _, _, err := provider.ParseModel(cfg.Model); err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("invalid model for agent %q: %s", agentName, err), opts)
+		return nestedFailed(CauseConfig, fmt.Sprintf("invalid model for agent %q: %s", agentName, err))
 	}
 
 	effectiveAllowedHosts := tool.EffectiveAllowedHosts(cfg.AllowedHosts, opts.AllowedHosts)
@@ -133,22 +157,22 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 	// Step 8: Resolve sub-agent's working directory, files, skill, system prompt
 	workdir, err := resolve.Workdir("", cfg.Workdir)
 	if err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to resolve workdir for agent %q: %s", agentName, err), opts)
+		return nestedFailed(CauseConfig, fmt.Sprintf("failed to resolve workdir for agent %q: %s", agentName, err))
 	}
 
 	files, err := resolve.Files(cfg.Files, workdir)
 	if err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to resolve files for agent %q: %s", agentName, err), opts)
+		return nestedFailed(CauseConfig, fmt.Sprintf("failed to resolve files for agent %q: %s", agentName, err))
 	}
 
 	configDir, err := xdg.GetConfigDir()
 	if err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to get config dir: %s", err), opts)
+		return nestedFailed(CauseRuntime, fmt.Sprintf("failed to get config dir: %s", err))
 	}
 
 	skillContent, err := resolve.Skill(cfg.Skill, configDir)
 	if err != nil {
-		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to load skill for agent %q: %s", agentName, err), opts)
+		return nestedFailed(CauseConfig, fmt.Sprintf("failed to load skill for agent %q: %s", agentName, err))
 	}
 
 	systemPrompt := resolve.BuildSystemPrompt(cfg.SystemPrompt, skillContent, files)
@@ -200,9 +224,9 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 	if err != nil {
 		var ce *provider.SetupConstructError
 		if errors.As(err, &ce) {
-			return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, ce.SafeMessage()), opts)
+			return nestedFailed(CauseRuntime, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, ce.SafeMessage()))
 		}
-		return nestedErrorResult(call.ID, agentName, err.Error(), opts)
+		return nestedFailed(CauseConfig, err.Error())
 	}
 
 	// Step 11: Build user message
@@ -228,7 +252,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 	if len(cfg.Tools) > 0 {
 		resolvedTools, resolveErr := registry.Resolve(cfg.Tools)
 		if resolveErr != nil {
-			return provider.ToolResult{
+			return Outcome{}, &provider.ToolResult{
 				CallID:  call.ID,
 				Content: fmt.Sprintf("failed to resolve tools for agent %q: %s", agentName, resolveErr),
 				IsError: true,
@@ -239,7 +263,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 
 	mcpRouter, setupErr := connectMCP(ctx, cfg.MCPServers, req, false, nil)
 	if setupErr != nil {
-		return nestedErrorResult(call.ID, agentName, setupErr.nestedDetail(), opts)
+		return nestedFailed(setupErr.mainFailure().Cause, setupErr.nestedDetail())
 	}
 	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
@@ -290,15 +314,18 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 		subAgentTimeout:      opts.Timeout,
 		defaultArtifactWrite: opts.DefaultArtifactWrite,
 	}
-	resp, err := nestedConversationLoop(callCtx, prov, req, rs)
-	if err != nil {
-		durationMs := time.Since(start).Milliseconds()
+	// Every request goes through the shared turn loop and is never streamed,
+	// which covers the single-shot case too.
+	lr := rs.turnLoop(callCtx, req, func() (*provider.Response, error) { return prov.Send(callCtx, req) })
+	if lr.failure != nil {
+		// D7: the loop failure's first verbose line; the projection prints
+		// the second.
 		if opts.Verbose && opts.Stderr != nil {
-			_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, err)
+			_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, lr.failure)
 		}
-		_ = durationMs
-		return nestedErrorResult(call.ID, agentName, err.Error(), opts)
+		return failed(lr.failure), nil
 	}
+	resp := lr.resp
 
 	// Step 14b: Memory — append entry after successful response
 	if cfg.Memory.Enabled {
@@ -316,81 +343,13 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start t
 		}
 	}
 
-	// Step 15: Return result
-	durationMs := time.Since(start).Milliseconds()
-	if opts.Verbose && opts.Stderr != nil {
-		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q completed in %dms (%d chars returned)\n", agentName, durationMs, len(resp.Content))
+	// Step 15: Return the Outcome; a budget spent after a provider call is a
+	// ceiling with no Err, and its text still reaches the parent.
+	cause := CauseOK
+	if lr.budgetExceeded {
+		cause = CauseCeiling
 	}
-
-	return provider.ToolResult{
-		CallID:  call.ID,
-		Content: resp.Content,
-		IsError: false,
-	}
-}
-
-// nestedConversationLoop runs the multi-turn conversation loop for a sub-agent.
-// If the sub-agent has no tools, this is a single-shot call.
-func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *provider.Request, rs *runState) (*provider.Response, error) {
-	var lastResp *provider.Response
-	for turn := 0; turn < rs.maxTurns; turn++ {
-		// Check budget before making LLM call
-		if rs.budgetTracker != nil && rs.budgetTracker.Exceeded() {
-			if lastResp != nil {
-				return lastResp, nil
-			}
-			return nil, fmt.Errorf("budget exceeded before first LLM call")
-		}
-
-		resp, err := prov.Send(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-
-		// Track token usage in budget
-		if rs.budgetTracker != nil {
-			rs.budgetTracker.Add(resp.InputTokens, resp.OutputTokens)
-		}
-		lastResp = resp
-
-		// No tool calls: we're done
-		if len(resp.ToolCalls) == 0 {
-			return resp, nil
-		}
-
-		// If no tools were sent, treat as done even if response has tool calls
-		if len(req.Tools) == 0 {
-			return resp, nil
-		}
-
-		// Stop before executing tools if budget is exceeded
-		if rs.budgetTracker != nil && rs.budgetTracker.Exceeded() {
-			return resp, nil
-		}
-
-		// Append assistant message with tool calls
-		req.Messages = append(req.Messages, provider.Message{
-			Role:      "assistant",
-			Content:   resp.Content,
-			ToolCalls: resp.ToolCalls,
-		})
-
-		// Execute tool calls through the single dispatch. A nested run has no
-		// hook, so dispatch never fails.
-		results, _ := rs.executeToolCalls(ctx, resp.ToolCalls)
-		toolResults := make([]provider.ToolResult, len(results))
-		for i, r := range results {
-			toolResults[i] = r.Result
-		}
-
-		// Append tool result message
-		req.Messages = append(req.Messages, provider.Message{
-			Role:        "tool",
-			ToolResults: toolResults,
-		})
-	}
-
-	return nil, fmt.Errorf("sub-agent exceeded maximum conversation turns (%d)", rs.maxTurns)
+	return Outcome{Text: resp.Content, Cause: cause}, nil
 }
 
 // nestedErrorResult creates an error ToolResult for a sub-agent failure.

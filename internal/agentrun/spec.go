@@ -116,7 +116,7 @@ type BudgetState struct {
 type Outcome struct {
 	Text  string
 	Cause Cause
-	Err   *Failure // nil for ok and ceiling
+	Err   *Failure // nil for ok, and for ceiling once a provider call was made
 
 	Model       string
 	StopReason  string

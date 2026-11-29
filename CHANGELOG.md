@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Include the setup guidance, followed by the underlying error, in Bedrock setup failures for Main Runs (`axe run` and `pkg/runner`) and `axe gc`.
 - Sub-agents now send their own `params.response_format`. Previously it was ignored for sub-agent runs.
 - Sub-agents now run several tool calls from one turn concurrently, following their own `[sub_agents_config] parallel` setting (default true). Previously they always ran them one at a time.
+- A sub-agent that reaches its turn limit now reports `agent exceeded maximum conversation turns (N)` in the `call_agent` result, the same wording as top-level runs. Previously it read `sub-agent exceeded maximum conversation turns (N)`.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.

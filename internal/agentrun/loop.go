@@ -20,22 +20,29 @@ type loopResult struct {
 	failure          *Failure
 }
 
-// turnLoop runs the conversation loop of a run with tools: it sends req
-// through send, dispatches tool calls through executeToolCalls and stops on a
-// final response, the budget or the turn limit. It prints no Duration line;
-// the run that owns the start time does.
+// turnLoop runs the conversation loop of a run: it sends req through send,
+// dispatches tool calls through executeToolCalls and stops on a final
+// response, a response to a request that offered no tools, the budget or the
+// turn limit. A nil budgetTracker means no check and no accounting. Nested
+// runs print no [turn N] lines and fail when the budget is spent before their
+// first call. It prints no Duration line; the run that owns the start time
+// does.
 func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send func() (*provider.Response, error)) loopResult {
 	var lr loopResult
 	tracker := rs.budgetTracker
 
 	for turn := 0; turn < rs.maxTurns; turn++ {
 		// Check budget before making LLM call
-		if tracker.Exceeded() {
+		if tracker != nil && tracker.Exceeded() {
+			if rs.nested && turn == 0 {
+				lr.failure = &Failure{Cause: CauseCeiling, Msg: "budget exceeded before first LLM call"}
+				return lr
+			}
 			lr.budgetExceeded = true
 			break
 		}
 
-		if rs.verbose {
+		if rs.verbose && !rs.nested {
 			pendingToolCalls := 0
 			for _, m := range req.Messages {
 				if m.Role == "tool" {
@@ -60,9 +67,11 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 		lr.outputTokens += resp.OutputTokens
 		lr.cacheReadTokens += resp.CacheReadTokens
 		lr.cacheWriteTokens += resp.CacheWriteTokens
-		tracker.Add(resp.InputTokens, resp.OutputTokens)
+		if tracker != nil {
+			tracker.Add(resp.InputTokens, resp.OutputTokens)
+		}
 
-		if rs.verbose {
+		if rs.verbose && !rs.nested {
 			label := "Received response"
 			if rs.streamEnabled {
 				label = "Stream complete"
@@ -77,13 +86,13 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 			ToolCalls: resp.ToolCalls,
 		})
 
-		// No tool calls: conversation is done
-		if len(resp.ToolCalls) == 0 {
+		// No tool calls, or no tools were offered: conversation is done
+		if len(resp.ToolCalls) == 0 || len(req.Tools) == 0 {
 			break
 		}
 
 		// Stop before executing tools if budget is exceeded
-		if tracker.Exceeded() {
+		if tracker != nil && tracker.Exceeded() {
 			lr.budgetExceeded = true
 			break
 		}
@@ -135,7 +144,7 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 	}
 
 	// Check if we exhausted turns
-	if !lr.budgetExceeded && lr.resp != nil && len(lr.resp.ToolCalls) > 0 {
+	if !lr.budgetExceeded && lr.resp != nil && len(lr.resp.ToolCalls) > 0 && len(req.Tools) > 0 {
 		lr.failure = &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", rs.maxTurns)}
 	}
 	return lr
