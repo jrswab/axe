@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — merges the nested engine into `internal/agentrun`, deletes `tool.ExecuteCallAgent`, and changes sub-agent behaviour (response_format, parallel tools) and the call_agent tool-result text (external contract to the parent LLM; concurrency); fast-lane conditions fail.
-- Current phase: `implement`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
@@ -48,8 +48,8 @@
 - T15: `unchecked`
 - T16: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Planning review of 003 checklist
-- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-29T21:42:15.176939+00:00
+- Next safe action: Implement T1
+- Last completed phase/task/gate and timestamp: planning review checklist r2, 2026-11-29T21:53:35.387390+00:00
 
 ## Gate evidence
 
@@ -155,8 +155,51 @@ A  docs/plans/054_agent_run_003_implement.md
 
 - Next action: Planning review of 003 checklist
 
+### planning review checklist r1
+
+- Gate: planning review checklist r1
+- Commands/results:
+Planning review round 1 (checklist, 5af950b): CHANGES REQUESTED. Blockers: nested Duration: line unguarded in turnLoop; budget-branch characterisation missing; per-task gate -race on untouched pkg/runner; T2/T3 both edit run.go in parallel. 11 nits. Cap snapshot: Planning shared failing rounds 2 of 3 (spec r1, checklist r1); fix dispatched; next round is the last.
+- HEAD commit SHA: `5af950b5d0f86c911e8c1e8d4aaec75f3917a87c`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Checklist fixes, then planning review round 2 (shared round 3, last)
+
+### planning review checklist r2
+
+- Gate: planning review checklist r2
+- Commands/results:
+Planning review round 2 (checklist, 67d5ba1; shared round 3, last): APPROVED WITH NITS; all round-1 blockers and nits resolved; reviewer traced both budget rows through today's engine (deterministic). Nit applied by orchestrator: T12 fake row's child uses openai/gpt-4o so constructByName distinguishes parent and child. spec-lint exit 0. Cap snapshot: Planning shared failing rounds 2 of 3; unresolved none. Phase 3 begins. Decision D-AG12: reviews batched per slice (as D-AG4); report pending.
+- HEAD commit SHA: `67d5ba1a1a14f0a86f0239e08c66d8105ff4bf70`
+- Relevant work: `uncommitted` — stash ref `30e4134d77769cd90deabd2e7b2cf78140bb5e12` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_003_checkpoint.md
+ M docs/plans/054_agent_run_003_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Planning review of 003 checklist
+- Next action: Implement T1
