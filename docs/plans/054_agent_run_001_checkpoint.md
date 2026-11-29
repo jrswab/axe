@@ -18,13 +18,37 @@
 ## State
 
 - Lane: `full` — changes provider construction, credential resolution, retry wiring and error-to-exit mapping (external contracts), so the fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `unchecked`
+- T2: `unchecked`
+- T3: `unchecked`
+- T4: `unchecked`
+- T5: `unchecked`
+- T5a: `unchecked`
+- T5b: `unchecked`
+- T5c: `unchecked`
+- T6a: `unchecked`
+- T6: `unchecked`
+- T6b: `unchecked`
+- T7: `unchecked`
+- T8: `unchecked`
+- T9: `unchecked`
+- T10: `unchecked`
+- T10b: `unchecked`
+- T10a: `unchecked`
+- T11: `unchecked`
+- T12: `unchecked`
+- T12b: `unchecked`
+- T12c: `unchecked`
+- T12a: `unchecked`
+- T13: `unchecked`
+- T14: `unchecked`
+- T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write 001 implementation checklist.
-- Last completed phase/task/gate and timestamp: planning review P102, 2026-11-29T11:45:47.328964+00:00
+- Next safe action: Implement T1
+- Last completed phase/task/gate and timestamp: planning review P104, 2026-11-29T12:04:46.855734+00:00
 
 ## Gate evidence
 
@@ -153,8 +177,72 @@ A  docs/plans/054_agent_run_milestones_parked.md
 
 - Next action: Write 001 implementation checklist.
 
+### checklist C001
+
+- Gate: checklist C001
+- Commands/results:
+C001 done: checklist written; spec-lint PASS 155 citations 8 -run patterns 0 findings exit 0; checklist-test-gate-audit not present in repo. Planning review P103 (checklist round 1) in flight.
+- HEAD commit SHA: `e346f120ef63feb0b873cf73a5f6e68d59495b71`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Await checklist review P103.
+
+### planning review P103
+
+- Gate: planning review P103
+- Commands/results:
+P103 checklist round 1 CHANGES REQUESTED: blocking 1 RED order (T6b/T10b/T12b/T12c after switches), blocking 2 no nested missing-region test; nits 3 T4 site list, 4 T5b AWS env isolation, 5 duplicate profile message, 6 T6 oversized. Planning shared failing rounds: 2. Fix F103 dispatched to checklist author (in flight).
+- HEAD commit SHA: `e346f120ef63feb0b873cf73a5f6e68d59495b71`
+- Relevant work: `committed` — stash ref `54ec9c1b4bcd2b7fcb6a5d65d155601f9f1166f3` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_001_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Await checklist fix F103, then review P104.
+
+### planning review P104
+
+- Gate: planning review P104
+- Commands/results:
+F103 applied (T6a added; T10b before T10a; T12b/T12c before T12a). P104 checklist round 2 APPROVED WITH NITS: nit1 T10a gate touched pkg/runner -> gate now ./internal/tool/... with separate parity evidence command; nit2 nil GlobalConfig row added to TestExecuteCallAgent_OllamaNoKey. spec-lint PASS 0 findings. Checklist approved. Planning shared failing rounds: 2 (P101, P103). Entering execute.
+- HEAD commit SHA: `e346f120ef63feb0b873cf73a5f6e68d59495b71`
+- Relevant work: `committed` — stash ref `e35e21d29c88e6b436d5ff65989a000ac0678dba` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_001_checkpoint.md
+A  docs/plans/054_agent_run_001_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: Write 001 implementation checklist.
+- Next action: Implement T1
