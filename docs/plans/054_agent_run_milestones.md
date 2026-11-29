@@ -424,7 +424,7 @@ No UI. The user-visible surfaces are:
 
 ## Milestones
 
-- [ ] 001: Every path builds providers through one `provider.Open`
+- [x] 001: Every path builds providers through one `provider.Open`
   - needs: none
   - **Outcome.**
     - The runner, `gc` and `call_agent` each get a fully set-up provider from `provider.Open`.

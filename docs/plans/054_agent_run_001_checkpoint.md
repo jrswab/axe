@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes provider construction, credential resolution, retry wiring and error-to-exit mapping (external contracts), so the fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `complete`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -47,9 +47,9 @@
 - T14: `checked`
 - T15: `checked`
 - T16: `checked`
-- Milestone checkbox: `unchecked`
-- Next safe action: Completion gate for 001
-- Last completed phase/task/gate and timestamp: T16 nested retry, 2026-11-29T17:02:51.221137+00:00
+- Milestone checkbox: `checked`
+- Next safe action: Select milestone 002
+- Last completed phase/task/gate and timestamp: completion, 2026-11-29T17:10:24.655716+00:00
 
 ## Gate evidence
 
@@ -515,8 +515,29 @@ Jaron replied 'approved' to P1 on 2026-11-29 (resolves P1/P2). T16 commit 080d19
 
 - Next action: Completion gate for 001
 
+### completion
+
+- Gate: completion
+- Commands/results:
+factory-sync --wip exit 0 (ahead 40, behind 0, no change). gate-test-8920ce695cb1-20261129T170256Z go test -race ./... exit 0 at 8920ce6. golangci-lint 0 issues; make apidiff 0; ci-check integrity/vet/build 0; docs-lint 0 findings. Spec comparison: every R1-R14 requirement met (milestone review at 1a4d1c7 plus T16 three-axis review covering nested [retry]); P-B2 resolved. git status --porcelain empty before this write. Milestone review base 40a236a..HEAD: 40a236a..1a4d1c7 reviewed by the milestone review; 8a9e33f..38faabe reviewed by T16 Standards/Spec/Design (procedure exception: batched review with full coverage of the added range).
+- HEAD commit SHA: `8920ce695cb1410549ff01fe08701814d035b1af`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Select milestone 002
+
 ## Limitations & blockers
 
 - Limitations: `mdbook build docs/` not run (mdbook not installed); docker smoke, actionlint and Python helper tests not run (no workflow or script changes); `ci-check test` skipped as a duplicate of `go test -race ./...`.
 - Blockers: none
-- Next action: Completion gate for 001
+- Next action: Select milestone 002
