@@ -317,6 +317,25 @@ func Run(ctx context.Context, spec Spec) Outcome {
 				return failed(f)
 			}
 
+			if spec.ToolObserver != nil {
+				for i, tc := range resp.ToolCalls {
+					args := make(map[string]string, len(tc.Arguments))
+					for key, value := range tc.Arguments {
+						args[key] = value
+					}
+					ev := ToolEvent{
+						Call:          ToolCall{ID: tc.ID, Name: tc.Name, Arguments: args},
+						Action:        results[i].Action,
+						CallID:        tc.ID,
+						IsError:       results[i].Result.IsError,
+						ContentLength: len(results[i].Result.Content),
+						Duration:      results[i].Duration,
+						Turn:          turn,
+					}
+					callToolObserver(ctx, spec.ToolObserver, ev, stderr)
+				}
+			}
+
 			for i, tc := range resp.ToolCalls {
 				calls = append(calls, CallRecord{
 					Name:      tc.Name,

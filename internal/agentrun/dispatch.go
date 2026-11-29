@@ -16,6 +16,9 @@ import (
 	"github.com/jrswab/axe/internal/tool"
 )
 
+// observerPanicLine is the fixed stderr line for a recovered observer panic.
+const observerPanicLine = "Warning: tool observer panicked"
+
 // toolDenyText is the tool result of a denied call without host content.
 const toolDenyText = "tool call denied by host policy"
 
@@ -197,4 +200,15 @@ func callToolHook(ctx context.Context, hook ToolHook, call ToolCall) (decision T
 		}
 	}()
 	return hook(ctx, call)
+}
+
+// callToolObserver delivers one event and turns a panic into the fixed
+// stderr line, so delivery continues.
+func callToolObserver(ctx context.Context, observer ToolObserver, ev ToolEvent, stderr io.Writer) {
+	defer func() {
+		if recover() != nil {
+			_, _ = fmt.Fprintln(stderr, observerPanicLine)
+		}
+	}()
+	observer(ctx, ev)
 }
