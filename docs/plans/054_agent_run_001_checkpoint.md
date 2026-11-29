@@ -47,8 +47,8 @@
 - T14: `checked`
 - T15: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
-- Last completed phase/task/gate and timestamp: milestone review M101/M102 and completion gate C001, 2026-11-29T13:26:40.221763+00:00
+- Next safe action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
+- Last completed phase/task/gate and timestamp: run end, 2026-11-29T13:27:33.478114+00:00
 
 ## Gate evidence
 
@@ -472,8 +472,29 @@ M101a backend APPROVED WITH NITS (edenai.go stale parseModel comment; main missi
 
 - Next action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
 
+### run end
+
+- Gate: run end
+- Commands/results:
+Run end: factory-sync --wip exit 0 (behind 0, HEAD 597262c unchanged); factory-gh push exit 0 (new branch, upstream set); first pr-create hit GitHub HTTP 504 on the existing-PR check, gh pr view confirmed none, retry created draft PR https://github.com/jrswab/axe/pull/114. Decision D1 report status: reported (PR body). Terminal: all remaining milestones parked (P1 decision; P2 blocked by 001).
+- HEAD commit SHA: `597262cd79385ef8524373e33e12917a89331c1f`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
+
 ## Limitations & blockers
 
 - Limitations: `mdbook build docs/` not run (mdbook not installed); docker smoke, actionlint and Python helper tests not run (no workflow or script changes); `ci-check test` skipped as a duplicate of `go test -race ./...`.
 - Blockers: none
-- Next action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
+- Next action: Jaron decides P1 in docs/plans/054_agent_run_milestones_parked.md; then wire nested [retry] and rerun Factory.
