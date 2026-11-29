@@ -134,6 +134,7 @@ func mapProviderError(err error) error {
 
 // specFromOptions translates Options into an agentrun.Spec, keeping each
 // field's explicit-versus-omitted meaning.
+// @anchor:agentrun:integration Map runner Options to an agentrun Spec and an Outcome back to Result, stdout and runner error types.
 func specFromOptions(opts Options, construct func(provider.Resolved) (provider.Provider, error)) agentrun.Spec {
 	var streamWriter io.Writer
 	if !opts.JSON {

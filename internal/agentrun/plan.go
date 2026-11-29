@@ -6,6 +6,7 @@ import "fmt"
 // resolves credentials or calls Construct, creates no artifact directory,
 // connects no MCP server and never calls the hook or observer. On failure the
 // error is a non-nil *Failure.
+// @anchor:agentrun:entry Resolve a Spec for a dry run without credentials, artifacts, MCP connections or hook calls.
 func Plan(spec Spec) (DryRunInfo, error) {
 	p, _, f := prepare(spec, false)
 	if f != nil {

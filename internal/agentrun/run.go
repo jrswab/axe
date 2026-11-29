@@ -22,6 +22,7 @@ func failed(f *Failure) Outcome {
 }
 
 // Run executes one top-level Agent Run and reports its Outcome.
+// @anchor:agentrun:entry Run one top-level Agent Run from a Spec and report its Outcome.
 func Run(ctx context.Context, spec Spec) Outcome {
 	start := time.Now()
 	p, cleanup, f := prepare(spec, true)

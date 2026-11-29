@@ -15,6 +15,7 @@ This excludes Markdown documentation examples and binary files; exit 1 means no 
 ## Surfaces
 
 - **provider** — Provider setup through `Open` and the descriptor table, per-path setup calls for Main, Nested and gc runs, credential configuration, Bedrock region validation and setup guidance (path-free for Nested results), cache placement, compatible API responses and tool schemas, and optional gateway cost policy. Lookup: `@anchor:provider:`.
+- **agentrun** — The internal Agent Run engine behind `runner.Run`: Spec resolution, dry-run planning, the turn loop and the Options/Outcome adapter mapping. Lookup: `@anchor:agentrun:`.
 
 Once a surface has its first anchor, register its name, a one-line meaning, and its exact `@anchor:<surface>:` lookup pattern with the actual surface name. Search by this stable pattern rather than cached line numbers. Update the entry when anchors are added or renamed, and remove it when the last anchor for that surface is removed.
 
