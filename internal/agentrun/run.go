@@ -244,6 +244,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			artifactTracker: p.artifactTracker,
 			budgetTracker:   tracker,
 			agentsDirs:      spec.AgentsDirs,
+			hook:            spec.ToolHook,
 		}
 
 		// Conversation loop: handle tool calls

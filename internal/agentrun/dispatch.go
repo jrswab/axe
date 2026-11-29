@@ -2,6 +2,7 @@ package agentrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -14,6 +15,9 @@ import (
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/tool"
 )
+
+// toolDenyText is the tool result of a denied call without host content.
+const toolDenyText = "tool call denied by host policy"
 
 // toolExecResult is one tool call's result, its dispatch duration and the
 // effective action applied.
@@ -40,11 +44,12 @@ type runState struct {
 	artifactTracker *artifact.Tracker
 	budgetTracker   *budget.BudgetTracker
 	agentsDirs      []string
+	hook            ToolHook
 }
 
-// executeToolCalls dispatches the turn's tool calls and returns their results
-// in model order. When parallel is true and there are multiple calls, they
-// run concurrently.
+// executeToolCalls decides all calls before dispatching any and returns their
+// results in model order. When parallel is true and there are multiple calls,
+// allowed calls run concurrently.
 func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.ToolCall) ([]toolExecResult, *Failure) {
 	results := make([]toolExecResult, len(toolCalls))
 
@@ -82,6 +87,39 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
 	}
 
+	var handled []bool
+	if rs.hook != nil {
+		handled = make([]bool, len(toolCalls))
+		for i, tc := range toolCalls {
+			decision, err := callToolHook(ctx, rs.hook, ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil {
+				decision = ToolDecision{Action: ToolDeny}
+			}
+			r := provider.ToolResult{CallID: tc.ID, Content: toolDenyText, IsError: true}
+			switch decision.Action {
+			case ToolAllow:
+				continue
+			case ToolDeny:
+				if decision.Content != "" {
+					r.Content = decision.Content
+				}
+			case ToolStub:
+				r.Content = decision.Content
+				r.IsError = false
+			default:
+				decision.Action = ToolDeny
+			}
+			handled[i] = true
+			results[i] = toolExecResult{Result: r, Action: decision.Action}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, &Failure{Cause: CauseRuntime, Msg: "tool hook: run canceled", Err: err}
+		}
+	}
+
 	dispatch := func(call provider.ToolCall) toolExecResult {
 		start := time.Now()
 		var r provider.ToolResult
@@ -102,6 +140,9 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 
 	if len(toolCalls) == 1 || !rs.parallel {
 		for i, tc := range toolCalls {
+			if handled != nil && handled[i] {
+				continue
+			}
 			results[i] = dispatch(tc)
 		}
 		return results, nil
@@ -113,6 +154,10 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 	}
 	ch := make(chan indexedResult, len(toolCalls))
 	for i, tc := range toolCalls {
+		if handled != nil && handled[i] {
+			ch <- indexedResult{index: i, result: results[i]}
+			continue
+		}
 		go func(idx int, call provider.ToolCall) {
 			ch <- indexedResult{index: idx, result: dispatch(call)}
 		}(i, tc)
@@ -135,4 +180,21 @@ func dispatchMCPToolCall(ctx context.Context, tc provider.ToolCall, mcpRouter *m
 		return provider.ToolResult{CallID: tc.ID, Content: err.Error(), IsError: true}
 	}
 	return result
+}
+
+// callToolHook calls the hook with a fresh copy of the call's arguments and
+// turns a panic into an error, which denies the call.
+func callToolHook(ctx context.Context, hook ToolHook, call ToolCall) (decision ToolDecision, err error) {
+	args := make(map[string]string, len(call.Arguments))
+	for key, value := range call.Arguments {
+		args[key] = value
+	}
+	call.Arguments = args
+
+	defer func() {
+		if r := recover(); r != nil {
+			err = errors.New("tool hook panicked")
+		}
+	}()
+	return hook(ctx, call)
 }
