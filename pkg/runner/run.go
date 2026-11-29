@@ -565,29 +565,27 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 
 	sendRequest := func() error {
 		if streamEnabled {
-			if sp, ok := prov.(provider.StreamProvider); ok {
-				stream, streamErr := sp.SendStream(ctx, req)
-				if streamErr != nil {
-					return streamErr
-				}
-				var textWriter io.Writer
-				if !opts.JSON && len(req.Tools) == 0 {
-					textWriter = stdout
-				}
-				var drainErr error
-				resp, drainErr = drainEventStream(stream, textWriter)
-				if drainErr != nil {
-					return drainErr
-				}
-				resp.Model = req.Model
-				if !opts.JSON && len(req.Tools) == 0 {
-					streamedText = true
-				}
-				return nil
+			stream, streamErr := retryProv.SendStream(ctx, req)
+			if streamErr != nil {
+				return streamErr
 			}
+			var textWriter io.Writer
+			if !opts.JSON && len(req.Tools) == 0 {
+				textWriter = stdout
+			}
+			var drainErr error
+			resp, drainErr = drainEventStream(stream, textWriter)
+			if drainErr != nil {
+				return drainErr
+			}
+			resp.Model = req.Model
+			if !opts.JSON && len(req.Tools) == 0 {
+				streamedText = true
+			}
+			return nil
 		}
 		var sendErr error
-		resp, sendErr = prov.Send(ctx, req)
+		resp, sendErr = retryProv.Send(ctx, req)
 		return sendErr
 	}
 
@@ -643,11 +641,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 					}
 				}
 				if streamEnabled {
-					if _, ok := prov.(provider.StreamProvider); ok {
-						_, _ = fmt.Fprintf(stderr, "[turn %d] Streaming request (%d messages)\n", turn+1, len(req.Messages))
-					} else {
-						_, _ = fmt.Fprintf(stderr, "[turn %d] Sending request (%d messages, %d tool calls pending)\n", turn+1, len(req.Messages), pendingToolCalls)
-					}
+					_, _ = fmt.Fprintf(stderr, "[turn %d] Streaming request (%d messages)\n", turn+1, len(req.Messages))
 				} else {
 					_, _ = fmt.Fprintf(stderr, "[turn %d] Sending request (%d messages, %d tool calls pending)\n", turn+1, len(req.Messages), pendingToolCalls)
 				}
@@ -669,9 +663,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 			if opts.Verbose {
 				label := "Received response"
 				if streamEnabled {
-					if _, ok := prov.(provider.StreamProvider); ok {
-						label = "Stream complete"
-					}
+					label = "Stream complete"
 				}
 				_, _ = fmt.Fprintf(stderr, "[turn %d] %s: %s (%d tool calls)\n", turn+1, label, resp.StopReason, len(resp.ToolCalls))
 			}

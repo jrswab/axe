@@ -280,3 +280,91 @@ func TestRun_BedrockSetupGuidance(t *testing.T) {
 		}
 	})
 }
+
+// streamCountingProvider is a stream-capable capturingProvider that counts SendStream calls.
+type streamCountingProvider struct {
+	capturingProvider
+	streams int
+}
+
+func (p *streamCountingProvider) SendStream(ctx context.Context, req *provider.Request) (*provider.EventStream, error) {
+	p.streams++
+	return p.capturingProvider.SendStream(ctx, req)
+}
+
+// sendOnlyProvider implements provider.Provider without streaming.
+type sendOnlyProvider struct {
+	sends int
+}
+
+func (p *sendOnlyProvider) Send(_ context.Context, req *provider.Request) (*provider.Response, error) {
+	p.sends++
+	return &provider.Response{Content: "Done", Model: req.Model, StopReason: "stop"}, nil
+}
+
+func TestRun_StreamDecisionThroughSupportsStream(t *testing.T) {
+	tests := []struct {
+		name                 string
+		streamCapable        bool
+		stream               bool
+		wantStreams          int
+		wantSends            int
+		wantSend, wantRecv   string
+		notSend, notReceived string
+	}{
+		{
+			name: "requested and supported streams", streamCapable: true, stream: true, wantStreams: 1,
+			wantSend: "Streaming request", wantRecv: "Stream complete", notSend: "Sending request", notReceived: "Received response",
+		},
+		{
+			name: "requested but unsupported falls back to send", stream: true, wantSends: 1,
+			wantSend: "Sending request", wantRecv: "Received response", notSend: "Streaming request", notReceived: "Stream complete",
+		},
+		{
+			name: "not requested sends", streamCapable: true, wantSends: 1,
+			wantSend: "Sending request", wantRecv: "Received response", notSend: "Streaming request", notReceived: "Stream complete",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestEnv(t,
+				"[providers.openai]\napi_key = \"fake-key\"\n",
+				"test-agent",
+				"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\ntools = [\"read_file\"]\n",
+			)
+			streaming := &streamCountingProvider{}
+			sendOnly := &sendOnlyProvider{}
+			seam := func(provider.Resolved) (provider.Provider, error) {
+				if tt.streamCapable {
+					return streaming, nil
+				}
+				return sendOnly, nil
+			}
+			stdout, stderr := newMockStdoutStderr()
+			if _, err := run(context.Background(), Options{
+				AgentName: "test-agent", Prompt: "Stream decision", Stdin: strings.NewReader(""),
+				Stdout: stdout, Stderr: stderr, Stream: tt.stream, Verbose: true,
+			}, seam); err != nil {
+				t.Fatalf("run() error = %v", err)
+			}
+			sends := sendOnly.sends
+			if tt.streamCapable {
+				sends = len(streaming.requests) - streaming.streams
+			}
+			if streaming.streams != tt.wantStreams || sends != tt.wantSends {
+				t.Errorf("SendStream/Send calls = %d/%d, want %d/%d", streaming.streams, sends, tt.wantStreams, tt.wantSends)
+			}
+			out := stderr.String()
+			for _, want := range []string{"[turn 1] " + tt.wantSend, "[turn 1] " + tt.wantRecv} {
+				if !strings.Contains(out, want) {
+					t.Errorf("verbose output missing %q:\n%s", want, out)
+				}
+			}
+			for _, unwanted := range []string{tt.notSend, tt.notReceived} {
+				if strings.Contains(out, unwanted) {
+					t.Errorf("verbose output contains %q:\n%s", unwanted, out)
+				}
+			}
+		})
+	}
+}
