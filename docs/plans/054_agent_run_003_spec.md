@@ -21,19 +21,21 @@ The approved 003 rewrites are exactly two (`054_agent_run_milestones.md:345-346`
 
 **Human checkpoint (settled).** If any other assertion that pins current behaviour would have to change, Factory stops the milestone and reports it instead of rewriting (`054_agent_run_milestones.md:338`).
 
-This milestone merges two engines. Apart from the behaviour the outcome names (`response_format`, parallel tool calls, the max-turns wording, MCP classification by type), every observable result of `runner.Run`, `axe run` and a `call_agent` tool call stays as it is today. That covers the parent-facing `call_agent` result text and `IsError`, requests sent to providers and MCP servers, files written (memory, artifacts), exit codes, stdout, `--json` and pinned stderr lines.
+This milestone merges two engines. Apart from the behaviour the outcome names (`response_format`, parallel tool calls, the max-turns wording), every observable result of `runner.Run`, `axe run` and a `call_agent` tool call stays as it is today. That covers the parent-facing `call_agent` result text and `IsError`, requests sent to providers and MCP servers, files written (memory, artifacts), exit codes, stdout, `--json` and pinned stderr lines.
 
 Out of scope. Preserve today's behaviour at these boundaries:
 
 - **004 (Ceilings).** Nested timeout, depth and token budget keep today's rules: the top-level `sub_agents_config.timeout` at every depth, no nested 120s default, the top-level max depth with a sub-agent's own `max_depth` ignored, one shared budget tracker with a sub-agent's own `budget.max_tokens` ignored, the `call_agent error: maximum sub-agent depth (N) reached` rejection, and no `cancelled` cause.
 - **005 (Nested Outcome cause text).** No `(cause: …)` text, no per-cause advice, no `Partial result:`. The `call_agent error: …` validation texts, the tool-resolve path, and the partial-text-as-success result on budget exhaustion stay as they are. The verbose `[sub-agent] "X" failed` line does not gain the cause. §Failure Handling of `docs/design/sub-agent-pattern.md` is unchanged.
 - **006 (Artifacts and memory at every depth).** Nested runs create no artifact directory and never touch `AXE_ARTIFACT_DIR`. First-level sub-agents keep writing into the parent's directory and tracker with the parent's `default_write`, and deeper sub-agents get none. Nested memory warnings stay `--verbose`-only and keep the `[sub-agent]` prefix. A nested run that ends on an exhausted budget with text still saves memory, as today.
-- Parked item P3 (negative `--max-tokens`) is not decided here, except as blocker B1 below.
+- Parked item P3 (negative `--max-tokens`) is not decided here. B1 is settled for 003 by D-AG8: top-level behaviour for a negative value is unchanged.
 - Candidates 3 to 6 and the drift items under "Out of scope" in the milestone record (`054_agent_run_milestones.md:309-320`).
 
 No `.mem/` corpus exists, so no project memory record needs updating. Where this document and the source disagree, the source wins.
 
 ### Codebase today (verified at HEAD `339fcd5`)
+
+HEAD `c8279e4` adds only this spec on top of `339fcd5`.
 
 "Today" means commit `339fcd5`. Milestone 002 is complete. Its last code commit is `39acf46`, and the later commits change only `docs/plans/`.
 
@@ -115,12 +117,12 @@ No `.mem/` corpus exists, so no project memory record needs updating. Where this
 | 1 | `params.response_format` | sent (`internal/agentrun/run.go:91-96`) | never sent (`internal/tool/tool.go:256-265`) | **nested sends it** (bug fix) |
 | 2 | Several tool calls in one turn | parallel per own `sub_agents_config.parallel`, default true (`internal/agentrun/dispatch.go:145-173`) | always sequential (`internal/tool/tool.go:428-452`) | **nested follows its own setting** (bug fix) |
 | 3 | Max-turns detail | `agent exceeded maximum conversation turns (N)` | `sub-agent exceeded maximum conversation turns (N)` | **nested uses the top-level wording** inside the unchanged wrapper (approved rewrites) |
-| 4 | MCP connect classification | type or substring (`internal/agentrun/mcp.go:38`) | not visible | **by error type only, at every depth** (outcome) |
+| 4 | MCP connect classification | type or substring (`internal/agentrun/mcp.go:38`) | not visible | classified once, type checks first, then today's text match as a compatibility fallback (D9/D-AG7); top-level cause and exit code unchanged; nested result text unchanged |
 | 5 | Dispatch MCP → `call_agent` → registry | `internal/agentrun/dispatch.go:127-143` | `internal/tool/tool.go:428-452`, `internal/tool/tool.go:465-488` | **one implementation** |
 | 6 | Streaming | `Spec.Stream` or TOML `stream` | never | unchanged: nested never streams, whatever its TOML says |
 | 7 | Hook and observer | top level | none | unchanged |
 | 8 | No-tools-sent rule | single-shot (`internal/agentrun/run.go:194`) | `internal/tool/tool.go:409-412` | unchanged at every depth |
-| 9 | Budget check before the first call | none in single-shot | always (`internal/tool/tool.go:386-391`) | nested unchanged; top level see B1 |
+| 9 | Budget check before the first call | none in single-shot | always (`internal/tool/tool.go:386-391`) | nested unchanged; top level unchanged (D-AG8) |
 | 10 | Budget exhausted after a response | cause `ceiling` | that response's text as success, memory saved | unchanged (005, 006) |
 | 11 | `budget exceeded: used …` stderr line | printed | never | unchanged |
 | 12 | Verbose header, `[turn N]`, `Duration`/`Tokens`/`Cache`/`Stop`, `[mcp]` lines | printed | never | unchanged: never for nested |
@@ -138,7 +140,7 @@ No `.mem/` corpus exists, so no project memory record needs updating. Where this
 | 24 | Provider setup | overrides, `Construct`, raw construct errors | no overrides, path-free `SafeMessage` construct errors | texts unchanged; `Construct` reaches nested runs (D4) |
 | 25 | Request tool order | built-ins, `call_agent`, MCP | `call_agent`, built-ins, MCP | unchanged per depth (D6) |
 | 26 | Token totals and retry attempts in `Result` | own run only | not reported | unchanged |
-| 27 | Verbose `[sub-agent] "X" failed` line | — | printed twice on a loop failure | printed once (D7) |
+| 27 | Verbose `[sub-agent] "X" failed` line | — | printed twice on a loop failure | unchanged: still printed twice (D7; 005 owns failure text) |
 
 ### Settled decisions (milestone record; not re-evaluated)
 
@@ -168,23 +170,23 @@ From **Test inventory (t7)**: the Move, Stay and Duplicate groups and the approv
   - 006 makes memory warnings print at every depth and saves memory only on `ok` (`054_agent_run_milestones.md:483`).
 
   So rows 9–23 of the inventory keep today's behaviour in 003. None of them follows unavoidably from one engine, because each one is either an input to the nested run (rows 15–23) or how the `call_agent` adapter projects the Outcome (rows 10, 13). The rejected "temporary switches" approach is about keeping nested `response_format` and sequential tools. It is not a reason to pull 004–006 changes into 003.
-- **D2 — What the projection reads.** The `call_agent` adapter reads only the Outcome's text, its cause, and the failure's detail text. The detail is needed because today's per-failure wording (R5) must survive until 005 rewrites the line. It reads no tokens, tool calls, artifacts or messages.
-- **D3 — The nested run's inputs come from its parent, not from `runner.Options`.** A nested run is the same engine entered through `call_agent`. It takes these from the parent's run state: the allowed agents, the parent's depth and the top-level max depth, the top-level `sub_agents_config.timeout`, global config, verbose and stderr, the shared budget tracker, the first `AgentsDirs` entry and the parent's workdir, the parent's effective allowed hosts, and the artifact routing of row 22. Its seed is the task and context, never stdin. No `runner.Options` field, other than the constructor seam below, reaches a nested run (unchanged: tests `TestTools_SubAgentNotInherited`, `TestMCPServers_SubAgentNotInherited`, `TestMaxTurnsOption_SubAgentNotInherited`). The `Spec`-to-`Options` mapping is unchanged.
+- **D2 — What the projection reads.** The `call_agent` adapter reads only the Outcome's text, its cause, and the failure's detail text. The record's `Outcome` holds "text, cause …, the underlying error" (`054_agent_run_milestones.md:183`), so reading the failure detail stays within what the record puts on the Outcome. The detail is needed because today's per-failure wording (R5) must survive until 005 rewrites the line. It reads no tokens, tool calls, artifacts or messages.
+- **D3 — The nested run's inputs come from its parent, not from `runner.Options`.** A nested run is the same engine entered through `call_agent`. It takes these from the parent's run state: the allowed agents, the parent's depth and the top-level max depth, the top-level `sub_agents_config.timeout`, global config, verbose and stderr (nil = nothing printed), the shared budget tracker (nil = no limit, as the nil guards at `internal/tool/tool.go:386` and at `internal/tool/tool.go:415` do today), the first `AgentsDirs` entry and the parent's workdir, the parent's effective allowed hosts, and the artifact routing of row 22. Its seed is the task and context, never stdin. No `runner.Options` field, other than the constructor seam below, reaches a nested run (unchanged: tests `TestTools_SubAgentNotInherited`, `TestMCPServers_SubAgentNotInherited`, `TestMaxTurnsOption_SubAgentNotInherited`). The `Spec`-to-`Options` mapping is unchanged.
 - **D4 — The constructor seam reaches nested runs.** `Spec.Construct` is passed to every nested run, so `agentrun` tests can script parent and child with fakes. `runner.Run` passes a nil constructor (`pkg/runner/run.go:23-24`), so real runs are unaffected. No existing test passes a constructor together with a sub-agent fixture.
 - **D5 — One run-state value and one nested entry.** `tool.ExecuteOptions` has no successor in `internal/tool`. The run-state value in `agentrun` carries what a nested call needs. `agentrun` exposes one entry that runs a single `call_agent` tool call on behalf of a parent and returns the tool result. Dispatch uses this entry, and so do tests in `pkg/runner` (the Bedrock parity helper) and in `internal/agentrun`. It is exported only within this module (`internal/`), never from `pkg/runner`. Its name and shape are left to the implementer, within R1–R5.
 - **D6 — Request tool order stays per depth.** Nested requests keep `call_agent` before the built-ins. Top-level requests keep the built-ins before `call_agent`. Tool order is wire-visible and affects the provider's cache prefix. No milestone decides to change it, so per D1 it is kept.
-- **D7 — The verbose failure line is printed once.** On a nested loop failure the `[sub-agent] "X" failed: …` line prints once, not twice. Stderr is outside the compatibility contract (`COMPATIBILITY.md:39-41`), no test pins the line, and 005 rewrites it.
+- **D7 — The verbose failure line keeps today's duplicate (orchestrator decision).** On a nested run failure after the conversation loop starts, the `[sub-agent] "X" failed: …` line is printed twice under `--verbose`, as today (`internal/tool/tool.go:340`, then `internal/tool/tool.go:492-494`). Every other wrapped failure prints it once, as today. 003 makes no behaviour change here; 005 owns the failure text and line.
 - **D8 — Test moves in 003.**
   - These tests call deleted functions, so they move to `internal/agentrun`: the 21 `internal/tool/tool_test.go` tests that call `ExecuteCallAgent` or `dispatchToolCall`, and the 6 tests in `internal/tool/call_agent_open_test.go`.
     - The 21 are the 15 Move tests, `TestExecuteCallAgent_Success` (inventoried as Stay "moved next to the adapter"), and the 5 Changing tests.
     - The 6 `call_agent_open_test.go` tests were added in 001 and are not inventoried.
-  - `TestCallAgentTool_Definition`, `TestCallAgentTool_EmptyAgents`, `TestEffectiveAllowedHosts` (`tool.EffectiveAllowedHosts` stays in `internal/tool` and `agentrun` calls it) and `TestToolVerboseLog` stay in `internal/tool` byte-identical.
+  - `TestCallAgentTool_Definition`, `TestCallAgentTool_EmptyAgents`, `TestEffectiveAllowedHosts` (`tool.EffectiveAllowedHosts` stays in `internal/tool` and `agentrun` calls it) and `TestToolVerboseLog` stay in `internal/tool` with byte-identical bodies (the two comment-only edits in R8 are allowed).
   - These stay byte-identical in their files, apart from the two approved rewrites and the parity helper's call: the 7 `pkg/runner` sub-agent tests, the 34 `cmd` Move tests and the 16 Duplicates. They are the end-to-end guard that the merge preserves nested behaviour through `runner.Run` and `axe run`. The milestone record assigns no milestone to their move or removal, so this spec leaves them in place.
-- **D9 — MCP classification by type.**
-  - These are config errors:
+- **D9 — MCP classification written once, type first (as amended by D-AG7).**
+  - Config errors, checked by type first:
     - an unset header variable (`errors.Is(…, envinterp.ErrUnsetEnv)`);
     - an unsupported transport, recognised by its own error type in `internal/mcpclient`, which keeps the text `unsupported MCP transport %q`.
-  - Every other connect failure, and every list failure, is a runtime error. A register failure stays a config error.
+  - After the type checks, today's text match keeps any remaining connect failure that mentions `environment variable` or `unsupported MCP transport` a config error. Every other connect failure, and every list failure, is a runtime error. A register failure stays a config error. Causes and exit codes are therefore unchanged for every input.
   - **Amended by the orchestrator (decision D-AG7, COMPATIBILITY.md:15 "existing exit codes are not removed or changed in v1"; the record resolves the same conflict for unknown providers in COMPATIBILITY's favour).** Classification is written once and checks the error types first. Today's text match (`environment variable`, `unsupported MCP transport`) stays as a compatibility fallback after the type checks, so every input keeps today's cause and exit code. No CHANGELOG entry for MCP classification.
   - Unsupported transports are already rejected when the agent loads (`internal/agent/agent.go:266-267`), so at connect time that check is defensive.
 - **D10 — Anchors.** The nested `provider:configuration` and `provider:policy` anchors (`internal/tool/tool.go:227`, `internal/tool/tool.go:250`) are not kept as separate tags, because their code no longer exists. The one `Open` call and the one cache-choice resolution in `agentrun` each carry one anchor whose context covers Main and Nested runs (path-free nested setup text). The nested entry carries `@anchor:agentrun:integration` with the purpose "project a Nested Run's Outcome onto the `call_agent` tool result". `TAGS.md` updates the `agentrun` meaning to include `call_agent`, and the `provider` meaning so it no longer describes a separate nested setup call.
@@ -208,9 +210,9 @@ From **Test inventory (t7)**: the Move, Stay and Duplicate groups and the approv
   - Keeping the top level as it is needs depth-specific budget handling that preserves a panic.
   - P3 is parked as Jaron's decision.
 
-  **Recommendation.** Adopt P3 in 003. A negative value becomes a `ConfigError` (exit 2, the same status the panic gives today). Then the top level can never start with an exhausted budget, and the "check before the first call" rule applies uniformly without changing any other top-level result.
+  **Recommendation (superseded by D-AG8; kept for the record).** Adopt P3 in 003. A negative value becomes a `ConfigError` (exit 2, the same status the panic gives today). Then the top level can never start with an exhausted budget, and the "check before the first call" rule applies uniformly without changing any other top-level result.
 
-  **Until answered.** R6 applies to nested runs only, and the top-level result for a negative `MaxTokens` must not change.
+  **Until answered (superseded by D-AG8, which makes this the final rule for 003).** R6 applies to nested runs only, and the top-level result for a negative `MaxTokens` must not change.
 
 ## Requirements
 
@@ -262,7 +264,8 @@ Each item keeps today's behaviour (inventory rows 6, 7, 11, 12 and 14–26):
 - **Request.** The request carries the sub-agent's own temperature, max tokens, reasoning effort and cache choice, plus `response_format` (R3). Its tool order is `call_agent` (when offered), then built-ins, then MCP tools (D6).
 - **Depth.** `call_agent` is offered to a nested run only when its depth is below the top-level max depth. A call at or beyond that depth is rejected before any load with `call_agent error: maximum sub-agent depth (N) reached`. The sub-agent's own `max_depth` is ignored.
 - **Deadline.** The deadline is the top-level `sub_agents_config.timeout` in seconds when greater than 0, applied at every depth, starting after the nested run's MCP servers connect. A value of 0 means no deadline of the nested run's own; the parent's context still applies. The sub-agent's own `timeout` is ignored, and there is no 120s default.
-- **Budget.** Every provider call at every depth adds to the one tracker of the top-level run. The sub-agent's own `budget.max_tokens` is ignored.
+- **Budget.** Every provider call at every depth adds to the one tracker of the top-level run. A nil tracker at the nested entry means no limit and no accounting. The sub-agent's own `budget.max_tokens` is ignored.
+- **Turn limit.** A nested run's turn limit is the sub-agent's own `max_turns`, with 0 or unset meaning 50 (`internal/tool/tool.go:378-381`). `Options.MaxTurns` never applies to a nested run.
 - **Streaming, hook and observer.** A nested run never streams, even when its TOML sets `stream = true`. It always uses the non-streaming call. It has no hook or observer, and the parent's observer sees only the parent's own `call_agent` call.
 - **Artifacts.** A nested run never creates, removes or reports an artifact directory, and never sets or unsets `AXE_ARTIFACT_DIR`. A first-level sub-agent's tools get the top-level run's artifact directory, tracker and `default_write`. Deeper sub-agents' tools get no artifact directory, no tracker and `default_write` false. The sub-agent's own `[artifacts]` table is ignored.
 - **Allowed hosts.** The effective allowed hosts are the sub-agent's own list when non-nil (even if empty), else the parent's effective list.
@@ -306,23 +309,26 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 | budget exhausted after a response | that response's text with `IsError` false; memory saved when enabled | `internal/tool/tool.go:386-388`, `internal/tool/tool.go:414-417` |
 | max turns reached | **wrapped `agent exceeded maximum conversation turns (N)`** | was `internal/tool/tool.go:462` |
 
+- The nested check order is unchanged. Today it is: argument validation, depth, load, model, allowed hosts, workdir, files, config dir, skill, memory, `Open`, tool resolve, MCP connect/list/register, deadline, then the loop (`internal/tool/tool.go:97-336`). When several inputs are bad, the first failure in that order is the nested result.
 - The nested list-failure wording `failed to list MCP tools from` stays, even though the top level says `failed to list tools from MCP server` (R2). The two adapters keep their own texts until 005.
-- Verbose `[sub-agent]` lines keep today's texts and conditions: `Calling %q (depth %d) with task: …` (task cut to 80 characters plus `...`), `%q failed: <detail>` for every wrapped case (once, D7), and `%q completed in %dms (%d chars returned)` for every `IsError` false result. A nil stderr at the nested entry prints nothing and never panics.
+- Verbose `[sub-agent]` lines keep today's texts and conditions: `Calling %q (depth %d) with task: …` (task cut to 80 characters plus `...`), `%q failed: <detail>` for every wrapped case (twice for a failure from the conversation loop, once otherwise, as today; D7), and `%q completed in %dms (%d chars returned)` for every `IsError` false result. A nil stderr at the nested entry prints nothing and never panics.
 - A nested run prints none of the top-level diagnostics: verbose header, `[turn N]`, `Duration`, `Tokens`, `Cache`, `Stop`, the `budget exceeded: used …` line, `[mcp]` lines, or `artifacts preserved`. Retry lines under `--verbose` and `[tool]` lines from built-in tools print as today.
 - **Acceptance.**
   - The moved tests (R8) pass with unchanged assertions, except the approved rewrite in R7. That includes `TestExecuteCallAgent_SetupErrorText`, `TestExecuteCallAgent_AgentNotFound`, `TestExecuteCallAgent_LocalDirPropagated`, `TestExecuteCallAgent_APIError`, `TestExecuteCallAgent_Timeout`, `TestExecuteCallAgent_EmptyAgentName`, `TestExecuteCallAgent_EmptyTask`, `TestExecuteCallAgent_AgentNotAllowed` and `TestExecuteCallAgent_DepthLimitReached`.
   - `TestBedrock_AWSRunParity` passes with unchanged assertions.
+  - A new table test pins the check order where practical: for each adjacent pair (load before model, model before workdir, workdir before files, files before skill, skill before `Open`, `Open` before tool resolve, tool resolve before MCP), a sub-agent broken in both places returns the earlier failure's text.
   - New tests pin the rows that no existing test pins exactly: workdir, files and skill failures; MCP connect, list and register; tool-resolve; budget before the first call (no request made); budget after a response (text, `IsError` false, memory entry written).
-  - New tests show the single verbose failure line, and that the nested run's own `[turn`/`Tokens:`/`budget exceeded:` lines are absent while the parent's are present.
+  - New tests show the verbose failure line count per D7 (two for a provider-call failure, one for a load failure), and that the nested run's own `[turn`/`Tokens:`/`budget exceeded:` lines are absent while the parent's are present.
 
 ### R6 — Budget handling in the merged loop
 
-- Every run checks the budget before each provider call after the first, and before executing a turn's tools.
+- Every run checks the budget before each provider call in the turn loop, including turn 0, and before executing a turn's tools. At the top level this is today's loop check (`internal/agentrun/run.go:255-259`); a top-level run reaches an exhausted budget at turn 0 only with a negative `MaxTokens` (P3), whose behaviour stays as today. The top-level single-shot path makes no check before its call, as today.
 - **Nested runs** also check before the first call, including single-shot, as today. When it is exhausted there, no request is sent and the R5 row applies.
 - **Top-level runs.** Every `MaxTokens` ≥ 0 behaves exactly as today. A negative `MaxTokens` behaves exactly as today (D-AG8; P3 stays parked).
 - A nested run whose budget is exhausted ends without a `runtime` failure. Its Outcome lets the projection produce the two budget rows of R5.
 - **Acceptance.**
-  - The `pkg/runner` and `cmd` budget tests pass unchanged (`TestRun_BudgetExceeded`, `TestRun_BudgetExceeded_FlagOverridesToml`, `TestRun_BudgetJSON_IncludesFields`, `TestRun_BudgetTomlUsedWhenFlagZero`, `TestToolObserverDryRunAndBudget`, `TestRun_BudgetTracking`).
+  - The `pkg/runner` and `cmd` budget tests pass unchanged (`TestRun_BudgetExceeded`, `TestRun_BudgetExceeded_FlagOverridesToml`, `TestRun_BudgetJSON_IncludesFields`, `TestRun_BudgetTomlUsedWhenFlagZero`, `TestToolObserverDryRunAndBudget`), and so does `TestRun_BudgetTracking` (`internal/agentrun/loop_test.go:103`).
+  - A new characterisation test pins D-AG8 on the single-shot path: an agent with no tools and a negative `MaxTokens` through `runner.Run` sends exactly one request, writes the content, and returns `BudgetExceededError`, which `axe run` maps to exit 4.
   - The new R5 budget tests pass. Each case includes a parallel-sibling scenario: one sibling exhausts the shared budget, and the other then starts with no request sent.
 
 ### R7 — The approved rewrites
@@ -347,14 +353,14 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 **Rules for a moved test.**
 
 1. It keeps its name, table rows, subtest names, fixtures (agent TOML, env, HTTP mock servers and their bodies, call IDs, task and context strings) and every expected value and comparison. The only exception is the R7 rewrite.
-2. Its entry call becomes the nested entry (D5). The input that was its `ExecuteOptions` literal maps field for field to the parent inputs of D3: same allowed agents, depth, max depth, timeout, global config (including nil), agents dir and base, allowed hosts, verbose and stderr, and artifact fields. `ParentModel` and `MCPRouter` had no effect and have no counterpart.
+2. Its entry call becomes the nested entry (D5). The input that was its `ExecuteOptions` literal maps field for field to the parent inputs of D3: same allowed agents, depth, max depth, timeout, global config (including nil), budget tracker (nil = no limit), agents dir and base, allowed hosts, verbose, stderr (nil = nothing printed), and artifact fields. `ParentModel` and `MCPRouter` had no effect and have no counterpart.
 3. Tests that read HTTP request bodies, headers or attempt counts keep their real provider against the same mock. This follows 002 D11.
 4. `TestDispatchToolCall_PassesArtifactContext` drives the single dispatch (R2) with a run state that holds the same artifact directory, tracker, workdir, verbose flag and allowed hosts, and a registry with the same capturing tool. Its four assertions on the captured execution context, and its non-error check, are unchanged.
 5. Helpers (`setupToolTestAgentsDir`, `writeToolTestAgent`, `runHelper`, `headerRecorder`, `unsetEnv`, the text-server constructors) may be copied into `internal/agentrun` tests. Helpers no longer used in `internal/tool` are deleted with their last caller.
 
 **Not moved (byte-identical, D8).**
 
-- `internal/tool`: `TestCallAgentTool_Definition`, `TestCallAgentTool_EmptyAgents`, `TestEffectiveAllowedHosts`, `TestToolVerboseLog`.
+- `internal/tool`: `TestCallAgentTool_Definition`, `TestCallAgentTool_EmptyAgents`, `TestEffectiveAllowedHosts` (function body byte-identical; its doc comment may change, see Acceptance), `TestToolVerboseLog`.
 - Every test in `cmd/`.
 - Every test in `pkg/runner/`, except:
   - the R7 line;
@@ -372,7 +378,7 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 
 - `git diff 339fcd5 -- cmd` prints nothing.
 - `git diff 339fcd5 -- pkg/runner` changes only `pkg/runner/max_turns_option_test.go` (R7) and `pkg/runner/bedrock_parity_test.go` (imports and the `parityNested` body).
-- In `internal/tool/tool_test.go`, `git diff 339fcd5` shows only the removal of whole moved functions and of imports and helpers they alone used.
+- In `internal/tool/tool_test.go`, `git diff 339fcd5` shows only the removal of whole moved functions and of imports and helpers they alone used, plus two comment-only edits (orchestrator decision) so the R1 grep stays strict: the section comment at `internal/tool/tool_test.go:130` and the doc comment of `TestEffectiveAllowedHosts` at `internal/tool/tool_test.go:1195` stop naming the deleted function. No code or assertion line of `TestEffectiveAllowedHosts` changes.
 - The milestone checkpoint records an assertion ledger: for each moved function, where each original assertion now lives, and the one R7 change.
 
 ### R9 — Concurrency and the -ilities
@@ -432,7 +438,7 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 
 ### Vertical slices and parallel work
 
-1. **S1 — MCP classification by type (R2, D9).** This is enabling work: S2 must route nested MCP connect through the single classifier, and `internal/mcpclient` needs an unsupported-transport error type first. Write the classification tests first. It is independent of S2 and can run in parallel with it.
+1. **S1 — MCP classification written once, type first with the compatibility fallback (R2, D9).** This is enabling work: S2 must route nested MCP connect through the single classifier, and `internal/mcpclient` needs an unsupported-transport error type first. Write the classification tests first. It is independent of S2 and can run in parallel with it.
 2. **S2 — Nested Runs through `agentrun` (R1, R4, R5, R6, R8).**
    - Move the 27 tests first, against the new nested entry. They fail to compile until the entry exists, which is the red step.
    - Then make them green with the merged engine, delete the old engine, adapt `parityNested`, and add the R4, R5 and R6 tests.
