@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -207,5 +208,127 @@ func TestRun_NestedPrintsNoTopLevelDiagnostics(t *testing.T) {
 		if got := strings.Count(out, c.needle); got != c.want {
 			t.Errorf("count(%q) = %d, want %d\nstderr:\n%s", c.needle, got, c.want, out)
 		}
+	}
+}
+
+// TestRun_NestedLeavesArtifactEnv pins that a nested run with its own
+// [artifacts] section neither changes AXE_ARTIFACT_DIR nor creates a
+// directory of its own.
+func TestRun_NestedLeavesArtifactEnv(t *testing.T) {
+	t.Setenv("AXE_ARTIFACT_DIR", "")
+	cacheHome := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheHome)
+	setupNestedRun(t,
+		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"PARENT\"\nsub_agents = [\"c\"]\n",
+		map[string]string{"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"CHILD\"\n[artifacts]\nenabled = true\n"},
+	)
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		delegateTo("c"),
+		testutil.AnthropicResponse("child done"),
+		testutil.AnthropicResponse("parent done"),
+	})
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	parentDir := t.TempDir()
+	var seen []string
+
+	o := Run(context.Background(), Spec{
+		AgentName:   "p",
+		Prompt:      "hello",
+		Stdin:       strings.NewReader(""),
+		Stderr:      io.Discard,
+		ArtifactDir: parentDir,
+		ToolObserver: func(_ context.Context, ev ToolEvent) {
+			if ev.Call.Name == tool.CallAgentToolName {
+				seen = append(seen, os.Getenv("AXE_ARTIFACT_DIR"))
+			}
+		},
+		Construct: realAnthropic,
+	})
+
+	if o.Cause != CauseOK {
+		t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+	}
+	if len(seen) != 1 || seen[0] != parentDir {
+		t.Errorf("AXE_ARTIFACT_DIR at call_agent event = %q, want [%q]", seen, parentDir)
+	}
+	entries, err := os.ReadDir(cacheHome)
+	if err != nil {
+		t.Fatalf("read cache home: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("XDG_CACHE_HOME entries = %v, want none", entries)
+	}
+}
+
+// TestRun_NestedArtifactRouting pins today's artifact routing: a first-level
+// sub-agent writes to the parent's artifact directory, not its own, and a
+// grandchild has no artifact directory.
+func TestRun_NestedArtifactRouting(t *testing.T) {
+	t.Setenv("AXE_ARTIFACT_DIR", "")
+	childDir := t.TempDir()
+	setupNestedRun(t,
+		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"PARENT\"\nsub_agents = [\"c\"]\n",
+		map[string]string{
+			"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"CHILD\"\ntools = [\"write_file\"]\nsub_agents = [\"g\"]\n" +
+				"[artifacts]\nenabled = true\ndir = \"" + childDir + "\"\n",
+			"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"GRANDCHILD\"\ntools = [\"write_file\"]\n",
+		},
+	)
+	writeA := testutil.AnthropicToolUseResponse("writing", []testutil.MockToolCall{
+		{ID: "wf-c", Name: "write_file", Input: map[string]string{"path": "a.txt", "content": "A", "artifact": "true"}},
+	})
+	writeB := testutil.AnthropicToolUseResponse("writing", []testutil.MockToolCall{
+		{ID: "wf-g", Name: "write_file", Input: map[string]string{"path": "b.txt", "content": "B", "artifact": "true"}},
+	})
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		delegateTo("c"),                      // parent
+		writeA,                               // child turn 1
+		delegateTo("g"),                      // child turn 2
+		writeB,                               // grandchild turn 1
+		testutil.AnthropicResponse("g done"), // grandchild turn 2
+		testutil.AnthropicResponse("c done"), // child turn 3
+		testutil.AnthropicResponse("p done"), // parent turn 2
+	})
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	parentDir := t.TempDir()
+
+	o := Run(context.Background(), Spec{
+		AgentName:   "p",
+		Prompt:      "hello",
+		Stdin:       strings.NewReader(""),
+		Stderr:      io.Discard,
+		ArtifactDir: parentDir,
+		Construct:   realAnthropic,
+	})
+
+	if o.Cause != CauseOK || o.Text != "p done" {
+		t.Fatalf("Outcome = {Cause: %q, Text: %q, Err: %v}, want ok with %q", o.Cause, o.Text, o.Err, "p done")
+	}
+	if _, err := os.Stat(filepath.Join(parentDir, "a.txt")); err != nil {
+		t.Errorf("parent artifact dir lacks a.txt: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(childDir, "a.txt")); !os.IsNotExist(err) {
+		t.Errorf("child's own artifact dir has a.txt (stat err %v), want none", err)
+	}
+	var paths []string
+	for _, e := range o.Artifacts {
+		paths = append(paths, e.Path)
+	}
+	if strings.Join(paths, ",") != "a.txt" {
+		t.Errorf("Outcome.Artifacts paths = %q, want [a.txt]", paths)
+	}
+	var grandchildBodies []string
+	for _, r := range mock.Requests {
+		if strings.Contains(r.Body, "GRANDCHILD") {
+			grandchildBodies = append(grandchildBodies, r.Body)
+		}
+	}
+	if len(grandchildBodies) != 2 {
+		t.Fatalf("grandchild requests = %d, want 2", len(grandchildBodies))
+	}
+	got := anthropicToolResults(t, grandchildBodies[1])["wf-g"]
+	want := provider.ToolResult{CallID: "wf-g", Content: "artifact directory not configured for this agent", IsError: true}
+	if got != want {
+		t.Errorf("grandchild write_file result = %+v, want %+v", got, want)
 	}
 }

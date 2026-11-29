@@ -241,3 +241,35 @@ func writeToolTestAgent(t *testing.T, agentsDir, name, content string) {
 		t.Fatalf("failed to write agent file: %v", err)
 	}
 }
+
+// anthropicToolResults decodes every tool_result block of one Anthropic
+// request body, keyed by call ID.
+func anthropicToolResults(t *testing.T, body string) map[string]provider.ToolResult {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(body), &req); err != nil {
+		t.Fatalf("decode request body: %v", err)
+	}
+	results := map[string]provider.ToolResult{}
+	for _, m := range req.Messages {
+		var blocks []struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"tool_use_id"`
+			Content   string `json:"content"`
+			IsError   bool   `json:"is_error"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue // plain string content
+		}
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				results[b.ToolUseID] = provider.ToolResult{CallID: b.ToolUseID, Content: b.Content, IsError: b.IsError}
+			}
+		}
+	}
+	return results
+}
