@@ -54,8 +54,9 @@ type runState struct {
 	observer        ToolObserver
 	streamEnabled   bool
 	construct       func(provider.Resolved) (provider.Provider, error)
-	// nested is true for a Nested Run: it prints no [mcp] routing lines and
-	// passes no artifact routing to its own sub-agents.
+	// nested is true for a Nested Run: it prints no [mcp] routing or [turn N]
+	// lines, fails with a ceiling when the budget is spent before its first
+	// call, and passes no artifact routing to its own sub-agents.
 	nested               bool
 	subAgentTimeout      int
 	defaultArtifactWrite bool

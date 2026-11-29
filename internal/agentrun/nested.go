@@ -111,7 +111,8 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		return *plain
 	}
 
-	// Project the Outcome: only Text, Cause and Err.Error() are read.
+	// Project the Outcome: only Text and Err.Error() decide the result until
+	// 005 adds the cause to the text.
 	if o.Err != nil {
 		return nestedErrorResult(call.ID, agentName, o.Err.Error(), opts)
 	}
