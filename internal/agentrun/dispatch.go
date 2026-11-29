@@ -44,6 +44,7 @@ type runState struct {
 	verbose         bool
 	stderr          io.Writer
 	workdir         string
+	allowedHosts    []string
 	artifactDir     string
 	artifactTracker *artifact.Tracker
 	budgetTracker   *budget.BudgetTracker
@@ -62,20 +63,18 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		agentsDir = rs.agentsDirs[0]
 	}
 
-	execOpts := tool.ExecuteOptions{
+	parent := Parent{
 		AllowedAgents:        rs.cfg.SubAgents,
-		ParentModel:          rs.cfg.Model,
 		Depth:                rs.depth,
 		MaxDepth:             rs.maxDepth,
 		Timeout:              rs.cfg.SubAgentsConf.Timeout,
 		GlobalConfig:         rs.globalCfg,
-		MCPRouter:            rs.mcpRouter,
 		Verbose:              rs.verbose,
 		Stderr:               rs.stderr,
 		BudgetTracker:        rs.budgetTracker,
 		AgentsDir:            agentsDir,
 		AgentsBase:           rs.workdir,
-		AllowedHosts:         rs.cfg.AllowedHosts,
+		AllowedHosts:         rs.allowedHosts,
 		ArtifactDir:          rs.artifactDir,
 		ArtifactTracker:      rs.artifactTracker,
 		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
@@ -85,7 +84,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		Workdir:              rs.workdir,
 		Stderr:               rs.stderr,
 		Verbose:              rs.verbose,
-		AllowedHosts:         rs.cfg.AllowedHosts,
+		AllowedHosts:         rs.allowedHosts,
 		ArtifactDir:          rs.artifactDir,
 		ArtifactTracker:      rs.artifactTracker,
 		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
@@ -130,7 +129,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		if rs.mcpRouter != nil && rs.mcpRouter.Has(call.Name) {
 			r = dispatchMCPToolCall(ctx, call, rs.mcpRouter, rs.verbose, rs.stderr)
 		} else if call.Name == tool.CallAgentToolName {
-			r = tool.ExecuteCallAgent(ctx, call, execOpts)
+			r = CallAgent(ctx, call, parent)
 		} else {
 			result, dispatchErr := rs.registry.Dispatch(ctx, call, ec)
 			if dispatchErr != nil {

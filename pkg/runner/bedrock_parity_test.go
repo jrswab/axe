@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jrswab/axe/internal/agentrun"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
-	"github.com/jrswab/axe/internal/tool"
 )
 
 // Milestone 002 T2 (R1 integrated, R2, R3). Wire oracles use AWS's contracts, not Axe's request types:
@@ -134,10 +134,10 @@ func parityNested(t *testing.T, ctx context.Context, task, taskContext string) p
 	if err != nil {
 		t.Fatalf("load fixture config: %v", err)
 	}
-	return tool.ExecuteCallAgent(ctx, provider.ToolCall{
+	return agentrun.CallAgent(ctx, provider.ToolCall{
 		ID: "direct-delegation", Name: "call_agent",
 		Arguments: map[string]string{"agent": "parity-nested", "task": task, "context": taskContext},
-	}, tool.ExecuteOptions{GlobalConfig: cfg, AllowedAgents: []string{"parity-nested"}, MaxDepth: 3, Stderr: io.Discard})
+	}, agentrun.Parent{GlobalConfig: cfg, AllowedAgents: []string{"parity-nested"}, MaxDepth: 3, Stderr: io.Discard})
 }
 
 type parityTransport func(*http.Request) (*http.Response, error)

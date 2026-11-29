@@ -242,6 +242,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			verbose:         spec.Verbose,
 			stderr:          stderr,
 			workdir:         p.workdir,
+			allowedHosts:    cfg.AllowedHosts,
 			artifactDir:     p.artifactDir,
 			artifactTracker: p.artifactTracker,
 			budgetTracker:   tracker,
