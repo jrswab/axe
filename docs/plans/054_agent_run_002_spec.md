@@ -91,8 +91,8 @@ From **Test inventory (t7)**:
 
 ### Decisions (Factory, 2026-11-29)
 
-- **D1 — Package boundary.** `internal/agentrun` owns steps 1–13 above plus memory save on `ok`, artifact lifecycle (including the `AXE_ARTIFACT_DIR` setenv and `artifacts preserved:` line, unchanged until 006), `drainEventStream`, the turn loop, hook and observer semantics, dispatch, and all stderr diagnostics the run prints today. `pkg/runner` keeps every exported type, `Options`→`Spec` translation, `Outcome`→`Result` shaping (including `Messages` conversion, JSON-only `ToolCallDetails` with `truncateOutput`, refusal detection and `DurationMs`), stdout and JSON writing, `mapProviderError`, `validateMessages`, and error-type reconstruction. `agentrun` must not import `pkg/runner` (that would be an import cycle), so it has its own internal hook, observer, dry-run and error representations; `pkg/runner` converts them one to one.
-- **D2 — Seed input.** "Seed messages" in the `Spec` means the prompt, the stdin source and the pre-built messages, so `agentrun` resolves the user message and reads stdin at today's step. This keeps the order of failures and side effects unchanged. Pre-built messages are validated at today's step with today's rules and texts, from one rule set.
+- **D1 — Package boundary.** `internal/agentrun` owns steps 1–13 above plus memory save on `ok`, artifact lifecycle (including the `AXE_ARTIFACT_DIR` setenv and `artifacts preserved:` line, unchanged until 006), `drainEventStream`, the turn loop, hook and observer semantics, dispatch, and all stderr diagnostics the run prints today. `pkg/runner` keeps every exported type, `Options`→`Spec` translation, `Outcome`→`Result` shaping (including `Messages` conversion, JSON-only `ToolCallDetails` with `truncateOutput`, refusal detection and `DurationMs`), stdout and JSON writing, `mapProviderError`, and error-type reconstruction. `pkg/runner` keeps `validateMessages` as a name only (D2). `agentrun` must not import `pkg/runner` (that would be an import cycle), so it has its own internal hook, observer, dry-run and error representations; `pkg/runner` converts them one to one.
+- **D2 — Seed input.** "Seed messages" in the `Spec` means the prompt, the stdin source and the pre-built messages, so `agentrun` resolves the user message and reads stdin at today's step. This keeps the order of failures and side effects unchanged. Pre-built messages are validated inside `agentrun.Run` and `agentrun.Plan` at today's step (after memory load, before user-message resolution, `pkg/runner/run.go:291-295`), never earlier in the adapter. The single rule set (roles, tool-call and tool-result rules, message texts) lives in `agentrun`; `validateMessages` (`pkg/runner/messages.go:19`) delegates to it and wraps a failure into `*ConfigError` with today's `Msg`, so `pkg/runner/messages_test.go` keeps a zero diff.
 - **D3 — Causes produced in 002.** `ok`; `config` for every failure that is a `ConfigError` today; `runtime` for every failure that is a `RuntimeError` today, including provider-call failures, deadline expiry, explicit cancellation, MCP connect/list failures, max turns, and `tool hook: run canceled`; `ceiling` only for token-budget exhaustion. `cancelled` is part of the closed cause set but is not produced until 004. The runner maps `runtime` and `cancelled` to `RuntimeError`.
 - **D4 — Provider-call failures keep one mapping.** An `Outcome` from a failed provider call carries the unmapped provider error and marks it as a provider-call failure; `pkg/runner` applies its existing `mapProviderError`, so the `TestMapProviderError_*` tests stay unchanged and there is exactly one mapping. Other `runtime` and `config` outcomes carry today's message and wrapped error separately, so the runner rebuilds `{Msg, Err}` exactly.
 - **D5 — No Ceilings value yet.** In 002 top-level limits come from the `Spec` overrides and TOML exactly as today (timeout, max tokens, max turns, `sub_agents_config.max_depth`). The Ceilings value arrives in 004; 002 adds no field that changes limits.
@@ -101,6 +101,9 @@ From **Test inventory (t7)**:
 - **D8 — Test seam for Stay tests.** Stay tests keep a zero diff, so a package-`runner` entry with today's signature `run(ctx, Options, func(provider.Resolved) (provider.Provider, error)) (*Result, error)` remains, now as the adapter body that `Run` calls with a nil constructor; and `drainEventStream` stays callable from package-`runner` tests with today's signature while having exactly one implementation, in `agentrun`.
 - **D9 — 002 move set.** 002 moves the 59 `pkg/runner` Move-group tests whose fixtures run no sub-agent (R10). The 7 `pkg/runner` Move-group tests that run a sub-agent, the 34 `cmd` and 15 `internal/tool` Move-group tests, and the 16 Duplicates stay unchanged in 002: nested runs have no fake-provider seam until 003, and the `cmd` and `internal/tool` tests keep guarding both adapters end to end while the engine moves. Their move, merge or removal is left to 003 or later.
 - **D10 — Anchors.** A new `agentrun` surface: `@anchor:agentrun:entry` on `agentrun.Run` and on `agentrun.Plan`, and `@anchor:agentrun:integration` on the `pkg/runner` code that maps `Options` to `Spec` and `Outcome` to `Result` and error types. The `provider:configuration` anchor moves with the main path's `Open` call into `agentrun`, with its context naming Outcome causes instead of runner error types.
+
+- **D11 — Real providers against the HTTP mock are allowed in moved tests.** The record says moved tests use scripted fake providers. Where a Move-set assertion reads the HTTP mock's request bodies or headers (for example the `tools` key check in `TestTools_EmptyListNoToolsKey`), a fake provider sees only `provider.Request`, not the encoded wire, so the assertion could not stay verbatim. Such a test builds the real provider through the same `Setup.Construct` seam against its existing mock server. Every other moved test uses a scripted fake. This keeps the acceptance rule "no existing assertion changes", which outranks the wording about fakes.
+- **D12 — Required `AGENTS.md` update (standing authorization: required doc update).** `AGENTS.md:44` (execution or delegation) and `AGENTS.md:48` (artifact routing) point to `pkg/runner/run.go`. After 002 that logic lives in `internal/agentrun`. Both references must name `internal/agentrun` as the engine and keep `pkg/runner/run.go` as the public adapter. Apart from `TAGS.md`, no other doc changes.
 
 ### Blockers
 
@@ -114,7 +117,7 @@ Requirement IDs are stable. "Today" means commit `6baadba`. "Adapter" means `run
 
 - `internal/agentrun` exposes `Run(ctx, Spec) Outcome` and `Plan(Spec) (DryRunInfo, error)` where `DryRunInfo` is the package's own type.
 - `Run` performs today's live run (steps 1–8 and 10–14 under "Codebase today", without the stdout/JSON write); `Plan` performs steps 1–9 and returns the dry-run information.
-- `Run` never panics on a nil stderr or nil stream writer: a nil stderr means `os.Stderr`, a nil stream writer means no incremental text output.
+- `Run` never panics on a nil stderr or nil stream writer: a nil stderr means `os.Stderr`, a nil stream writer means no incremental text output and nothing else. It does not turn off the streaming transport: with `Stream` requested and `JSON` true, the run still calls `SendStream` and drains the stream without writing text, as today (`pkg/runner/run.go:558-577`).
 - `agentrun` holds no package-level mutable state; everything a run needs arrives in the `Spec` or is created per call.
 - **Acceptance.** `go build ./...` passes; `go list -deps ./internal/agentrun` does not include `github.com/jrswab/axe/pkg/runner`; `pkg/runner/run.go` no longer contains the turn loop, `executeToolCalls` or MCP connect code.
 
@@ -140,7 +143,14 @@ Requirement IDs are stable. "Today" means commit `6baadba`. "Adapter" means `run
 | (test seam) | `Setup.Construct` | `runner.Run` never sets it |
 
 - The public `ToolHook` contract (`pkg/runner/hook.go:25-69`) is kept exactly: arguments passed to the hook are a fresh copy; an error or panic denies with the fixed text `tool call denied by host policy`; an unknown or empty action is denied with that text and its content ignored; deny uses non-empty content, stub uses content as-is (including empty) with `IsError` false; hook calls are sequential, in model order, before any dispatch of that turn; observer calls are sequential, in model order, after the turn's calls finish, carry the effective action, untruncated content length, dispatch-only duration and zero-based turn, and a panic prints `Warning: tool observer panicked` and delivery continues.
-- **Acceptance.** Each row's explicit and omitted cases are covered by tests (existing Stay tests plus moved tests); new `agentrun` tests cover any row not already pinned, with explicit and omitted values in separate cases.
+- **Acceptance.** Moved tests build their own `Spec`, so they do not test this translation. New `pkg/runner` tests through `runner.Run` cover each row's explicit and omitted cases where no Stay-group or `cmd` test already pins them through `runner.Run`. Explicit and omitted values go in separate cases. They cover at least:
+  - `Tools`: nil (TOML list sent), `[]string{}` (no built-ins, no `tools` key), and non-empty (replaces TOML);
+  - `Messages`: nil and empty non-nil (both fall back to prompt, stdin or default);
+  - `MaxTokens`: nil (TOML budget) and a pointer to 0 (unlimited despite a TOML budget);
+  - `MCPServers`: nil and empty on the live path (only TOML servers connected);
+  - `Stream`: false with TOML `stream = true` (streams) and true with TOML unset (streams);
+  - `Timeout`: 0 (TOML, then 120) and explicit (wins over TOML).
+  The evidence names, for each R2 row, the test that pins it through `runner.Run`.
 
 ### R3 — `Plan` (dry run)
 
@@ -148,7 +158,10 @@ Requirement IDs are stable. "Today" means commit `6baadba`. "Adapter" means `run
 - `Plan` never resolves credentials and never calls `Construct`; it succeeds with no API key or region configured. It creates no artifact directory, connects no MCP server, reads no MCP header variables, and never calls the hook or observer.
 - `Plan` still reads stdin (when no pre-built messages), loads memory and prints memory warnings, loads global config, and validates pre-built messages, at today's steps.
 - `Plan` failures map to the same error type, text and wrapped error as today, in the same precedence (for example, a malformed model is `ConfigError` "invalid model" before global config is loaded).
-- **Acceptance.** `TestRun_PreBuiltMessages_DryRun`, `TestMCPServers_DryRunMergedNoHeaders`, `TestToolObserverDryRunAndBudget` and the `cmd` dry-run tests pass unchanged; the moved `TestRun_ParamsOutput` dry-run cases drive `agentrun.Plan` with a constructor that fails the test if called.
+- **Acceptance.** `TestRun_PreBuiltMessages_DryRun`, `TestMCPServers_DryRunMergedNoHeaders`, `TestToolObserverDryRunAndBudget` and the `cmd` dry-run tests pass unchanged; `TestRun_ParamsOutput` is split under R10 rule 4:
+  - The `pkg/runner` copy keeps the dry-run assertions `result.DryRun`, `result.DryRunInfo != nil` and `result.DryRunInfo.Params` (`pkg/runner/run_test.go:177-182`) verbatim, through `run` with a constructor that fails the test if called.
+  - The `agentrun` copy drives `agentrun.Plan` with the same failing constructor and asserts the returned `Params` equals the same expected strings.
+  - Its verbose-mode `Params:` stderr assertion (`pkg/runner/run_test.go:185-186`) moves to `agentrun.Run`.
 
 ### R4 — `Outcome` and the adapter mapping
 
@@ -166,19 +179,25 @@ The adapter maps it as follows:
 - `Result` fields: `Messages` only when `Options.Messages` is non-empty; `ToolCallDetails` only when `JSON` is true, with `Output` truncated by `truncateOutput` (`pkg/runner/run.go:1108-1117`); `Refused` from the final text; `Artifacts` nil when inactive, non-nil when active; `DurationMs` covers the whole call.
 - Returned errors are the concrete `*ConfigError`, `*RuntimeError` or `*BudgetExceededError`, not wrapped, so `IsConfigError`, `IsRuntimeError`, `IsBudgetExceededError` (`pkg/runner/errors.go:57-72`), `ProviderCategory` and `errors.Is`/`errors.As` give today's answers, and `mapRunnerError` gives today's exit codes.
 - Nothing is written to stdout on a `config` or `runtime` failure, except text already streamed before a mid-stream failure, as today.
-- **Acceptance.** All Stay tests in `pkg/runner` and all `cmd` tests pass unchanged, including `TestRun_BudgetExceeded`, `TestRun_MaxTurnsExceeded`, `TestRun_JSONOutput`, `TestRun_Streaming`, the `TestMapProviderError_*` tests, `TestToolHookSubAgentConfigError`, and the `cmd` exit-code and JSON tests. New adapter tests in `pkg/runner` cover each cause-to-error row, the nil-versus-empty `Artifacts` rule, and a public hook round trip for deny-with-content and stub (today only allow is exercised through the adapter's types, by `TestLargeIntegerArgs_Bedrock_BufferedHistory`).
+- **Acceptance.** All Stay tests in `pkg/runner` and all `cmd` tests pass unchanged, including `TestRun_BudgetExceeded`, `TestRun_MaxTurnsExceeded`, `TestRun_JSONOutput`, `TestRun_Streaming`, the `TestMapProviderError_*` tests, `TestToolHookSubAgentConfigError`, and the `cmd` exit-code and JSON tests. New adapter tests in `pkg/runner` cover each cause-to-error row, the nil-versus-empty `Artifacts` rule, and the public hook and observer contract through `runner.Run`. Today deny and stub are exercised through `runner.Run` by `pkg/runner/run_test.go` hook tests, which move in 002. Allow is exercised by `pkg/runner/large_integer_args_test.go:270`, `pkg/runner/large_integer_args_test.go:556`, `pkg/runner/large_integer_args_test.go:739`, which stay. So the conversion needs its own adapter tests, which cover:
+  - deny with content, and deny with empty content (fixed text);
+  - stub with content, and stub with empty content (`IsError` false);
+  - a hook error and a hook panic (both denied with the fixed text);
+  - an unknown action and an empty action (denied with the fixed text, content ignored);
+  - a hook that mutates its copied arguments, without changing the dispatched arguments or the history;
+  - observer events carrying the effective `Action`, the untruncated `ContentLength`, the zero-based `Turn`, `CallID`, `Call.ID`/`Call.Name`/`Call.Arguments` and `IsError`.
 
 ### R5 — Provider through the 001 seam
 
 - `agentrun` obtains the provider from `provider.Open` with the `Spec`'s model, settings, `APIKey`/`BaseURL` overrides, `[retry]`, verbose, stderr and `Construct`, at today's step (after the dry-run return and the deadline context).
-- Open errors map as today: config kind → cause `config` with `Msg` equal to the Open error text and no wrapped error; construct kind and the non-retry contract guard → cause `runtime` with `Msg` `failed to create provider` and the Open error wrapped (`pkg/runner/run.go:396-408`).
+- Open errors map as today: config kind → cause `config` with `Msg` equal to the Open error text and no wrapped error; construct kind → cause `runtime` with `Msg` `failed to create provider` and the Open error wrapped (`pkg/runner/run.go:400-402`). The contract guard → cause `runtime` with `Msg` `failed to create provider` and a wrapped error that reports which type Open returned instead of a retry provider (`pkg/runner/run.go:404-408`).
 - `Construct` is never called when a key or region is missing or the model is malformed.
 - **Acceptance.** `pkg/runner/credentials_option_test.go`, `pkg/runner/provider_open_test.go` and `pkg/runner/bedrock_parity_test.go` pass with a zero diff.
 
 ### R6 — Turn loop, streaming and `drainEventStream`
 
 - Single-shot and turn-loop behaviour are today's: budget check before each call and before executing tools; tool calls when no tools were sent end the run; max turns gives `runtime` with `agent exceeded maximum conversation turns (N)`; token and cache totals accumulate; the `budget exceeded: used X of Y tokens` stderr line and the verbose lines are byte-identical.
-- Streaming: when requested and supported, the stream is used; text goes to the stream writer only when no tools are sent; otherwise, or when unsupported, the run behaves as today. A stream-capable fake and a send-only fake both work.
+- Streaming: when requested and supported, the stream is used; text goes to the stream writer only when no tools are sent. Without a stream writer (JSON), a requested and supported stream still uses `SendStream`. Otherwise, or when unsupported, the run behaves as today. A stream-capable fake and a send-only fake both work.
 - `drainEventStream` has exactly one implementation, in `agentrun`, with today's behaviour, and remains unit-testable there and callable from package-`runner` tests with today's signature (D8).
 - **Acceptance.** The eleven `pkg/runner/stream_test.go` tests run against the `agentrun` implementation with unchanged assertions; `pkg/runner/large_integer_args_test.go` passes with a zero diff; `TestRun_StreamDecisionThroughSupportsStream` passes unchanged.
 
@@ -198,7 +217,7 @@ The adapter maps it as follows:
 
 ### R9 — Concurrency
 
-- Concurrent `agentrun.Run` and `runner.Run` calls share no state other than what the caller passes and the process-wide `AXE_ARTIFACT_DIR` (unchanged until 006).
+- `agentrun` adds no package-level mutable state. Concurrent runs still share process-wide inputs as today: working directory, environment (including `AXE_ARTIFACT_DIR`, unchanged until 006), XDG config and memory files. 002 neither adds to nor removes any of this.
 - **Acceptance.** `go test -race ./...` passes; `go test -race -run 'TestCredentialsOption_ParallelRun' ./pkg/runner/` passes unchanged; a new `agentrun` test runs at least two `Run` calls concurrently with separate scripted fakes and shows each run's requests reach only its own fake.
 
 ### R10 — Test moves keep every assertion
@@ -206,8 +225,8 @@ The adapter maps it as follows:
 **Move set (59 functions), from `pkg/runner` to `internal/agentrun`:**
 
 - `pkg/runner/run_test.go` (35): `TestRun_ReasoningEffort`, `TestRun_ParamsOutput`, `TestRun_TemperaturePresence`, `TestRun_CacheUsageBoundaries`, `TestRun_SingleShot_CacheTokens`, `TestRun_ConversationLoop_CacheTokensAccumulate`, `TestRun_ConversationLoop_OneToolCall`, `TestRun_ParallelToolExecution`, `TestRun_SequentialToolExecution`, `TestRun_PreBuiltMessages_Streaming`, `TestRun_PreBuiltMessages_SingleShot`, `TestRun_PreBuiltMessages_ToolLoop`, `TestRun_PreBuiltMessages_EmptySlice_FallsBackToPrompt`, `TestRun_MaxTurnsConfigured`, `TestRun_BudgetTracking`, `TestRun_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage`, `TestToolHookNilHookUnchanged`, `TestToolHookDenyWriteFile`, `TestToolHookArgumentsAsParsed`, `TestToolHookUnknownAction`, `TestToolHookErrorDenies`, `TestToolHookPanicDenies`, `TestToolHookParallelTurn`, `TestToolHookCancelDuringDecision`, `TestToolObserverOrderAndArguments`, `TestToolObserverFullContentLength`, `TestToolObserverNilUnchanged`, `TestToolObserverActionDecisions`, `TestToolObserverPanicLine`, `TestToolObserverNilHookAllow`, `TestToolObserverCancelDuringDecision`, `TestToolObserverDispatchCancel`, `TestToolObserverDispatchError`.
-- `pkg/runner/stream_test.go` (11): every test in the file.
-- `pkg/runner/hook_mcp_test.go` (3): `TestToolHookMCPDeny`, `TestToolHookMCPStub`, `TestToolHookMCPAllow`.
+- `pkg/runner/stream_test.go` (11): every test in the file. The file keeps only the helpers that remaining `pkg/runner` tests use (`nopCloser`, `makeStream`, `errStream`), byte-identical, and no `Test` function.
+- `pkg/runner/hook_mcp_test.go` (3): `TestToolHookMCPDeny`, `TestToolHookMCPStub`, `TestToolHookMCPAllow`. No remaining `pkg/runner` test uses its helpers, so the file is deleted, unless rule 4 splits one of its tests. In that case only the split functions and the helpers they use remain.
 - `pkg/runner/mcp_servers_test.go` (6): `TestMCPServers_OptionsOnlyToolsInRequest`, `TestMCPServers_MergedDistinctNames`, `TestMCPServers_InvalidServerNoConnect`, `TestMCPServers_HeaderExpandedOnWire`, `TestMCPServers_EmptySliceUnchanged`, `TestMCPServers_VerboseNoHeaders`.
 - `pkg/runner/tools_option_test.go` (4): `TestTools_OptionReplacesTOMLList`, `TestTools_EmptyListNoToolsKey`, `TestTools_NilUsesTOMLList`, `TestTools_MCPShadowingFollowsEffectiveList`.
 
@@ -233,7 +252,7 @@ The adapter maps it as follows:
   ```
 
 - These print nothing: `git diff 6baadba -- cmd internal/tool` and `git diff 6baadba -- pkg/runner/bedrock_parity_test.go pkg/runner/comparability_test.go pkg/runner/credentials_option_test.go pkg/runner/errors_test.go pkg/runner/large_integer_args_test.go pkg/runner/max_turns_option_test.go pkg/runner/messages_test.go pkg/runner/provider_open_test.go pkg/runner/result_test.go pkg/runner/truncate_test.go pkg/runner/verbose_cache_test.go`.
-- In `pkg/runner/run_test.go`, `pkg/runner/mcp_servers_test.go` and `pkg/runner/tools_option_test.go`, `git diff 6baadba` shows only the removal of whole Move-set functions (or their trimming under rule 4) and helpers no longer used; Stay and deferred functions are byte-identical.
+- `pkg/runner/stream_test.go` and `pkg/runner/hook_mcp_test.go` follow the diff rules stated in the move set above. In `pkg/runner/run_test.go`, `pkg/runner/mcp_servers_test.go` and `pkg/runner/tools_option_test.go`, `git diff 6baadba` shows only the removal of whole Move-set functions (or their trimming under rule 4) and helpers no longer used; Stay and deferred functions are byte-identical.
 - The milestone checkpoint records an assertion ledger: for each moved or split function, where each original assertion now lives.
 
 ### R11 — Public API and compatibility
@@ -257,7 +276,7 @@ The adapter maps it as follows:
 ### R13 — Gates
 
 - `go test -race ./...`, `golangci-lint run`, `make apidiff`, and `.agents/scripts/ci-check integrity`, `vet` and `build` pass. Any gate not run is reported with the reason.
-- No CHANGELOG entry and no doc change other than `TAGS.md`; `GLOSSARY.md` is unchanged.
+- No CHANGELOG entry. Docs change only in `TAGS.md` (R12) and the two `AGENTS.md` references (D12): `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun` for execution and artifact routing, and keep `pkg/runner/run.go` as the public adapter. `GLOSSARY.md` is unchanged.
 
 ### Edge cases
 
@@ -278,13 +297,14 @@ The adapter maps it as follows:
 | Provider error (auth, rate limit, timeout, overloaded, server, bad request, other) | Today's `mapProviderError` text; exit 3 for the five categories, 1 otherwise. |
 | Deadline expiry or parent context cancelled during a call | Today's error (cause `runtime` in 002). |
 | Context cancelled during hook decisions | `RuntimeError` `tool hook: run canceled`; no dispatch. |
-| Hook error, panic, unknown or empty action | Denied with the fixed text; observer sees `deny`. |
+| Hook error, panic, unknown or empty action | Denied with the fixed text; observer sees `deny`; covered at both `agentrun` (moved tests) and the adapter (R4 tests). |
+| Hook mutates its argument map | Dispatched arguments and history unchanged. |
 | Observer panic | `Warning: tool observer panicked` on stderr; run continues. |
 | ToolHook with `sub_agents` | `ConfigError` before any request. |
 | MCP unset header env or unsupported transport | `ConfigError` "failed to connect MCP server". |
 | MCP other connect failure or list failure | `RuntimeError`. |
 | MCP tool name conflicts with a built-in | Built-in wins; verbose skip line; `Tools` removal stops shadowing. |
-| `Tools` nil versus empty | Nil uses TOML; empty sends no built-ins (no `tools` key when nothing else is offered). |
+| `Tools` nil versus empty | Nil uses TOML; empty sends no built-ins (no `tools` key when nothing else is offered); pinned through `runner.Run` by R2 tests. |
 | Pre-built messages: empty slice | Falls back to prompt/stdin/default. |
 | Pre-built messages with no user message, memory enabled | Memory task text is the placeholder. |
 | Artifacts inactive versus active with no files | `Result.Artifacts` nil versus empty non-nil; JSON omits both. |
