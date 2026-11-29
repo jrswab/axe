@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — merges the nested engine into `internal/agentrun`, deletes `tool.ExecuteCallAgent`, and changes sub-agent behaviour (response_format, parallel tools) and the call_agent tool-result text (external contract to the parent LLM; concurrency); fast-lane conditions fail.
-- Current phase: `spec`
+- Current phase: `checklist-pending`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Planning review round 1 of 003 spec
-- Last completed phase/task/gate and timestamp: spec draft, 2026-11-29T21:12:31.322033+00:00
+- Next safe action: Write 003 implementation checklist
+- Last completed phase/task/gate and timestamp: planning review r2, 2026-11-29T21:19:14.738297+00:00
 
 ## Gate evidence
 
@@ -65,8 +65,51 @@ Spec written by spec agent (interrupted once by a usage limit, resumed). spec-li
 
 - Next action: Planning review round 1 of 003 spec
 
+### planning review r1
+
+- Gate: planning review r1
+- Commands/results:
+Planning review round 1 (spec, c8279e4): CHANGES REQUESTED. Blockers: D-AG7 not applied at spec:24 and inventory row 4; R1 grep vs R8 byte-identity on tool_test.go comments; D7 single verbose failure line is an unlisted change. Orchestrator decisions: D-AG9 allow editing the two tool_test.go comments naming ExecuteCallAgent (comment-only; report pending); D-AG10 keep today's duplicated verbose [sub-agent] failed line in 003 (no behaviour change; 005 owns failure text). Nits 1-7 sent. Cap snapshot: Planning shared failing rounds 1; fix dispatched to spec agent.
+- HEAD commit SHA: `c8279e4515262b98b5ba265d5c0810b456ddf188`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Spec fixes, then planning review round 2
+
+### planning review r2
+
+- Gate: planning review r2
+- Commands/results:
+Planning review round 2 (spec, c05b16c): APPROVED WITH NITS; all round-1 findings resolved. Nits applied by orchestrator: check-order test limited to fixture-reachable pairs; tool-resolve row marked defensive (unreachable after load, text kept, not fixture-tested); D9 duplicate wording left (consistent). spec-lint exit 0. Cap snapshot: Planning shared failing rounds 1; unresolved none. Next: checklist.
+- HEAD commit SHA: `c05b16ca24e9bffab0fa2a238f1d213f621e125e`
+- Relevant work: `uncommitted` — stash ref `42d6f93562282376a67409c4b41d5daa8c13b521` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_003_checkpoint.md
+ M docs/plans/054_agent_run_003_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Write 003 implementation checklist
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Planning review round 1 of 003 spec
+- Next action: Write 003 implementation checklist

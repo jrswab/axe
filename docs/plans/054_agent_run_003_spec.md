@@ -302,7 +302,7 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 | config dir | wrapped `failed to get config dir: <err>` | `internal/tool/tool.go:177-180` |
 | missing key or region | wrapped Open error text | `internal/tool/tool.go:238` |
 | unknown provider or constructor failure | wrapped `failed to create provider for agent "<agent>": <path-free message>` | `internal/tool/tool.go:234-237` |
-| tool resolve failure | `failed to resolve tools for agent "<agent>": <err>` with `IsError` true, no wrapper, no verbose failure line | `internal/tool/tool.go:279-283` |
+| tool resolve failure (defensive: unreachable after a successful load, so its text is kept unchanged but not fixture-tested) | `failed to resolve tools for agent "<agent>": <err>` with `IsError` true, no wrapper, no verbose failure line | `internal/tool/tool.go:279-283` |
 | MCP connect, list, register | wrapped `failed to connect MCP server "<name>": <err>`, `failed to list MCP tools from "<name>": <err>`, `failed to register MCP tools from "<name>": <err>` | `internal/tool/tool.go:302-317` |
 | provider call failure (including deadline and cancellation) | wrapped provider error text | `internal/tool/tool.go:393-396` |
 | budget exhausted before the first call | wrapped `budget exceeded before first LLM call`, with no provider call made | `internal/tool/tool.go:386-391` |
@@ -316,8 +316,8 @@ The nested result for each case below is byte-identical to today, `IsError` incl
 - **Acceptance.**
   - The moved tests (R8) pass with unchanged assertions, except the approved rewrite in R7. That includes `TestExecuteCallAgent_SetupErrorText`, `TestExecuteCallAgent_AgentNotFound`, `TestExecuteCallAgent_LocalDirPropagated`, `TestExecuteCallAgent_APIError`, `TestExecuteCallAgent_Timeout`, `TestExecuteCallAgent_EmptyAgentName`, `TestExecuteCallAgent_EmptyTask`, `TestExecuteCallAgent_AgentNotAllowed` and `TestExecuteCallAgent_DepthLimitReached`.
   - `TestBedrock_AWSRunParity` passes with unchanged assertions.
-  - A new table test pins the check order where practical: for each adjacent pair (load before model, model before workdir, workdir before files, files before skill, skill before `Open`, `Open` before tool resolve, tool resolve before MCP), a sub-agent broken in both places returns the earlier failure's text.
-  - New tests pin the rows that no existing test pins exactly: workdir, files and skill failures; MCP connect, list and register; tool-resolve; budget before the first call (no request made); budget after a response (text, `IsError` false, memory entry written).
+  - A new table test pins the check order where practical: for each adjacent pair that a fixture can reach (model before workdir, workdir before files, files before skill, skill before `Open`), a sub-agent broken in both places returns the earlier failure's text. A load failure leaves nothing later to break, and tool resolve cannot fail after a successful load (`internal/agent/agent.go:191-195` rejects unknown names; `internal/tool/registry.go:98-104` registers every valid name), so pairs involving them are not tested.
+  - New tests pin the rows that no existing test pins exactly: workdir, files and skill failures; MCP connect, list and register; budget before the first call (no request made); budget after a response (text, `IsError` false, memory entry written).
   - New tests show the verbose failure line count per D7 (two for a provider-call failure, one for a load failure), and that the nested run's own `[turn`/`Tokens:`/`budget exceeded:` lines are absent while the parent's are present.
 
 ### R6 — Budget handling in the merged loop
