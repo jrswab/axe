@@ -403,7 +403,7 @@ Order: T2 → T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (t
 
 T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behaviour change, and its RED is observed against the previous task.
 
-- [ ] T12: nested runs open their provider and build their request through the shared pieces — **R3 (`response_format`), D4, D10**. Budget: 30 min
+- [x] T12: nested runs open their provider and build their request through the shared pieces — **R3 (`response_format`), D4, D10**. Budget: 30 min
   - Test first, in the new `internal/agentrun/nested_fixes_test.go`:
     - `TestCallAgent_ResponseFormat` (table). The sub-agent model is `openai/gpt-4o` with `AXE_OPENAI_BASE_URL` pointing at the mock and `testutil.OpenAIResponse` replies. Each row first runs the same TOML as a top-level `Run` against the same mock and takes the `response_format` value from its first request body. Rows:
       - `response_format = "json_object"`: the nested first request's `response_format` JSON equals the top-level value (compare compacted `json.RawMessage`);
@@ -426,8 +426,8 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
   - Evidence, unchanged: every T4–T9 test; `go test -run 'TestBedrock_AWSRunParity|TestRun_IndependentCacheChoices|TestCredentialsOption_' ./pkg/runner` (not touched, so without `-race`).
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T13: one dispatch, one MCP setup and one loop at every depth (parent; split below) — **R2, R3, R6, R7**
-  - [ ] T13a: nested dispatch and MCP through the single implementations — **R2, R3 (parallel tool calls)**. Budget: 30 min
+- [x] T13: one dispatch, one MCP setup and one loop at every depth (parent; split below) — **R2, R3, R6, R7**
+  - [x] T13a: nested dispatch and MCP through the single implementations — **R2, R3 (parallel tool calls)**. Budget: 30 min
     - Test first, in `internal/agentrun/nested_fixes_test.go`: `TestCallAgent_ParallelToolCalls` (table). It follows `TestRun_ParallelCallsOverlap` (`internal/agentrun/dispatch_test.go:18`) and reuses `overlapCommand` (`internal/agentrun/dispatch_test.go:14-16`).
       - setup: the sub-agent has `tools = ["run_command"]` and `workdir` set to a temp dir. The mock's child replies are an Anthropic tool use with two `run_command` calls (`call_a`, `call_b`), then a final text. The results come from the child's second request through `anthropicToolResults`.
       - Poll counts follow `TestRun_ParallelCallsOverlap`: 100 polls for the overlapping rows (1 and 3), 10 polls for the sequential row (2).
@@ -442,7 +442,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
     - `CHANGELOG.md` `### Fixed` gains the R11 parallel entry verbatim: "Sub-agents now run several tool calls from one turn concurrently, following their own `[sub_agents_config] parallel` setting (default true). Previously they always ran them one at a time."
     - Evidence, unchanged: T7a MCP rows, T8b routing, every moved test; `go test -run 'TestMCPServers_SubAgentNotInherited|TestTools_SubAgentNotInherited|TestToolObserverSubAgentNoHook|TestRun_SubAgent|TestOutcomeMapping_Causes' ./pkg/runner` (not touched, so without `-race`); cmd evidence `go test -run 'TestIntegration_SubAgent|TestIntegration_Tools_MixedWithSubAgents|TestRun_SubAgent|TestIntegration_MCP' ./cmd`. Apply the order-dependence stop rule.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T13b: the merged loop at every depth, the projection and the R7 rewrites — **R6, R7, R1 (no second loop), D2, D7, D10**. Budget: 30 min
+  - [x] T13b: the merged loop at every depth, the projection and the R7 rewrites — **R6, R7, R1 (no second loop), D2, D7, D10**. Budget: 30 min
     - Test first (the approved rewrites):
       - In `internal/agentrun/call_agent_test.go: TestExecuteCallAgent_MaxTurnsConfigured`, change only the needle `sub-agent exceeded maximum conversation turns (2)` to `failed - agent exceeded maximum conversation turns (2). You may retry or proceed without this result.` The `IsError` and request-count checks are unchanged. RED against T13a.
       - In `pkg/runner/max_turns_option_test.go` at line 191, change only the needle `sub-agent exceeded maximum conversation turns` to `agent exceeded maximum conversation turns`. It passes before and after; the point is that it is not vacuous.
@@ -463,7 +463,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
 ### S4 — Concurrency (R9)
 
-- [ ] T14: race test for parallel nested runs — **R9**. Budget: 30 min. After T13b; may run in parallel with T15.
+- [x] T14: race test for parallel nested runs — **R9**. Budget: 30 min. After T13b; may run in parallel with T15.
   - In `internal/agentrun/concurrency_test.go`, add `TestCallAgent_ConcurrentNestedRuns` (table). `funcProvider` lands here. Each fake answers by the request's system prompt and message count, so the order of parallel calls never matters.
     - row `parallel siblings`: the parent sends two `call_agent` calls in one turn. Each sub-agent has `tools = ["run_command"]` and makes two `run_command` calls (`echo a`, `echo b`) in one turn, then answers. One `Construct` serves the parent and both children: it returns a single `funcProvider` that routes each request by its system prompt (parent, child 1, child 2) and counts requests per prompt. Expected: the Outcome cause is `ok`, the parent's second request carries both children's texts, and each child's fake saw exactly 2 requests.
     - row `concurrent runs`: two goroutines run `Run` at the same time, each with its own constructor and its own parent and child fakes, and distinct prompts. Each run's fakes see only their own run's requests (edge row "Concurrent `runner.Run` calls with sub-agents").
@@ -472,7 +472,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
 ### S5 — Docs and anchors (R11, D10, D11)
 
-- [ ] T15: `GLOSSARY.md`, `AGENTS.md` and `TAGS.md` — **R11, D10, D11**. Budget: 20 min. After T13b; may run in parallel with T14.
+- [x] T15: `GLOSSARY.md`, `AGENTS.md` and `TAGS.md` — **R11, D10, D11**. Budget: 20 min. After T13b; may run in parallel with T14.
   - `GLOSSARY.md:11`: append the sentence verbatim to the Agent Run entry: "`agentrun` is the single module behind the `axe run`, `Run`, and `call_agent` adapters." No other glossary change.
   - `AGENTS.md:44`: describe `internal/agentrun` as the engine for top-level and nested runs, and `internal/tool/tool.go` as the `call_agent` definition.
   - `TAGS.md`:

@@ -40,16 +40,16 @@
 - T11: `checked`
 - T11a: `checked`
 - T11b: `checked`
-- T12: `unchecked`
-- T13: `unchecked`
-- T13a: `unchecked`
-- T13b: `unchecked`
-- T14: `unchecked`
-- T15: `unchecked`
+- T12: `checked`
+- T13: `checked`
+- T13a: `checked`
+- T13b: `checked`
+- T14: `checked`
+- T15: `checked`
 - T16: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Gate at 96c0be5; T12-T13b review; T14-T15
-- Last completed phase/task/gate and timestamp: T10-T11b, 2026-11-29T22:43:01.271743+00:00
+- Next safe action: Milestone review and T16 completion gate
+- Last completed phase/task/gate and timestamp: T12-T15, 2026-11-29T22:49:53.421627+00:00
 
 ## Gate evidence
 
@@ -240,8 +240,35 @@ Commits 91d9c5e (T10), 7975ff5 (T11a), a1f0088 (T11b). Refactors (no RED): all T
 
 - Next action: Gate at 96c0be5; T12-T13b review; T14-T15
 
+### T12-T15
+
+- Gate: T12-T15
+- Commands/results:
+Commits 1ee8e1e (T12), cc46b8c (T13a), 96c0be5 (T13b), 6226f3d (T14), 4e145d8 (T15), c7b09ff (review comment nits).
+RED: T12 TestCallAgent_ResponseFormat (nested response_format absent) and TestRun_ConstructReachesNestedRuns (child requests 0); T13a TestCallAgent_ParallelToolCalls (call A saw b=false); T13b call_agent_test.go:696 max-turns wording; T14 meaningful by two local breaks (shared provider var; sequential nested dispatch) both failing, reverted.
+Approved rewrites (T13b): internal/agentrun/call_agent_test.go:695 needle "sub-agent exceeded maximum conversation turns (2)" -> "failed - agent exceeded maximum conversation turns (2). You may retry or proceed without this result."; pkg/runner/max_turns_option_test.go:191 "sub-agent exceeded maximum conversation turns" -> "agent exceeded maximum conversation turns" (non-vacuous: matches old and new).
+CHANGELOG: three Fixed entries (response_format, parallel, max-turns wording). TAGS.md agentrun meaning adds "MCP connect-error classification" for the new agentrun:policy anchor (TAGS rule).
+Assertion ledger (R8, 27 moved tests, internal/tool -> internal/agentrun, same names): call_agent_open_test.go (renamed file) TestExecuteCallAgent_{ConfigFileFallback,OllamaNoKey,NilGlobalConfigEnvOnly,OpenRouterAttribution,SetupErrorText,NestedRetry}; call_agent_test.go TestExecuteCallAgent_{EmptyAgentName,EmptyTask,AgentNotAllowed,DepthLimitReached,AgentNotFound,Success,ParamsPresence,CacheChoicePerTurn,DynamicContextOutsideStaticPrefix,WithContext,WithoutContext,APIError,MaxTurnsConfigured,DepthLimitNoTools,Timeout,MemoryEnabled_LoadsIntoPrompt,MemoryEnabled_AppendsEntry,MemoryDisabled_NoFileCreated,MemoryEnabled_Error_NoEntryAppended,LocalDirPropagated}, TestDispatchToolCall_PassesArtifactContext (rule-4 runState harness). Only edits: tool. qualifier, Parent{, CallAgent( entry, failure-message prefix, two D-AG9 comments, and the approved MaxTurnsConfigured needle. Verified by the T1-T9 Spec review (function-by-function diff).
+Gate gate-test-bb58bf42608b-20261129T224302Z go test -race ./... exit 0 (at T13b). Reviews round 1 (a1f0088..96c0be5): Spec APPROVED; Standards APPROVED WITH NITS (comments fixed c7b09ff; cause() method and nestedFailed signature refactors not applied - judgment calls); Design APPROVED WITH NITS (unbounded nested concurrency and sibling budget overshoot now reachable at every depth - note for 004; concurrent stderr writes with non-thread-safe Options.Stderr - pre-existing at top level).
+T16 non-gate audit at 4e145d8: R1 grep empty; internal/tool imports no agentrun; R2 single Connect/Dispatch; R8 comm empty; cmd diff empty; pkg/runner diff only parityNested, :191, new negative_max_tokens_test.go; no package var; full apidiff from 339fcd5 empty; golangci-lint 0; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 339fcd5 0 findings.
+- HEAD commit SHA: `c7b09ff9a70ddc9cd43d02a02b95f62c810bd2a3`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Milestone review and T16 completion gate
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Gate at 96c0be5; T12-T13b review; T14-T15
+- Next action: Milestone review and T16 completion gate
