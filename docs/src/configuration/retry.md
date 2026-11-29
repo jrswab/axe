@@ -2,7 +2,7 @@
 
 Agents can retry on transient LLM provider errors — rate limits (429), server errors (5xx), and timeouts. Retry is opt-in and disabled by default.
 
-`[retry]` applies to the agent's own top-level runs and to `axe gc` when it collects that agent's memory. It does not yet apply when the agent runs as a sub-agent; sub-agent runs make a single attempt.
+`[retry]` applies to the agent's own top-level runs, to its runs as a sub-agent, and to `axe gc` when it collects that agent's memory. A sub-agent uses its own `[retry]`, not its parent's.
 
 | Field | Default | Description |
 |---|---|---|

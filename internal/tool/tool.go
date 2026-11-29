@@ -224,13 +224,11 @@ func ExecuteCallAgent(ctx context.Context, call provider.ToolCall, opts ExecuteO
 	}
 
 	// Step 10: Create provider
-	// @anchor:provider:configuration Open each Nested Run's provider from its own model with a single attempt and path-free setup errors.
+	// @anchor:provider:configuration Open each Nested Run's provider from its own model and [retry] with path-free setup errors.
 	prov, modelName, err := provider.Open(provider.Setup{
 		Model:    cfg.Model,
 		Settings: globalCfg,
-		// A sub-agent's [retry] is not applied yet: a zero RetryConfig makes
-		// one attempt.
-		Retry: provider.RetryConfig{Verbose: opts.Verbose, Stderr: opts.Stderr},
+		Retry:    cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr),
 	})
 	if err != nil {
 		var ce *provider.SetupConstructError

@@ -2,7 +2,9 @@
 
 Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item needs a decision from Jaron.
 
-## P1 — 001: Nested `[retry]` changes an unapproved assertion (decision)
+## P1 — 001: Nested `[retry]` changes an unapproved assertion (decision) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron replied "approved" to the recommendation below. The nested path now passes the sub-agent's `[retry]` to `Open`; the 911-913 rewrite and the cancellation text are applied; CHANGELOG and `retry.md` are updated; the milestone record lists the approval.
 
 - **Milestone:** 001 (stays unchecked; 002–006 are blocked by 001 through their `needs:` chain).
 - **Kind:** decision (assertion change outside the approved 001 rewrite list).
@@ -14,7 +16,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Approve, for 001, the nested `cancellation_after_request` expectation `… failed - context canceled. You may retry or proceed without this result.` It matches what the main path already gets from the same retry decorator, and milestone 005 replaces the whole line anyway.
 - **What the run did instead.** Built the rest of 001. The nested path calls `provider.Open` with a zero `RetryConfig` (today's single attempt), and the approved `bedrock_parity_test.go:911-913` rewrite is not applied. To finish: pass the sub-agent's `[retry]` to `Open` in the nested path, apply the 911-913 rewrite plus the cancellation text above, and update the CHANGELOG and `docs/src/configuration/retry.md:5` (which says sub-agent runs make one attempt). No separate one-attempt pin test exists; the 911-913 assertion is the only one.
 
-## P2 — 002–006: blocked by 001
+## P2 — 002–006: blocked by 001 — RESOLVED
+
+**Resolution (2026-11-29).** Unblocked by P1's resolution; the Factory run continues with 002.
 
 - **Milestones:** 002 (`needs: 001`), 003 (`needs: 002`), 004, 005 and 006 (each `needs: 003`).
 - **Kind:** blocker (dependency on parked milestone 001).

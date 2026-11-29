@@ -908,10 +908,8 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 	case "response_decode":
 		reply = parityHTTP(200, tt.body)
 	}
-	attempts := 1
-	if who == "main" {
-		attempts = tt.mainAttempts
-	}
+	// Nested runs honour the sub-agent's [retry], so both paths make the same attempts.
+	attempts := tt.mainAttempts
 	script := make([]parityReplyFunc, attempts)
 	for i := range script {
 		script[i] = reply
@@ -922,8 +920,9 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 		got := parityNested(t, ctx, "Failure task.", "")
 		parityCount(t, exchanges, attempts, got)
 		// Nested exposes the string of the cause (not a typed HTTP status or error chain).
+		// The retry wrapper returns a cancellation directly, without the timeout category.
 		wantMessage := tt.message
-		if tt.category != "" {
+		if tt.category != "" && tt.name != "cancellation_after_request" {
 			wantMessage = string(tt.category) + ": " + wantMessage
 		}
 		want := provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed - ` + wantMessage + `. You may retry or proceed without this result.`}

@@ -340,6 +340,7 @@ The duplicates are:
 | Site | Test | Rewrite approved | Milestone |
 |---|---|---|---|
 | `pkg/runner/bedrock_parity_test.go:911-913` | `TestBedrock_AWSRunParity/failure_boundaries/nested/*` | Nested attempts equal `mainAttempts`, because nested runs honour `[retry]`. | 001 |
+| `pkg/runner/bedrock_parity_test.go:925-929` | `nested/cancellation_after_request` | Approved by Jaron on 2026-11-29 (Factory P1): with nested `[retry]`, the text is `… failed - context canceled. You may retry or proceed without this result.` (no `timeout:` prefix), as on the main path. | 001 |
 | `pkg/runner/credentials_option_test.go:221` and `pkg/runner/large_integer_args_test.go:408` | Bedrock seam tests | "Region in the key slot" is re-expressed for the region auth kind. Seam only; behaviour is unchanged. | 001 |
 | `internal/tool/tool_test.go:805` | `TestExecuteCallAgent_MaxTurnsConfigured` | The nested-only max-turns text is replaced by the merged loop's wording. | 003 |
 | `pkg/runner/max_turns_option_test.go:191` | `TestMaxTurnsOption_SubAgentNotInherited` | The negative check is updated to the new max-turns wording, so it does not pass vacuously. | 003 |
