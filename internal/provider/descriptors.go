@@ -33,6 +33,7 @@ type descriptor struct {
 }
 
 // descriptors lists every supported provider in unsupported-provider message order.
+// @anchor:provider:configuration List each provider's name, API-key env var, auth kind and constructor.
 var descriptors = []descriptor{
 	{name: "anthropic", envVar: "ANTHROPIC_API_KEY", auth: AuthKey, construct: func(r Resolved) (Provider, error) {
 		var opts []AnthropicOption
