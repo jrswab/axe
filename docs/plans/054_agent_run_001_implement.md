@@ -318,8 +318,8 @@ After T5c. Runs in parallel with S2 and S4. Touches only `internal/tool`; the `p
 
 After T5c. Runs in parallel with S2 and S3. Touches only `cmd`. D-B1 keeps exit 1 for a malformed model; D-B3 uses the main-path Bedrock form. Planned order: T12b → T12c → T12a → T13. T12b and T12c land first with no behaviour change; T12a holds the RED tests.
 
-- [ ] T12: `gc` uses `Open` (parent; split below) — **R10, R5, R7 gc**
-  - [ ] T12b: `gc` exit-code characterization tests (test-only, before the switch) — **R10**. Budget: 30 min
+- [x] T12: `gc` uses `Open` (parent; split below) — **R10, R5, R7 gc**
+  - [x] T12b: `gc` exit-code characterization tests (test-only, before the switch) — **R10**. Budget: 30 min
     - Every test here passes before and after T12a. Record the passing run before T12a. In `cmd/gc_open_test.go`, using the `cmd/gc_test.go` helpers:
       - `TestGC_MalformedModelExit1`: `--model /` → exit 1 after `Entries:` is printed (D-B1).
       - `TestGC_MissingKeyExit2`: the exact R4 text.
@@ -327,12 +327,12 @@ After T5c. Runs in parallel with S2 and S3. Touches only `cmd`. D-B1 keeps exit 
       - `TestGC_UnknownProviderExit1`: `groq/m` with no key → the unsupported text.
       - `TestGC_ConfigFileKeyAndBaseURLFallback`: the `config.toml` `[providers.anthropic]` key and base URL point at `startGCMockServer` with no env. Rows: env set (env wins) and env empty.
     - Verify: `go test -race ./cmd/...`; `golangci-lint run ./cmd/...`.
-  - [ ] T12c: `gc` owns its `Send` exit mapping (refactor, before the switch) — **R10**. Budget: 30 min
+  - [x] T12c: `gc` owns its `Send` exit mapping (refactor, before the switch) — **R10**. Budget: 30 min
     - Add `cmd/gc.go: gcSendExitError(err error) error` with the body of today's `cmd/run.go: mapProviderError`: auth, rate limit, timeout, overloaded and server → 3; otherwise 1. Call it at `cmd/gc.go:168`.
     - No behaviour change, so no RED. Test first: `cmd/gc_open_test.go: TestGCSendExitError`, a table over each `provider.ErrorCategory` plus a non-provider error. Expected codes come from today's `mapProviderError` (`cmd/run.go:262-276`), and the test passes before and after.
     - `cmd/gc_test.go` must pass unchanged: `go test -race -run 'TestGC_' ./cmd`.
     - Verify: `go test -race ./cmd/...`; `golangci-lint run ./cmd/...`.
-  - [ ] T12a: switch `runSingleAgentGC` to `Open` — **R10, R5, R7 (gc)**. Budget: 30 min
+  - [x] T12a: switch `runSingleAgentGC` to `Open` — **R10, R5, R7 (gc)**. Budget: 30 min
     - Test first in `cmd/gc_open_test.go`. All three tests are RED before this change:
       - `TestGC_RetryHonoured`: an `httptest` server returns 500 once, then success. The agent sets `[retry] max_retries = 1`, `backoff = "fixed"`, `initial_delay_ms = 1`. The server sees 2 requests and gc exits 0. Rows with `max_retries = 0` and with `[retry]` omitted see 1 request and exit 3. RED because gc has no retry today.
       - `TestGC_OpenRouterAttribution`: `AXE_OPENROUTER_BASE_URL` points at an `httptest` server, and env-over-config rows assert the `HTTP-Referer`, `X-OpenRouter-Title` and `X-OpenRouter-Categories` headers. RED because gc sends no attribution today.
@@ -347,7 +347,7 @@ After T5c. Runs in parallel with S2 and S3. Touches only `cmd`. D-B1 keeps exit 
     - T12b's tests and `cmd/gc_test.go` must pass unchanged: `go test -race -run 'TestGC_' ./cmd`.
     - Verify: `go test -race ./cmd/...`; `golangci-lint run ./cmd/...`.
 
-- [ ] T13: delete the two cmd copies (parseModel and mapProviderError in cmd/run.go) — **R10, R2**. Budget: 30 min
+- [x] T13: delete the two cmd copies (parseModel and mapProviderError in cmd/run.go) — **R10, R2**. Budget: 30 min
   - Depends on reads: `cmd/gc.go:119` (`runSingleAgentGC` reads `parseModel`; switched in T12a) and `cmd/gc.go:168` (`runSingleAgentGC` reads `mapProviderError`; switched in T12c). This task runs after T12a and T12c. No other reader and no test exists (rg above).
   - Delete the line ranges `cmd/run.go:242-260` (parseModel) and `cmd/run.go:262-276` (mapProviderError). `mapRunnerError` (`cmd/run.go:224-240`) stays. Drop any imports left unused.
   - Verify: `go test -race ./cmd/...`; `golangci-lint run ./cmd/...`; `rg -n 'func (parseModel|mapProviderError)' cmd` is empty.
@@ -356,7 +356,7 @@ After T5c. Runs in parallel with S2 and S3. Touches only `cmd`. D-B1 keeps exit 
 
 T14 can be drafted alongside S2–S4 once S1 is done. Check it against the integrated result before T15.
 
-- [ ] T14: docs, CHANGELOG and `TAGS.md` — **R12, R13**. Budget: 30 min
+- [x] T14: docs, CHANGELOG and `TAGS.md` — **R12, R13**. Budget: 30 min
   - `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains three entries:
     - `axe gc` honours the collected agent's `[retry]`.
     - Sub-agents and `axe gc` send OpenRouter attribution (`AXE_OPENROUTER_REFERER`/`TITLE`/`CATEGORIES` or `[providers.openrouter]`).

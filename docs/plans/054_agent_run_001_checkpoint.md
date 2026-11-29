@@ -39,16 +39,16 @@
 - T10b: `checked`
 - T10a: `checked`
 - T11: `checked`
-- T12: `unchecked`
-- T12b: `unchecked`
-- T12c: `unchecked`
-- T12a: `unchecked`
-- T13: `unchecked`
-- T14: `unchecked`
+- T12: `checked`
+- T12b: `checked`
+- T12c: `checked`
+- T12a: `checked`
+- T13: `checked`
+- T14: `checked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: T12b
-- Last completed phase/task/gate and timestamp: S3 review round 1 (R301 Standards, R302 Spec, R303 Design), 2026-11-29T12:57:34.563713+00:00
+- Next safe action: T15
+- Last completed phase/task/gate and timestamp: S4+T14 review round 1 (R401-R403), 2026-11-29T13:06:41.841978+00:00
 
 ## Gate evidence
 
@@ -388,8 +388,50 @@ X105 S3: T10b 060dd9a (characterization), T10a+T11 aa51ee4 (RED TestExecuteCallA
 
 - Next action: T12b
 
+### S4 + T14 implementation
+
+- Gate: S4 + T14 implementation
+- Commands/results:
+X106 S4: T12b 5c271ac (characterization 5 tests), T12c+T13 part ae1e86e (gcSendExitError; mapProviderError removed; behaviour-preserving, pre-run via overlay), T12a+T13 rest 55bf399 (RED TestGC_RetryHonoured, TestGC_OpenRouterAttribution, TestGC_BedrockSetupGuidance; GREEN). cmd/gc_test.go unchanged. X107 T14 c48e4d3: CHANGELOG Fixed x3, providers.md Bedrock note + OpenRouter attribution section, retry.md, TAGS.md provider surface; docs-lint 1 PASS 69 files 0 findings; mdbook not installed (not run). Gate G105 on 55bf399 state lost (my supersede attempt for c48e4d3 was refused mid-run; unknown outcome) -> rerun per Unknown outcomes as G106 on c48e4d3, in flight. Next: S4+T14 review batch R401-R403 range aa51ee4..c48e4d3.
+- HEAD commit SHA: `c48e4d321b238c7aa29ae0d19482a91ebf326844`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T12b
+
+### S4+T14 review round 1 (R401-R403)
+
+- Gate: S4+T14 review round 1 (R401-R403)
+- Commands/results:
+Gate G106 factory-gate test c48e4d3 exit 0. R401 Standards APPROVED WITH NITS (retry mapping dup, plan IDs in comments, CHANGELOG style, table-driven, brittle list, redundant branch). R402 Spec APPROVED WITH NITS (Main anchor missing vs TAGS wording, order assertion). R403 Design APPROVED WITH NITS (deadline/--all retry tests, --model with agent retry, gc silent retries; logged non-blocking). Combined PASS. Nits applied 5cfc316 (agent.RetryConfig.ProviderRetry helper + test; comments; CHANGELOG imperative US; TestGC_SetupExitCodes table; BadRequest comment; runner anchor; order assertion): go test -race touched pkgs ok, lint 0, apidiff exit 0, docs-lint 0. T12-T14 checked. Next T15.
+- HEAD commit SHA: `5cfc316cadb00f91c53344b7d8919c8811904316`
+- Relevant work: `committed` — stash ref `3474efe5d779a65295d46d7df5b99163948dbfbb` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_001_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T15
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none
-- Next action: T12b
+- Next action: T15
