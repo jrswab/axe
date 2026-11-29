@@ -13,7 +13,7 @@ Agents can retry on transient LLM provider errors — rate limits (429), server 
 
 Only transient errors are retried. Authentication errors (401/403) and bad requests (400) are never retried.
 
-When `--verbose` is enabled, each retry attempt is logged to stderr. The `--json` envelope includes a `retry_attempts` field for observability.
+When `--verbose` is enabled, each retry attempt is logged to stderr. The `--json` envelope includes a `retry_attempts` field for observability; it counts the top-level run's retries only, not a sub-agent's.
 
 ```toml
 [retry]

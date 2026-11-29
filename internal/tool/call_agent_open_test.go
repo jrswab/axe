@@ -314,3 +314,64 @@ func TestExecuteCallAgent_SetupErrorText(t *testing.T) {
 		})
 	}
 }
+
+// TestExecuteCallAgent_NestedRetry shows a sub-agent applies its own [retry]:
+// omitted and explicit max_retries = 0 make one attempt; max_retries = 1
+// retries a 429 once and succeeds.
+func TestExecuteCallAgent_NestedRetry(t *testing.T) {
+	tests := []struct {
+		name         string
+		retry        string
+		wantRequests int
+		wantError    bool
+	}{
+		{name: "retry omitted", retry: "", wantRequests: 1, wantError: true},
+		{name: "max_retries 0", retry: "[retry]\nmax_retries = 0\n", wantRequests: 1, wantError: true},
+		{name: "max_retries 1", retry: "[retry]\nmax_retries = 1\nbackoff = \"fixed\"\ninitial_delay_ms = 1\nmax_delay_ms = 1\n", wantRequests: 2, wantError: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &headerRecorder{}
+			ok := newAnthropicTextServer(t, rec)
+			var mu sync.Mutex
+			requests := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests++
+				n := requests
+				mu.Unlock()
+				if n == 1 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`))
+					return
+				}
+				ok.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("ANTHROPIC_API_KEY", "env-key")
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+
+			agentsDir := setupToolTestAgentsDir(t)
+			writeToolTestAgent(t, agentsDir, "helper", "name = \"helper\"\nmodel = \"anthropic/claude-test\"\n"+tc.retry)
+			result := ExecuteCallAgent(context.Background(), provider.ToolCall{
+				ID:        "call-1",
+				Name:      CallAgentToolName,
+				Arguments: map[string]string{"agent": "helper", "task": "say hello"},
+			}, ExecuteOptions{AllowedAgents: []string{"helper"}, MaxDepth: 3})
+
+			mu.Lock()
+			got := requests
+			mu.Unlock()
+			if got != tc.wantRequests {
+				t.Errorf("requests = %d, want %d", got, tc.wantRequests)
+			}
+			if result.IsError != tc.wantError {
+				t.Errorf("IsError = %v, want %v (content %q)", result.IsError, tc.wantError, result.Content)
+			}
+			if !tc.wantError && result.Content != "done" {
+				t.Errorf("Content = %q, want %q", result.Content, "done")
+			}
+		})
+	}
+}

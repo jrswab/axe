@@ -4,7 +4,7 @@
 
 ### Scope
 
-This spec covers milestone 001 of [the milestone record](054_agent_run_milestones.md). Its outcome: the main run (`runner.Run`, and so `axe run`), the nested run (`call_agent`), and `axe gc` each obtain a fully set-up provider from one `provider.Open` in `internal/provider`. `gc` gains `[retry]`; `gc` and sub-agents gain OpenRouter attribution; sub-agent `[retry]` is parked (P-B2). The main path gains the Bedrock setup diagnostic and keeps the underlying detail. Missing key and missing region messages come from one source. Exit codes do not change.
+This spec covers milestone 001 of [the milestone record](054_agent_run_milestones.md). Its outcome: the main run (`runner.Run`, and so `axe run`), the nested run (`call_agent`), and `axe gc` each obtain a fully set-up provider from one `provider.Open` in `internal/provider`. `gc` gains `[retry]`; `gc` and sub-agents gain OpenRouter attribution; sub-agents honour their own `[retry]` (P-B2, resolved 2026-11-29). The main path gains the Bedrock setup diagnostic and keeps the underlying detail. Missing key and missing region messages come from one source. Exit codes do not change.
 
 Out of scope for 001 (later milestones; preserve today's behaviour at these boundaries):
 
@@ -169,10 +169,10 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 
 - `Open` always returns a retry-wrapped provider built from the calling agent's own `[retry]` settings, with the caller's verbose flag and stderr.
 - `max_retries = 0` (including an omitted `[retry]`) is a pass-through: exactly one `Send` per request, no delay, unchanged error.
-- `gc` uses the `[retry]` of the agent being collected. Nested runs pass a zero `RetryConfig` (pass-through) until P-B2 is decided.
+- `gc` uses the `[retry]` of the agent being collected. Nested runs pass the sub-agent's own `[retry]` (P-B2 resolved); a parent's `[retry]` never reaches a sub-agent.
 - Top-level `retry_attempts` in `--json` and `Result` counts only the top-level provider's retries; sub-agent retries never appear in it.
 - A nil stderr with verbose enabled does not panic.
-- **Acceptance.** An `internal/provider` test calls `Open` with verbose true, nil stderr and `max_retries > 0`, forces a retry, and does not panic. The nested one-attempt requirement's sole evidence is `pkg/runner/bedrock_parity_test.go:911-913`; a non-Bedrock nested retry test is deferred to P-B2's resolution. Tests show retries for `gc` with `max_retries > 0` and a single attempt with `max_retries = 0` or omitted; `TestIntegration_RetrySuccess_After429` passes unchanged.
+- **Acceptance.** An `internal/provider` test calls `Open` with verbose true, nil stderr and `max_retries > 0`, forces a retry, and does not panic. Nested retry is pinned by `TestBedrock_AWSRunParity/failure_boundaries/nested/*` (attempts equal the main path's) and by `TestExecuteCallAgent_NestedRetry` (`[retry]` omitted and `max_retries = 0` make one attempt; `max_retries = 1` retries a 429 once). Tests show retries for `gc` with `max_retries > 0` and a single attempt with `max_retries = 0` or omitted; `TestIntegration_RetrySuccess_After429` passes unchanged.
 
 ### R6 — Stream capability through `SupportsStream`
 
@@ -201,10 +201,10 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 
 ### R9 — Nested path uses `Open`
 
-- `call_agent` obtains its provider from `Open` with no overrides, a zero `RetryConfig` (P-B2), and verbose and stderr from `ExecuteOptions`.
+- `call_agent` obtains its provider from `Open` with no overrides, the sub-agent's own `[retry]` (P-B2 resolved), and verbose and stderr from `ExecuteOptions`.
 - Config and construct errors are distinguished by type. The visible result text, `IsError`, and the order of checks are today's, using `errorResult`; milestone 005 owns any cause text.
-- Sub-agents now send OpenRouter attribution. They do not yet retry (P-B2); the existing `pkg/runner/bedrock_parity_test.go:911-913` assertion already pins one nested attempt, and no new pin is added.
-- The approved rewrite at `pkg/runner/bedrock_parity_test.go:911-913` is not applied while P-B2 is parked; that test passes unchanged.
+- Sub-agents now send OpenRouter attribution. They honour their own `[retry]` (P-B2 resolved).
+- The approved rewrites at `pkg/runner/bedrock_parity_test.go:911-913` (nested attempts) and `:925-929` (nested cancellation text without `timeout:`, approved 2026-11-29) are applied.
 - New tests: nested config-file fallback for key and base URL; nested missing key text; nested ollama with no key succeeds; nested nil `GlobalConfig` uses env only; nested OpenRouter attribution env-over-config.
 - **Acceptance.** `go test -race ./internal/tool/... ./pkg/runner/...` passes with no change to `pkg/runner/bedrock_parity_test.go`.
 
@@ -235,7 +235,7 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 
 - `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains entries for: `axe gc` honours `[retry]`; sub-agents and `axe gc` send OpenRouter attribution; Main Run (`axe run` and `pkg/runner`) and `axe gc` Bedrock setup failures include the setup guidance and keep the underlying detail (D-B3).
 - `docs/src/providers.md`: the Bedrock section states that guidance appears on every path and that only nested results omit file details. A new OpenRouter attribution subsection lists `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES`, then the `[providers.openrouter]` config entries, in env-over-config order (`internal/config/config.go:148-191`), applying to `axe run`, sub-agents and `axe gc`.
-- `docs/src/configuration/retry.md` states that `[retry]` applies to the agent's own top-level runs and under `axe gc`, and not yet to sub-agent runs.
+- `docs/src/configuration/retry.md` states that `[retry]` applies to the agent's own top-level runs and under `axe gc`, and to sub-agent runs, which use their own `[retry]`.
 - No doc claims new exit codes, keys or flags.
 - **Acceptance.** Each statement above is present and matches tested behaviour.
 
@@ -263,7 +263,7 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 | Config entry present with empty field | Resolves to `""`, then missing-key rules apply. |
 | Nil `GlobalConfig` on nested path | Env-only resolution; no panic. |
 | `[retry]` omitted or `max_retries = 0` | One attempt, pass-through. |
-| Nested `[retry]` set (any value) | Zero `RetryConfig` passed (P-B2); one attempt whatever the sub-agent's `[retry]`. |
+| Nested `[retry]` set (any value) | The sub-agent's own `[retry]` applies; omitted or `max_retries = 0` makes one attempt. |
 | Stream requested, provider lacks streaming | Falls back to `Send`; verbose labels as today. |
 | Verbose with nil stderr | No panic. |
 
@@ -271,7 +271,7 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 
 1. **S1 — `Open` and the descriptor table (enabling; R1–R5, R12 for `Open`).** Enables S2–S4: they cannot adopt one construction path until it exists. Built test-first in `internal/provider` with a fake `Settings` and the recording seam.
 2. **S2 — Main path (R6, R7 main, R8).** Needs S1.
-3. **S3 — Nested path (R7 nested, R9).** Needs S1; nested retry is parked (P-B2).
+3. **S3 — Nested path (R7 nested, R9).** Needs S1; nested retry added by T16 after P-B2 was resolved.
 4. **S4 — `gc` and `cmd` cleanup (R7 `gc`, R10).** Needs S1; malformed model per D-B1, Bedrock form per D-B3.
 5. **S5 — Docs, CHANGELOG, anchors (R12, R13).** Can be written alongside S2–S4 and checked against the integrated result.
 

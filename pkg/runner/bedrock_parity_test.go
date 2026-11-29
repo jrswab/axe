@@ -842,23 +842,26 @@ func bedrockParityUsage(t *testing.T) {
 
 type parityFailure struct {
 	name, body, message, mainDiagnostic string
-	status, mainAttempts                int
+	status, attempts                    int
 	category                            provider.ErrorCategory
-	cause                               error
+	// nestedUncategorised: the nested text carries no category prefix,
+	// because the retry wrapper returns the cause directly.
+	nestedUncategorised bool
+	cause               error
 }
 
 func bedrockParityFailures(t *testing.T) {
-	lostResponse := parityFailure{name: "accepted_then_lost_response", category: provider.ErrCategoryServer, cause: io.EOF, mainDiagnostic: "provider server error: retry with backoff", mainAttempts: 3}
+	lostResponse := parityFailure{name: "accepted_then_lost_response", category: provider.ErrCategoryServer, cause: io.EOF, mainDiagnostic: "provider server error: retry with backoff", attempts: 3}
 	rows := []parityFailure{
-		{name: "authentication_401", status: 401, body: `{"message":"Missing signature"}`, category: provider.ErrCategoryAuth, message: "Missing signature", mainDiagnostic: "check credentials/token", mainAttempts: 1},
-		{name: "authorization_403", status: 403, body: `{"message":"Access denied"}`, category: provider.ErrCategoryAuth, message: "Access denied", mainDiagnostic: "check credentials/token", mainAttempts: 1},
-		{name: "generic_validation", status: 400, body: `{"type":"ValidationException","message":"Invalid request: check cache settings or model arguments"}`, category: provider.ErrCategoryBadRequest, message: "Invalid request: check cache settings or model arguments", mainDiagnostic: "bad request: validate request parameters", mainAttempts: 1},
-		{name: "throttling", status: 429, body: `{"message":"Slow down"}`, category: provider.ErrCategoryRateLimit, message: "Slow down", mainDiagnostic: "backoff or increase quota", mainAttempts: 3},
-		{name: "server", status: 500, body: `{"message":"Internal inference error"}`, category: provider.ErrCategoryServer, message: "Internal inference error", mainDiagnostic: "provider server error: retry with backoff", mainAttempts: 3},
-		{name: "cancellation_after_request", category: provider.ErrCategoryTimeout, cause: context.Canceled, message: "context canceled", mainDiagnostic: "provider call failed", mainAttempts: 1},
+		{name: "authentication_401", status: 401, body: `{"message":"Missing signature"}`, category: provider.ErrCategoryAuth, message: "Missing signature", mainDiagnostic: "check credentials/token", attempts: 1},
+		{name: "authorization_403", status: 403, body: `{"message":"Access denied"}`, category: provider.ErrCategoryAuth, message: "Access denied", mainDiagnostic: "check credentials/token", attempts: 1},
+		{name: "generic_validation", status: 400, body: `{"type":"ValidationException","message":"Invalid request: check cache settings or model arguments"}`, category: provider.ErrCategoryBadRequest, message: "Invalid request: check cache settings or model arguments", mainDiagnostic: "bad request: validate request parameters", attempts: 1},
+		{name: "throttling", status: 429, body: `{"message":"Slow down"}`, category: provider.ErrCategoryRateLimit, message: "Slow down", mainDiagnostic: "backoff or increase quota", attempts: 3},
+		{name: "server", status: 500, body: `{"message":"Internal inference error"}`, category: provider.ErrCategoryServer, message: "Internal inference error", mainDiagnostic: "provider server error: retry with backoff", attempts: 3},
+		{name: "cancellation_after_request", category: provider.ErrCategoryTimeout, cause: context.Canceled, message: "context canceled", mainDiagnostic: "provider call failed", attempts: 1, nestedUncategorised: true},
 		lostResponse,
-		{name: "response_read", cause: io.ErrUnexpectedEOF, message: "failed to read response body: unexpected EOF", mainDiagnostic: "provider call failed", mainAttempts: 1},
-		{name: "response_decode", body: `{"output":`, category: provider.ErrCategoryServer, message: "failed to parse response: unexpected end of JSON input", mainDiagnostic: "provider server error: retry with backoff", mainAttempts: 3},
+		{name: "response_read", cause: io.ErrUnexpectedEOF, message: "failed to read response body: unexpected EOF", mainDiagnostic: "provider call failed", attempts: 1},
+		{name: "response_decode", body: `{"output":`, category: provider.ErrCategoryServer, message: "failed to parse response: unexpected end of JSON input", mainDiagnostic: "provider server error: retry with backoff", attempts: 3},
 	}
 	for _, who := range []string{"main", "nested"} {
 		for _, tt := range rows {
@@ -866,11 +869,13 @@ func bedrockParityFailures(t *testing.T) {
 		}
 	}
 	// With retries disabled, an ambiguous loss gives exactly one attempt.
-	t.Run("main/accepted_then_lost_without_retries", func(t *testing.T) {
-		tt := lostResponse
-		tt.mainAttempts = 1
-		bedrockParityFailure(t, "main", tt)
-	})
+	for _, who := range []string{"main", "nested"} {
+		t.Run(who+"/accepted_then_lost_without_retries", func(t *testing.T) {
+			tt := lostResponse
+			tt.attempts = 1
+			bedrockParityFailure(t, who, tt)
+		})
+	}
 }
 
 // A body failing after bytes have already arrived is distinct from no response
@@ -887,7 +892,7 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 	t.Helper()
 	f := newParityFixture(t)
 	retry := "[retry]\nmax_retries = 2\nbackoff = \"fixed\"\ninitial_delay_ms = 1\nmax_delay_ms = 1\n"
-	if tt.name == "accepted_then_lost_response" && tt.mainAttempts == 1 {
+	if tt.name == "accepted_then_lost_response" && tt.attempts == 1 {
 		retry = "[retry]\nmax_retries = 0\n"
 	}
 	f.agent(t, who, "Static failure fixture.", "tools = [\"read_file\"]\n"+retry)
@@ -908,8 +913,8 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 	case "response_decode":
 		reply = parityHTTP(200, tt.body)
 	}
-	// Nested runs honour the sub-agent's [retry], so both paths make the same attempts.
-	attempts := tt.mainAttempts
+	// Both paths honour the agent's [retry], so they make the same attempts.
+	attempts := tt.attempts
 	script := make([]parityReplyFunc, attempts)
 	for i := range script {
 		script[i] = reply
@@ -920,9 +925,8 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 		got := parityNested(t, ctx, "Failure task.", "")
 		parityCount(t, exchanges, attempts, got)
 		// Nested exposes the string of the cause (not a typed HTTP status or error chain).
-		// The retry wrapper returns a cancellation directly, without the timeout category.
 		wantMessage := tt.message
-		if tt.category != "" && tt.name != "cancellation_after_request" {
+		if tt.category != "" && !tt.nestedUncategorised {
 			wantMessage = string(tt.category) + ": " + wantMessage
 		}
 		want := provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed - ` + wantMessage + `. You may retry or proceed without this result.`}

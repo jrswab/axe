@@ -21,7 +21,7 @@ axe run my-agent --json
 | `tool_calls` | int | Total number of tool calls made |
 | `tool_call_details` | array | Per-call details (see below) |
 | `refused` | bool | Whether refusal was detected in the response |
-| `retry_attempts` | int | Number of retries that occurred |
+| `retry_attempts` | int | Number of retries the top-level run made (sub-agent retries are not counted) |
 | `budget_max_tokens` | int | Token budget cap (only present when a budget is set) |
 | `budget_used_tokens` | int | Cumulative tokens used (only present when a budget is set) |
 | `budget_exceeded` | bool | Whether the budget was exceeded (only present when a budget is set) |

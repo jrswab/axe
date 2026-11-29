@@ -2,7 +2,7 @@
 
 ## Context summary
 
-Axe builds providers in three hand-kept copies: the main run (`pkg/runner/run.go:384-428`), the nested `call_agent` run (`internal/tool/tool.go:218-248`) and `axe gc` (`cmd/gc.go:124-152`). Each copy resolves credentials, checks keys and regions, and wraps errors a little differently. Provider names are listed three times (`supportedProviders`, the `New` switch, `knownAPIKeyEnvVars`), and `parseModel` exists three times. Milestone 001 replaces all of this with one descriptor table and one `provider.Open(Setup)` in `internal/provider`. Every path gets the same precedence, the same missing-key and missing-region text, and two error kinds (config, construct) that callers map to today's exit codes. Results: `gc` gains `[retry]`, `gc` and sub-agents gain OpenRouter attribution, and the main path gains the Bedrock setup guidance while keeping the underlying detail. Decisions settled in the [spec](054_agent_run_001_spec.md) are not re-evaluated here. `gc` keeps exit 1 for a malformed model (D-B1). `gc` uses the main-path Bedrock form (D-B3). Nested `[retry]` is parked (P-B2): the nested path passes a zero `RetryConfig`, and the approved `pkg/runner/bedrock_parity_test.go:911-913` rewrite is **not** applied, so the milestone checkbox stays unchecked. No new `pkg/runner` exports, TOML keys, flags, JSON fields or exit codes. Every behaviour change is a CHANGELOG bug fix.
+Axe builds providers in three hand-kept copies: the main run (`pkg/runner/run.go:384-428`), the nested `call_agent` run (`internal/tool/tool.go:218-248`) and `axe gc` (`cmd/gc.go:124-152`). Each copy resolves credentials, checks keys and regions, and wraps errors a little differently. Provider names are listed three times (`supportedProviders`, the `New` switch, `knownAPIKeyEnvVars`), and `parseModel` exists three times. Milestone 001 replaces all of this with one descriptor table and one `provider.Open(Setup)` in `internal/provider`. Every path gets the same precedence, the same missing-key and missing-region text, and two error kinds (config, construct) that callers map to today's exit codes. Results: `gc` gains `[retry]`, `gc` and sub-agents gain OpenRouter attribution, and the main path gains the Bedrock setup guidance while keeping the underlying detail. Decisions settled in the [spec](054_agent_run_001_spec.md) are not re-evaluated here. `gc` keeps exit 1 for a malformed model (D-B1). `gc` uses the main-path Bedrock form (D-B3). Nested `[retry]` was parked (P-B2) and, after Jaron approved it on 2026-11-29, is built by T16 with the approved `pkg/runner/bedrock_parity_test.go:911-913` and `:925-929` rewrites. No new `pkg/runner` exports, TOML keys, flags, JSON fields or exit codes. Every behaviour change is a CHANGELOG bug fix.
 
 ## Execution and evidence rules
 
@@ -61,7 +61,7 @@ These names are binding for all tasks so that parallel slices agree. They add no
 | `pkg/runner/credentials_option_test.go:221` | `TestCredentialsOption_BedrockIgnoresOptions` | The seam's key slot equals `AWS_REGION` (`us-west-2`), with `Options.APIKey = "fake"` and `Options.BaseURL` set. | The seam's `Resolved.Region == "us-west-2"` and `Resolved.APIKey == ""`. The name check (`:218`) and the empty base-URL check (`:224`) change only call shape (`r.Name`, `r.BaseURL`). The overrides stay ignored. |
 | `pkg/runner/large_integer_args_test.go:408` | `TestLargeIntegerArgs_Bedrock_BufferedHistory` | The seam receives `name == "bedrock"`, region `us-east-1` in the key slot, and an empty base URL. | The seam receives `r.Name == "bedrock"`, `r.Region == "us-east-1"`, `r.APIKey == ""` and `r.BaseURL == ""`. Line 411 changes call shape to build `NewBedrock(r.Region, …)`. |
 
-- Not applied (P-B2 parked): the `pkg/runner/bedrock_parity_test.go:911-913` rewrite. `pkg/runner/bedrock_parity_test.go` must show no diff.
+- Applied in T16 (P-B2 resolved 2026-11-29): the `pkg/runner/bedrock_parity_test.go:911-913` rewrite and the `:925-929` nested cancellation text. Until T16, `pkg/runner/bedrock_parity_test.go` showed no diff.
 - Allowed call-shape changes:
   - The seam closures at `pkg/runner/run_test.go:97`, `pkg/runner/run_test.go:158`, `pkg/runner/run_test.go:222`, `pkg/runner/credentials_option_test.go:199`, `pkg/runner/credentials_option_test.go:236` take `func(provider.Resolved) (provider.Provider, error)`. Their bodies and assertions are unchanged except for reading `r.Name`.
   - The three runner `parseModel` tests (`pkg/runner/run_test.go:1739-1773`) call `provider.ParseModel`.
@@ -384,11 +384,12 @@ T14 can be drafted alongside S2–S4 once S1 is done. Check it against the integ
     5. `.agents/scripts/ci-check vet`
     6. `.agents/scripts/ci-check build`
   - `.agents/scripts/ci-check` offers `test|build|vet|integrity`. Its `test` subcommand is `go test -race -v ./...`, the same suite as gate 1, so it may be skipped as a duplicate; say so. Gates not run must be named with their reason. Docker smoke, actionlint and the Python helper tests apply only to workflow or script changes, and this milestone changes neither. `mdbook` follows T14.
-  - The milestone checkbox stays **unchecked** because of P-B2 (see `docs/plans/054_agent_run_milestones_parked.md`).
+  - (Superseded by T16.) The milestone checkbox stayed unchecked until P-B2 was resolved (see `docs/plans/054_agent_run_milestones_parked.md`).
 - [ ] T16: nested `[retry]` after P1 approval — **R11** (P-B2 resolved 2026-11-29). Budget: 20 min
   - RED: in `pkg/runner/bedrock_parity_test.go`, nested attempts equal `tt.mainAttempts` (approved rewrite 911-913), and the nested `cancellation_after_request` text has no `timeout:` prefix (approved by Jaron for 001). With the old nested `Open` call, `go test -race -run 'TestBedrock_AWSRunParity/failure_boundaries/nested' ./pkg/runner` fails.
   - GREEN: `internal/tool/tool.go` Step 10 passes `cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr)` to `provider.Open`; update its `@anchor:provider:configuration` context.
-  - Docs: `docs/src/configuration/retry.md:5` and a CHANGELOG Fixed entry.
+  - Docs: `docs/src/configuration/retry.md:5` and a CHANGELOG Fixed entry; `retry_attempts` docs say sub-agent retries are not counted.
+  - Tests: `TestExecuteCallAgent_NestedRetry` (`[retry]` omitted, `max_retries = 0`, `max_retries = 1`) and `nested/accepted_then_lost_without_retries`.
   - Gates: `go test -race ./pkg/runner ./internal/tool`, then the full T15 gate list.
 
 ## Requirement mapping
@@ -425,5 +426,5 @@ T6a, T6, T10a, T12c and T12a do not edit `internal/provider`. If a lane finds an
 ## Blockers
 
 - **None new.** Unresolved acceptance behaviour: none. Every probe has an unambiguous spec-expected result. Unassigned caller updates: none.
-- **Carried, parked (not a checklist blocker): P-B2.** Nested `[retry]` is not built, and the `pkg/runner/bedrock_parity_test.go:911-913` rewrite is not applied. 001 completes its other work, but the milestone checkbox stays unchecked until Jaron decides (`docs/plans/054_agent_run_milestones_parked.md`).
+- **P-B2 resolved 2026-11-29.** Jaron approved the nested cancellation text; T16 builds nested `[retry]` (`docs/plans/054_agent_run_milestones_parked.md`).
 - **Stop rule:** if any task needs an assertion change outside the approved table, it becomes a blocker. Stop and report the site and reason.
