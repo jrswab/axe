@@ -404,15 +404,13 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 		if errors.As(err, &configErr) {
 			return nil, &ConfigError{Msg: err.Error()}
 		}
-		var constructErr *provider.SetupConstructError
-		if errors.As(err, &constructErr) {
-			return nil, &RuntimeError{Msg: "failed to create provider", Err: constructErr}
-		}
+		// Every other Open error is a *provider.SetupConstructError.
 		return nil, &RuntimeError{Msg: "failed to create provider", Err: err}
 	}
+	// Contract guard: Open always returns a *provider.RetryProvider.
 	retryProv, ok := prov.(*provider.RetryProvider)
 	if !ok {
-		return nil, &RuntimeError{Msg: "failed to create provider"}
+		return nil, &RuntimeError{Msg: "failed to create provider", Err: fmt.Errorf("provider.Open returned %T, want *provider.RetryProvider", prov)}
 	}
 
 	// Step 16: Build request
