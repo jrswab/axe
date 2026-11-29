@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Honor each sub-agent's own `[retry]` settings; sub-agent runs previously made a single attempt. A sub-agent whose request is cancelled now reports `context canceled` without the `timeout:` prefix, as Main Runs already did.
 - Send OpenRouter attribution from `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES` or `[providers.openrouter]` for sub-agents and `axe gc`, as `axe run` already did.
 - Include the setup guidance, followed by the underlying error, in Bedrock setup failures for Main Runs (`axe run` and `pkg/runner`) and `axe gc`.
+- Sub-agents now send their own `params.response_format`. Previously it was ignored for sub-agent runs.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.

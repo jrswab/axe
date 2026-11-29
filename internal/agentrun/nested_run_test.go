@@ -129,6 +129,42 @@ func TestRun_NestedNeverStreams(t *testing.T) {
 	if len(o.Calls) != 1 || o.Calls[0].IsError || o.Calls[0].Output != "child text" {
 		t.Errorf("Calls = %+v, want one call_agent result %q", o.Calls, "child text")
 	}
+
+	// fake row: the child's provider comes from Spec.Construct (D4) and
+	// supports streaming, yet the nested run only sends.
+	t.Run("fake", func(t *testing.T) {
+		setupConstructRun(t, "name = \"c\"\nmodel = \"openai/gpt-4o\"\nsystem_prompt = \"CHILD\"\nstream = true\n")
+		parentFake := newScriptedProvider(
+			&provider.Response{ToolCalls: []provider.ToolCall{nestedCall("c")}, StopReason: "tool_use"},
+			&provider.Response{Content: "parent done", StopReason: "end_turn"},
+		)
+		childFake := &scriptedStreamProvider{scriptedProvider: scriptedProvider{replies: []any{
+			&provider.Response{Content: "child text", StopReason: "end_turn"},
+		}}}
+		var buf bytes.Buffer
+
+		o := Run(context.Background(), Spec{
+			AgentName:    "p",
+			Prompt:       "hello",
+			Stdin:        strings.NewReader(""),
+			Stderr:       io.Discard,
+			StreamWriter: &buf,
+			Construct:    constructByName(map[string]provider.Provider{"anthropic": parentFake, "openai": childFake}),
+		})
+
+		if o.Cause != CauseOK {
+			t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+		}
+		if got := childFake.Streams(); got != 0 {
+			t.Errorf("child Streams() = %d, want 0", got)
+		}
+		if got := childFake.Sends(); got != 1 {
+			t.Errorf("child Sends() = %d, want 1", got)
+		}
+		if len(o.Calls) != 1 || o.Calls[0].IsError || o.Calls[0].Output != "child text" {
+			t.Errorf("Calls = %+v, want one call_agent result %q", o.Calls, "child text")
+		}
+	})
 }
 
 // TestCallAgent_NestedToolOrder pins the nested request's tool order:

@@ -184,6 +184,14 @@ func constructing(prov provider.Provider) func(provider.Resolved) (provider.Prov
 	return func(provider.Resolved) (provider.Provider, error) { return prov, nil }
 }
 
+// constructByName is a Spec.Construct that returns the fake registered for
+// the resolved provider name.
+func constructByName(fakes map[string]provider.Provider) func(provider.Resolved) (provider.Provider, error) {
+	return func(r provider.Resolved) (provider.Provider, error) {
+		return fakes[r.Name], nil
+	}
+}
+
 // hookTestToolResult decodes the single tool result the second request
 // carries back to the model.
 func hookTestToolResult(t *testing.T, mock *testutil.MockLLMServer) provider.ToolResult {

@@ -39,6 +39,9 @@ type Parent struct {
 	ArtifactDir          string
 	ArtifactTracker      *artifact.Tracker
 	DefaultArtifactWrite bool
+	// Construct is the provider constructor seam; nil uses the built-in
+	// constructor for the sub-agent's model.
+	Construct func(provider.Resolved) (provider.Provider, error)
 }
 
 // CallAgent runs one call_agent tool call as a Nested Run and returns its
@@ -182,11 +185,11 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	}
 
 	// Step 10: Create provider
-	// @anchor:provider:configuration Open each Nested Run's provider from its own model and [retry] with path-free setup errors.
-	prov, modelName, err := provider.Open(provider.Setup{
-		Model:    cfg.Model,
-		Settings: globalCfg,
-		Retry:    cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr),
+	prov, modelName, err := openProvider(provider.Setup{
+		Model:     cfg.Model,
+		Settings:  globalCfg,
+		Retry:     cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr),
+		Construct: opts.Construct,
 	})
 	if err != nil {
 		var ce *provider.SetupConstructError
@@ -205,22 +208,7 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	}
 
 	// Step 12: Build request
-	// @anchor:provider:policy Resolve each Nested Run's own cache choice, defaulting to enabled.
-	cacheEnabled := true
-	if cfg.Params.CacheEnabled != nil {
-		cacheEnabled = *cfg.Params.CacheEnabled
-	}
-
-	req := &provider.Request{
-		Model:           modelName,
-		System:          systemPrompt,
-		Messages:        []provider.Message{{Role: "user", Content: userMessage}},
-		Temperature:     cfg.Params.Temperature,
-		TemperatureSet:  cfg.Params.TemperatureSet,
-		MaxTokens:       cfg.Params.MaxTokens,
-		ReasoningEffort: cfg.Params.ReasoningEffort,
-		CacheConfig:     cacheEnabled,
-	}
+	req := newRequest(cfg, modelName, systemPrompt, []provider.Message{{Role: "user", Content: userMessage}})
 
 	// Inject tools if sub-agent has sub_agents and depth allows
 	newDepth := opts.Depth + 1
@@ -399,6 +387,7 @@ func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *pr
 					AgentsDir:     opts.AgentsDir,
 					AgentsBase:    toolWorkdir, // sub-agent's workdir becomes the new base
 					AllowedHosts:  opts.AllowedHosts,
+					Construct:     opts.Construct,
 				}
 				results[i] = CallAgent(ctx, tc, subOpts)
 			} else {

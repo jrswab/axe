@@ -53,6 +53,7 @@ type runState struct {
 	maxTurns        int
 	observer        ToolObserver
 	streamEnabled   bool
+	construct       func(provider.Resolved) (provider.Provider, error)
 }
 
 // executeToolCalls decides all calls before dispatching any and returns their
@@ -81,6 +82,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		ArtifactDir:          rs.artifactDir,
 		ArtifactTracker:      rs.artifactTracker,
 		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
+		Construct:            rs.construct,
 	}
 
 	ec := tool.ExecContext{

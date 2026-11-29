@@ -227,6 +227,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			maxTurns:        p.maxTurns,
 			observer:        spec.ToolObserver,
 			streamEnabled:   streamEnabled,
+			construct:       spec.Construct,
 		}
 
 		// Conversation loop: handle tool calls
