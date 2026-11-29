@@ -1,66 +1,16 @@
 package runner
 
 import (
-	"fmt"
-	"strings"
-
+	"github.com/jrswab/axe/internal/agentrun"
 	"github.com/jrswab/axe/internal/provider"
 )
-
-// validRoles defines the allowed message roles.
-var validRoles = map[string]bool{
-	"user":      true,
-	"assistant": true,
-	"tool":      true,
-}
 
 // validateMessages validates a pre-built message slice according to the
 // rules in REQ-4 through REQ-6.
 func validateMessages(msgs []Message) error {
-	var activeCallIDs map[string]bool
-
-	for i, m := range msgs {
-		if !validRoles[m.Role] {
-			return &ConfigError{Msg: fmt.Sprintf("invalid message role %q at index %d", m.Role, i)}
-		}
-
-		switch m.Role {
-		case "user":
-			if len(m.ToolCalls) > 0 {
-				return &ConfigError{Msg: fmt.Sprintf("user message at index %d must not have tool_calls", i)}
-			}
-			if len(m.ToolResults) > 0 {
-				return &ConfigError{Msg: fmt.Sprintf("user message at index %d must not have tool_results", i)}
-			}
-
-		case "assistant":
-			if len(m.ToolResults) > 0 {
-				return &ConfigError{Msg: fmt.Sprintf("assistant message at index %d must not have tool_results", i)}
-			}
-			// Collect CallIDs from this assistant message for subsequent tool messages
-			activeCallIDs = make(map[string]bool, len(m.ToolCalls))
-			for _, tc := range m.ToolCalls {
-				activeCallIDs[tc.ID] = true
-			}
-
-		case "tool":
-			if strings.TrimSpace(m.Content) != "" {
-				return &ConfigError{Msg: fmt.Sprintf("tool message at index %d must have empty content", i)}
-			}
-			if len(m.ToolCalls) > 0 {
-				return &ConfigError{Msg: fmt.Sprintf("tool message at index %d must not have tool_calls", i)}
-			}
-			if activeCallIDs == nil {
-				return &ConfigError{Msg: fmt.Sprintf("tool message at index %d has no preceding assistant message with tool calls", i)}
-			}
-			for _, tr := range m.ToolResults {
-				if !activeCallIDs[tr.CallID] {
-					return &ConfigError{Msg: fmt.Sprintf("tool result at index %d has unmatched call_id %q", i, tr.CallID)}
-				}
-			}
-		}
+	if err := agentrun.ValidateMessages(toProviderMessages(msgs)); err != nil {
+		return &ConfigError{Msg: err.Error()}
 	}
-
 	return nil
 }
 
