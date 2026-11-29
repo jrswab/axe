@@ -438,12 +438,12 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
 
 The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after T11. T13 and T14 edit different functions of `pkg/runner/run_test.go`; in one worktree, run them in sequence. Each task records its rows of the assertion ledger in the checkpoint: for each moved or split function, the file and function where each original assertion now lives.
 
-- [ ] T12: `stream_test.go` tests move to `agentrun` — **R6, R10**. Budget: 20 min
+- [x] T12: `stream_test.go` tests move to `agentrun` — **R6, R10**. Budget: 20 min
   - New `internal/agentrun/stream_test.go` with `errStream` and the eleven tests from `pkg/runner/stream_test.go:47-342`: the ten `TestDrainEventStream_*` plus `TestLargeIntegerArgs_DrainErrors`. `nopCloser` and `makeStream` are already in `internal/agentrun/helpers_test.go` (T2). The only call-shape change is `drainEventStream(` → `DrainEventStream(`. Every assertion is byte-identical.
   - `pkg/runner/stream_test.go` keeps the helpers that remaining `pkg/runner` tests use, byte-identical (`pkg/runner/stream_test.go:14-31`), and no `Test` function. Its import block shrinks to what those helpers use. `errStream` (`pkg/runner/stream_test.go:33-45`) is deleted (B1 resolved).
   - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
-- [ ] T13: `run_test.go` request shaping, cache, loop and memory group — **R10, R3**. Budget: 30 min
+- [x] T13: `run_test.go` request shaping, cache, loop and memory group — **R10, R3**. Budget: 30 min
   - Take out these whole `pkg/runner` originals, whose `agentrun` copies hold every assertion (T7a–T8b): `TestRun_ReasoningEffort`, `TestRun_TemperaturePresence`, `TestRun_SingleShot_CacheTokens`, `TestRun_ConversationLoop_CacheTokensAccumulate`, `TestRun_ParallelToolExecution`, `TestRun_SequentialToolExecution`, `TestRun_PreBuiltMessages_EmptySlice_FallsBackToPrompt`, `TestRun_BudgetTracking`, `TestRun_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage`.
   - Rule-4 splits. Each `pkg/runner` function keeps its name, its original fixture and these assertions verbatim; everything else lives in the `agentrun` copy:
     - `TestRun_ParamsOutput`: only the dry-run mode row and `pkg/runner/run_test.go:176-184` remain (R3).
@@ -456,7 +456,7 @@ The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after 
   - `capturingProvider`, `setupTestEnv` and `newMockStdoutStderr` stay; Stay tests use them. Stay and deferred functions are byte-identical.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T14: `run_test.go` hook and observer group — **R10**. Budget: 30 min
+- [x] T14: `run_test.go` hook and observer group — **R10**. Budget: 30 min
   - Take out these whole originals (copies from T10a/T10b): `TestToolHookNilHookUnchanged`, `TestToolHookDenyWriteFile`, `TestToolHookArgumentsAsParsed`, `TestToolHookUnknownAction`, `TestToolHookPanicDenies`, `TestToolHookParallelTurn`, `TestToolObserverOrderAndArguments`, `TestToolObserverActionDecisions`, `TestToolObserverPanicLine`, `TestToolObserverNilHookAllow`, `TestToolObserverDispatchCancel`, `TestToolObserverDispatchError`.
   - Rule-4 splits (fixture plus these assertions, verbatim):
     - `TestToolHookErrorDenies`: `pkg/runner/run_test.go:2101-2108`.
@@ -467,11 +467,11 @@ The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after 
   - `hookTestToolResult` stays, because T6b uses it.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T15: `hook_mcp_test.go` — **R10**. Budget: 10 min
+- [x] T15: `hook_mcp_test.go` — **R10**. Budget: 10 min
   - No function in this file is split, so `pkg/runner/hook_mcp_test.go` (`pkg/runner/hook_mcp_test.go:1-133`) is deleted whole. Its copies and helpers have been in `internal/agentrun/hook_mcp_test.go` since T10a.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T16: `mcp_servers_test.go` — **R10**. Budget: 20 min
+- [x] T16: `mcp_servers_test.go` — **R10**. Budget: 20 min
   - Take out these whole originals: `TestMCPServers_OptionsOnlyToolsInRequest`, `TestMCPServers_HeaderExpandedOnWire`, `TestMCPServers_VerboseNoHeaders`.
   - Rule-4 splits (fixture plus these assertions, verbatim):
     - `TestMCPServers_MergedDistinctNames`: the dry-run block (`pkg/runner/mcp_servers_test.go:136-151`).
@@ -480,7 +480,7 @@ The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after 
   - `newMCPServersTestServer` and `mcpServersRecorder` stay; Stay tests and T3 use them.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T17: `tools_option_test.go` — **R10**. Budget: 15 min
+- [x] T17: `tools_option_test.go` — **R10**. Budget: 15 min
   - Take out these whole originals: `TestTools_EmptyListNoToolsKey`, `TestTools_NilUsesTOMLList`, `TestTools_MCPShadowingFollowsEffectiveList`.
   - Rule-4 split: `TestTools_OptionReplacesTOMLList` keeps its fixture and the dry-run block (`pkg/runner/tools_option_test.go:52-62`).
   - `TestTools_UnknownNameConfigError` and `TestTools_SubAgentNotInherited` are byte-identical.
@@ -490,12 +490,12 @@ The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after 
 
 Can be drafted alongside S3 after T11.
 
-- [ ] T18: anchors and registry; `AGENTS.md` references — **R12, R13**. Budget: 20 min
+- [x] T18: anchors and registry; `AGENTS.md` references — **R12, R13**. Budget: 20 min
   - Add `// @anchor:agentrun:entry Run one top-level Agent Run from a Spec and report its Outcome.` on `internal/agentrun/run.go: Run`.
   - Add `// @anchor:agentrun:entry Resolve a Spec for a dry run without credentials, artifacts, MCP connections or hook calls.` on `internal/agentrun/plan.go: Plan`.
   - Add `// @anchor:agentrun:integration Map runner Options to an agentrun Spec and an Outcome back to Result, stdout and runner error types.` on `pkg/runner/run.go: specFromOptions` (the mapping block that also holds `resultFromOutcome` and `failureError`).
   - `TAGS.md`, under Surfaces: add **agentrun**, with the meaning "The internal Agent Run engine behind `runner.Run`: Spec resolution, dry-run planning, the turn loop and the Options/Outcome adapter mapping" and the lookup `@anchor:agentrun:`. The `provider` entry (`TAGS.md:17`) stays; it still matches its anchors.
-  - `AGENTS.md:44` and `AGENTS.md:48`: name `internal/agentrun` as the engine for execution and artifact routing, and keep `pkg/runner/run.go` as the public adapter. No other doc changes. `GLOSSARY.md` and `CHANGELOG.md` are unchanged.
+  - `AGENTS.md:44` and `AGENTS.md:48`: name `internal/agentrun` as the engine for execution and artifact routing, and keep `pkg/runner/run.go` as the public adapter. No other doc changes. `GLOSSARY.md` is unchanged; `CHANGELOG.md` gains only the D-AG6 `### Fixed` line (`AgentsDirs` spare-capacity race).
   - Discovery command: it lists the two `agentrun:entry` anchors, the `agentrun:integration` anchor, and `provider:configuration` in `internal/agentrun/run.go`. It does not list `pkg/runner/run.go:387`. Every registry entry matches at least one anchor.
   - Verify: `~/.agents/scripts/docs-lint --since 6baadba` exits 0; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
@@ -532,7 +532,7 @@ Can be drafted alongside S3 after T11.
     - `rg -n '^var ' internal/agentrun --glob '!*_test.go'` prints nothing.
     - `go test -race -run 'TestCredentialsOption_ParallelRun' ./pkg/runner/` passes.
     - `rg -n 'Construct' pkg/runner/run.go` shows only the `run` parameter passed through `specFromOptions`.
-  - Docs: `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun`. `TAGS.md` registers `agentrun`. `git diff 6baadba -- GLOSSARY.md CHANGELOG.md docs/src` prints nothing.
+  - Docs: `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun`. `TAGS.md` registers `agentrun`. `git diff 6baadba -- GLOSSARY.md docs/src` prints nothing, and `git diff 6baadba -- CHANGELOG.md` adds only the `### Fixed` line for the `AgentsDirs` spare-capacity race (decision D-AG6: the S2 review found and fixed a real pre-existing bug, and CONTRIBUTING.md/COMPATIBILITY.md require a documented fix).
   - Gates (R13), in order, recording each command's exit status:
     1. The declared test gate in `.agents/factory-gates.json` (`go test -race ./...`): do not run it here. The Factory completion gate runs it; record its result and exit status from the orchestrator's evidence.
     2. `golangci-lint run` (declared gate)

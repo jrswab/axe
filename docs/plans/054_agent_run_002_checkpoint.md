@@ -40,17 +40,17 @@
 - T10a: `checked`
 - T10b: `checked`
 - T11: `checked`
-- T12: `unchecked`
-- T13: `unchecked`
-- T14: `unchecked`
-- T15: `unchecked`
-- T16: `unchecked`
-- T17: `unchecked`
-- T18: `unchecked`
+- T12: `checked`
+- T13: `checked`
+- T14: `checked`
+- T15: `checked`
+- T16: `checked`
+- T17: `checked`
+- T18: `checked`
 - T19: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: S3 gate and reviews; S4 with S2 nits
-- Last completed phase/task/gate and timestamp: S2 T5-T11, 2026-11-29T18:48:33.272120+00:00
+- Next safe action: S3 Spec re-review round 2, then milestone review and T19 completion gate
+- Last completed phase/task/gate and timestamp: S3 T12-T17, S4 T18, 2026-11-29T19:06:33.334544+00:00
 
 ## Gate evidence
 
@@ -240,8 +240,38 @@ S2 commits b956538 (T5), b365387 (T6a), 651eaaa (T6b), 9dbedce (T7a), d5a5273 (T
 
 - Next action: S3 gate and reviews; S4 with S2 nits
 
+### S3 T12-T17, S4 T18
+
+- Gate: S3 T12-T17, S4 T18
+- Commands/results:
+Assertion ledger (R10; original pkg/runner function at 5d23ba7 -> new home at 90eb76c; verified function-by-function by the S3 Spec review, round 1). Rules: W = whole move (R10 rules 2-3 rewrites only); S = rule-4 split (adapter-owned assertions stay verbatim in pkg/runner under the same name).
+T12 pkg/runner/stream_test.go -> internal/agentrun/stream_test.go (W, byte-identical except drainEventStream->DrainEventStream): TestDrainEventStream_{TextOnly,ToolCalls,ToolCallsFromStartInput,TextAndToolCalls,IncrementalWrite,NilWriter,MidStreamError,EmptyStream,EOFWithoutDone,CacheTokensFromDone}, TestLargeIntegerArgs_DrainErrors. errStream moved (B1); nopCloser, makeStream stay byte-identical.
+T13 pkg/runner/run_test.go: W -> agentrun/run_test.go: TestRun_ReasoningEffort, TestRun_TemperaturePresence, TestRun_SingleShot_CacheTokens, TestRun_PreBuiltMessages_EmptySlice_FallsBackToPrompt, TestRun_MemoryAppend, TestRun_PreBuiltMessages_MemoryAppend, TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage. W -> agentrun/loop_test.go: TestRun_ConversationLoop_CacheTokensAccumulate, TestRun_ParallelToolExecution, TestRun_SequentialToolExecution, TestRun_BudgetTracking. S: TestRun_ParamsOutput (pkg/runner: dry-run DryRun/DryRunInfo/Params; agentrun/run_test.go: Plan Params + verbose Params stderr line); TestRun_CacheUsageBoundaries (pkg/runner: error text, nil Result, empty stdout, JSON cache_* keys; agentrun/loop_test.go: request count, content/stop, usage, Budget, ToolCalls); TestRun_ConversationLoop_OneToolCall (pkg/runner: stdout; agentrun/loop_test.go: content, ToolCalls, request count); TestRun_PreBuiltMessages_Streaming (pkg/runner: stdout; agentrun/run_test.go: content, tokens); TestRun_PreBuiltMessages_SingleShot (pkg/runner: Result.Messages; agentrun/run_test.go: content); TestRun_PreBuiltMessages_ToolLoop (pkg/runner: Result.Messages; agentrun/loop_test.go: content, ToolCalls); TestRun_MaxTurnsConfigured (pkg/runner: err, IsRuntimeError, text; agentrun/loop_test.go: request count).
+T14 hook/observer: W -> agentrun/hook_test.go: TestToolHook{NilHookUnchanged,DenyWriteFile,ArgumentsAsParsed,UnknownAction,PanicDenies,ParallelTurn}; W -> agentrun/observer_test.go: TestToolObserver{OrderAndArguments,ActionDecisions,PanicLine,NilHookAllow,DispatchCancel,DispatchError}. S: TestToolHookErrorDenies (pkg/runner: ToolCallDetails; agentrun/hook_test.go: tool result, request/content leak, + o.Calls); TestToolObserverFullContentLength (pkg/runner: ToolCallDetails==nil; agentrun/observer_test.go: ContentLength); TestToolObserverNilUnchanged (pkg/runner: ToolCallDetails==nil; agentrun: content, ToolCalls, tool result); TestToolObserverCancelDuringDecision (pkg/runner: IsRuntimeError, errors.Is, nil Result; agentrun: hook log, observed count, files); TestToolHookCancelDuringDecision (pkg/runner: err, IsRuntimeError, errors.Is, result!=nil; agentrun: hook log, files). Review follow-up: pkg/runner remnants of TestToolHookPanicDenies and TestToolObserverPanicLine keep `err != nil || result == nil` (added after review).
+T15 pkg/runner/hook_mcp_test.go (deleted) -> agentrun/hook_mcp_test.go (W): TestToolHookMCP{Deny,Stub,Allow} + helpers newHookTestMCPServer, runHookTestMCP.
+T16 pkg/runner/mcp_servers_test.go: W -> agentrun/mcp_servers_test.go: TestMCPServers_{OptionsOnlyToolsInRequest,HeaderExpandedOnWire,VerboseNoHeaders}. S: TestMCPServers_MergedDistinctNames (pkg/runner: dry-run DryRunInfo.MCPServers; agentrun: merged first-request tools); TestMCPServers_InvalidServerNoConnect (pkg/runner: IsConfigError both modes; agentrun: zero-connect recorder counts + cause); TestMCPServers_EmptySliceUnchanged (pkg/runner: dry-run block; agentrun: live request count, tool result, body/error equality).
+T17 pkg/runner/tools_option_test.go: W -> agentrun/tools_option_test.go (real provider, D11): TestTools_{EmptyListNoToolsKey,NilUsesTOMLList,MCPShadowingFollowsEffectiveList}. S: TestTools_OptionReplacesTOMLList (pkg/runner: dry-run DryRunInfo.Tools; agentrun: request bodies + Spec.Tools non-mutation). Review follow-up: pkg/runner adds an Options.Tools non-mutation test through runner.Run.
+Checks: R10 comm check empty; git diff 6baadba -- cmd internal/tool and the 11 Stay files empty; trimmed pkg/runner copies differ by deletions only plus `result,`->`_,`, `local, _`/`code, _`, `_, _ = live(...)` (compile-forced).
+
+S3 commits 8f7c0e2 (T12), 37f2d9c (T13), 0d5788d (T14), 1056cbe (T15), 1a0ddc3 (T16), 90eb76c (T17); per-task gates ok, gofmt clean, lint 0. Gate gate-test-b009cb971333-20261129T184834Z go test -race ./... exit 0. S3 reviews round 1 (5d23ba7..90eb76c): Standards APPROVED WITH NITS; Spec CHANGES REQUESTED (blocker: ledger missing from checkpoint - recorded above; nits: PanicDenies/PanicLine remnants, Options.Tools non-mutation test). Fixes 469d1b6 (tests/comments only, no removed lines, comm check empty, pkg/runner race ok, lint 0). S2 nits cb79e55 (AgentsDirs regression test RED plan_test.go:248 with copy reverted; CHANGELOG Fixed line; cloneArguments; comments; overlap polls 100/10). T18 09e7576: anchors agentrun:entry on Run/Plan, agentrun:integration on specFromOptions; TAGS.md agentrun; AGENTS.md:44,48. T19 audit (non-gate): comm empty; cmd/internal/tool/11 Stay files zero-diff; agentrun imports no pkg/runner; no package var; full apidiff from 6baadba empty; golangci-lint run 0; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 6baadba 0 findings. Decision D-AG6: keep CHANGELOG Fixed line for AgentsDirs race (required doc update; checklist T18/T19 expectation amended); report pending. S3 Spec re-review round 2 in flight.
+- HEAD commit SHA: `469d1b6701cef01e3d027f64302426782600d80d`
+- Relevant work: `committed` — stash ref `ee7600d2e5af0e2e14c5da841b1ecc011783aa29` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_002_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: S3 Spec re-review round 2, then milestone review and T19 completion gate
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: S3 gate and reviews; S4 with S2 nits
+- Next action: S3 Spec re-review round 2, then milestone review and T19 completion gate
