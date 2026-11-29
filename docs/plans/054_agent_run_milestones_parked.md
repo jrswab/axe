@@ -13,3 +13,11 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
   - The nested result text for row `cancellation_after_request` (`pkg/runner/bedrock_parity_test.go:858`) then changes from `failed - timeout: context canceled.` to `failed - context canceled.`, breaking `pkg/runner/bedrock_parity_test.go:925-929`. That row's only approved rewrite is tagged 005. The milestone record (`docs/plans/054_agent_run_milestones.md:338`) says Factory must stop rather than rewrite an unapproved assertion.
 - **Recommendation.** Approve, for 001, the nested `cancellation_after_request` expectation `… failed - context canceled. You may retry or proceed without this result.` It matches what the main path already gets from the same retry decorator, and milestone 005 replaces the whole line anyway.
 - **What the run did instead.** Built the rest of 001. The nested path calls `provider.Open` with a zero `RetryConfig` (today's single attempt), and the approved `bedrock_parity_test.go:911-913` rewrite is not applied. To finish: pass the sub-agent's `[retry]` to `Open` in the nested path, apply the 911-913 rewrite plus the cancellation text above, and update the CHANGELOG and `docs/src/configuration/retry.md:5` (which says sub-agent runs make one attempt). No separate one-attempt pin test exists; the 911-913 assertion is the only one.
+
+## P2 — 002–006: blocked by 001
+
+- **Milestones:** 002 (`needs: 001`), 003 (`needs: 002`), 004, 005 and 006 (each `needs: 003`).
+- **Kind:** blocker (dependency on parked milestone 001).
+- **Evidence.** `docs/plans/054_agent_run_milestones.md:440,448,458,468,477`: each milestone needs 001 directly or through 002 and 003. Milestone 001 is unchecked because P1 is open.
+- **Recommendation.** Decide P1. After that, finish 001's nested-retry step (listed under P1) and rerun Factory on this document. Every other 001 task is built, reviewed and gated on this branch.
+- **What the run did instead.** Ended the run after 001. No work on 002–006 was started.

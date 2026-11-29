@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes provider construction, credential resolution, retry wiring and error-to-exit mapping (external contracts), so the fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `blocked`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -47,8 +47,8 @@
 - T14: `checked`
 - T15: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Await milestone review M101.
-- Last completed phase/task/gate and timestamp: T15 audit and gates; milestone review M101 dispatch, 2026-11-29T13:21:58.061363+00:00
+- Next safe action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
+- Last completed phase/task/gate and timestamp: milestone review M101/M102 and completion gate C001, 2026-11-29T13:26:40.221763+00:00
 
 ## Gate evidence
 
@@ -451,8 +451,29 @@ T15 at 4a1bdd8: R11 audit git diff e346f12 -- '*_test.go' removed lines = seam c
 
 - Next action: Await milestone review M101.
 
+### milestone review M101/M102 and completion gate C001
+
+- Gate: milestone review M101/M102 and completion gate C001
+- Commands/results:
+M101a backend APPROVED WITH NITS (edenai.go stale parseModel comment; main missing-region exact test; gc subtest names; RetryProvider guard optional). M101b records CHANGES REQUESTED (blocking: CHANGELOG missed gc Bedrock guidance; nits: Main Run wording, parked file phantom test + retry.go:101-113, stale history Next action (left: append-only), Limitations unrun checks). Combined round 1 FAIL (milestone review failing rounds: 1). Fixes 1a4d1c7 (all applied; backend nits verified by lint 0 issues + go test -race TestRun_OpenErrorMapping ./pkg/runner ok + TestGC_SetupExitCodes ./cmd ok; docs-lint PASS 0). Note: spec/checklist spec-lint now reports stale baseline citations (cited at 40a236a, files changed by this milestone) — expected historical drift, not fixed. M102 records round 2 APPROVED. Completion gate at 1a4d1c7: factory-sync --wip exit 0 synced, HEAD unchanged (ahead 35 behind 0); factory-gate test exit 0 (log gate-test-1a4d1c7f0553-20261129T132429Z.log); golangci-lint run 0 issues; make apidiff exit 0; ci-check vet 0, integrity 0. Spec comparison: R1-R8, R10-R14 met; R9 met except nested [retry] which is parked (P1/P-B2), so milestone 001 acceptance is incomplete. git status clean. Milestone checkbox stays UNCHECKED: parked P1. 002-006 parked as blocked by 001.
+- HEAD commit SHA: `1a4d1c7f0553b78d51dffb15378d9cebaf682973`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
+
 ## Limitations & blockers
 
 - Limitations: `mdbook build docs/` not run (mdbook not installed); docker smoke, actionlint and Python helper tests not run (no workflow or script changes); `ci-check test` skipped as a duplicate of `go test -race ./...`.
 - Blockers: none
-- Next action: Await milestone review M101.
+- Next action: Run end: commit parking file and checkpoint, sync, push, open draft PR.
