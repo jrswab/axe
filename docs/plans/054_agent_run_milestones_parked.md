@@ -49,3 +49,36 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **B2 (forces the park).** The 004 outcome requires a sub-agent's own `budget.max_tokens` to cap its subtree. The `own budget` row of `TestCallAgent_OwnCeilingsIgnored` (`internal/agentrun/nested_result_test.go:680-690`, asserted at `:708` and `:711`), added in 003 to pin today's "own budget ignored" behaviour, would change from content `final` / 2 requests to content `reading` / 1 request / `IsError` false. **Question:** approve this rewrite for 004? **Recommendation: approve** — the row exists to pin exactly the behaviour 004 is meant to change, and it becomes a tightening test.
 - **B1 (avoidable; asked for completeness).** Should an explicit cancel of a top-level run report `cancelled`, and an expired top-level deadline `ceiling`, on the internal `Outcome`? That rewrites two internal assertions from `CauseRuntime` to `CauseCancelled` (`internal/agentrun/observer_test.go:508` `TestToolObserverCancelDuringDecision`, `internal/agentrun/hook_test.go:423` `TestToolHookCancelDuringDecision`), keeping their `errors.Is(context.Canceled)` and message checks. `runner.Run` errors and exit codes stay the same. **Recommendation: yes** (the outcome says "on the Outcome" without limiting it to sub-agents). If declined, 004 applies the new causes to Nested Runs only and both assertions stay.
 - **What the run did instead.** Committed the 004 spec (spec-lint exit 0, not yet planning-reviewed) and moved on to 005 and 006. To resume: answer B2 (and B1), then rerun Factory; it restarts 004 at the spec's planning review.
+
+## P6 — 005: Twelve 003-era assertions pin the text 005 changes (decision; milestone 005 parked)
+
+- **Milestone:** 005 (parked; spec written at `docs/plans/054_agent_run_005_spec.md`, spec-lint exit 0, not yet planning-reviewed; no code). Needs only 003.
+- **Kind:** decision (assertion changes outside the approved rewrite table; the record's stop rule).
+- **Evidence.** The 005 outcome (t5: `Error: sub-agent "X" failed (cause: <cause>) - <detail>. <advice>`, `Partial result:` on `ceiling`, `IsError` true for every non-`ok`, verbose line with cause printed once) changes these assertions, all added or moved in 003 after the t7 inventory and none in the approved table (full detail in the 005 spec, blocker B1):
+  1. `internal/agentrun/nested_result_test.go` `TestCallAgent_CheckOrder` (all rows; long-name `wantLen` 4161 → 8341).
+  2. `TestCallAgent_SetupFailureText` (:174, :181, :188-189) → `config` lines.
+  3. `TestCallAgent_MCPFailureText` (:238 `runtime`, :246 `config`, :254 `runtime`, :264 `config`).
+  4. `TestCallAgent_BudgetBeforeFirstCall` (:344-346 ceiling line; verbose count :351-352 2 → 1).
+  5. `TestCallAgent_BudgetAfterResponse` rows "stop before tools" and "budget check before a later turn" (:421-422: `IsError` true, ceiling line plus `Partial result:`).
+  6. `TestCallAgent_VerboseFailureLineCount` (:453 count 2 → 1; :522 needle `failed (cause: `).
+  7. `internal/agentrun/call_agent_test.go:695` `TestExecuteCallAgent_MaxTurnsConfigured` (`failed (cause: runtime) - agent exceeded…`).
+  8. `internal/agentrun/call_agent_open_test.go:201` `TestExecuteCallAgent_NilGlobalConfigEnvOnly` (`config` line).
+  9. `call_agent_open_test.go` `TestExecuteCallAgent_SetupErrorText` (suffix :267; MissingKey, MissingRegion, MalformedModel `config`; UnknownProviderNoKey `runtime`).
+  10. `internal/agentrun/nested_run_test.go:586-588` `TestRun_NestedBudgetSiblings` (sibling B ceiling line).
+  11. `nested_run_test.go:629` `TestCallAgent_RetryWithinDeadline` (ceiling line).
+  12. The shared constant `nestedResultSuffix` (`nested_result_test.go:30`).
+- **Recommendation.** Approve all twelve as one decision: each pins exactly the text 005 is meant to change, and the new values follow from t5. The approved 005 rows (EmptyAgentName/EmptyTask/AgentNotAllowed, the depth text, the Bedrock parity nested rows and cancellation row) need no further approval.
+- **What the run did instead.** Committed the 005 spec and parked 005. To resume: approve (or amend) the list, then rerun Factory; it restarts 005 at the spec's planning review. 005 overlaps with 004 are recorded in the 005 spec.
+
+## P7 — 006: 003-era assertions pin the artifact and memory behaviour 006 changes (decision; milestone 006 parked, no spec)
+
+- **Milestone:** 006 (parked before its spec; no artifacts or code). Needs only 003.
+- **Kind:** decision (assertion changes outside the approved rewrite table; the record's stop rule). The approved 006 rows are only `cmd/run_test.go:3239,3294` and `:3319,3374`.
+- **Evidence.** The 006 outcome (t6) changes behaviour that these 003 characterization tests pin:
+  - `internal/agentrun/nested_run_test.go` `TestRun_NestedLeavesArtifactEnv` (assertion at :294): `AXE_ARTIFACT_DIR` equals the parent's directory during the parent's turn — 006 removes the setenv.
+  - `nested_run_test.go` `TestRun_NestedArtifactRouting` (:349-350 parent dir has `a.txt` written by the child; :359 `Outcome.Artifacts` = `[a.txt]`; :372-374 grandchild `write_file` gets `artifact directory not configured`) — 006 gives each run its own `[artifacts]` settings and tracker, so the child no longer writes into the parent's directory and the parent's Artifacts no longer include it.
+  - `internal/agentrun/nested_result_test.go` `TestCallAgent_MemoryWarnings` (:642 verbose-off rows want empty stderr) — 006 prints `[sub-agent]` memory warnings without `--verbose`.
+  - `nested_result_test.go` `TestCallAgent_BudgetAfterResponse` (:427 memory entry written on the budget-ceiling rows) — 006 saves memory only on `ok`.
+  - Likely also `TestRun_NestedBudgetSiblings` (A's memory entry) and any other 003 test asserting a nested memory entry on a non-`ok` cause; a 006 spec would produce the exact list.
+- **Recommendation.** Approve rewriting the assertions that pin today's nested artifact routing, `AXE_ARTIFACT_DIR`, verbose-only nested memory warnings, and memory saved on nested `ceiling`, as one decision, and let the 006 spec list them exactly for confirmation. They were added in 003 to pin today's behaviour until 006.
+- **What the run did instead.** Parked 006 without writing a spec (the stop rule would apply to the spec's output). To resume: approve the category above, then rerun Factory on this document.
