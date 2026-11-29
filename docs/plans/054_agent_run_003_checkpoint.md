@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — merges the nested engine into `internal/agentrun`, deletes `tool.ExecuteCallAgent`, and changes sub-agent behaviour (response_format, parallel tools) and the call_agent tool-result text (external contract to the parent LLM; concurrency); fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `complete`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -46,10 +46,10 @@
 - T13b: `checked`
 - T14: `checked`
 - T15: `checked`
-- T16: `unchecked`
-- Milestone checkbox: `unchecked`
-- Next safe action: Milestone review and T16 completion gate
-- Last completed phase/task/gate and timestamp: T12-T15, 2026-11-29T22:49:53.421627+00:00
+- T16: `checked`
+- Milestone checkbox: `checked`
+- Next safe action: Push; select milestone 004
+- Last completed phase/task/gate and timestamp: completion, 2026-11-29T22:56:59.475663+00:00
 
 ## Gate evidence
 
@@ -274,8 +274,29 @@ T16 non-gate audit at 4e145d8: R1 grep empty; internal/tool imports no agentrun;
 
 - Next action: Milestone review and T16 completion gate
 
+### completion
+
+- Gate: completion
+- Commands/results:
+Milestone review 339fcd5..83ad725 round 1 (split): production APPROVED WITH NITS; tests APPROVED WITH NITS; records CHANGES REQUESTED -> fixed df9bf03 -> round 2 APPROVED WITH NITS (stray semicolon fixed in this commit). Production/tests nits applied cef7b27 (barrier waiter cannot leak via sync.Once marks; connect-refused MCP row uses closedServerURL; stale step comment); not applied: openProvider thin wrapper, runNested two-value return (005 follow-up), Parent rebuilt per executeToolCalls (trivial), deadline/no-deadline test naming (characterisation limits). Gates: gate-test-83ad72596f44-20261129T224955Z exit 0 (covers T14/T15); completion gate at cef7b27: factory-sync --wip exit 0 (ahead 114, behind 0); gate-test-cef7b27a0886-20261129T225455Z go test -race ./... exit 0; golangci-lint run 0 issues; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 339fcd5 0 findings. T16 mechanical audit at 4e145d8 (R1 grep empty, import graph, comm, zero-diffs, full apidiff empty) - later commits are comments, tests and docs. Git status clean. This commit changes docs/plans only. Cap snapshot: planning failing rounds 2/3; milestone review round 1 failing (records), round 2 passing.
+- HEAD commit SHA: `cef7b27a08865e2f0a787805b6e486d3c927a2ea`
+- Relevant work: `committed` — stash ref `61cce3a316fa511201717cabe9ad150ef4a9fd40` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_003_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Push; select milestone 004
+
 ## Limitations & blockers
 
 - Limitations: P3 (negative --max-tokens panic, kept by D-AG8) and P4 (nested skill-path text) parked. Follow-ups for 004 from the T12-T13b design review: nested parallel tool calls now multiply concurrency at every depth (unbounded goroutines and concurrent provider requests), and sibling runs check the shared budget before adding tokens, so overshoot grows with depth; concurrent verbose stderr writes race with a non-thread-safe Options.Stderr (pre-existing at the top level). spec-lint stale-citation drift on spec/checklist is expected (citations valid at base 339fcd5).
 - Blockers: none.
-- Next action: Milestone review and T16 completion gate
+- Next action: Push; select milestone 004

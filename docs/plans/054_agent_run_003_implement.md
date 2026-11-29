@@ -486,7 +486,7 @@ T12 → T13a → T13b, in sequence (all edit `nested.go`). Each lands one behavi
 
 ### Final — Integrated audit and milestone gates (R1, R8, R10, R11, R12)
 
-- [ ] T16: mechanical audit and gates — **R1, R2, R8, R10, R11, R12**. Budget: 30 min
+- [x] T16: mechanical audit and gates — **R1, R2, R8, R10, R11, R12**. Budget: 30 min
   - R1:
     - `go build ./...` passes;
     - `go list -deps ./internal/tool | grep -c internal/agentrun` prints `0`. That is the import-graph check: `internal/tool` does not import `internal/agentrun`;

@@ -445,7 +445,7 @@ No UI. The user-visible surfaces are:
     - Moved tests drive `agentrun` with scripted fake providers through the 001 constructor seam.
     - No user-visible behaviour change. `call_agent` still uses the old engine.
   - **Acceptance.** No existing assertion changes, and `make apidiff` is clean.
-- [ ] 003: `call_agent` runs inside `agentrun`, with one engine
+- [x] 003: `call_agent` runs inside `agentrun`, with one engine
   - needs: 002
   - **Outcome.**
     - Nested Runs recurse through `agentrun`.
