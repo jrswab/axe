@@ -2,8 +2,10 @@ package agentrun
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jrswab/axe/internal/provider"
 )
@@ -23,6 +25,13 @@ func TestRun_ConcurrentRunsUseOwnProviders(t *testing.T) {
 	for i, n := range names {
 		provs[i] = newScriptedProvider(&provider.Response{Content: "reply-" + n, StopReason: "end_turn"})
 	}
+	// Each run's constructor waits until both runs have reached it, so the
+	// two runs really overlap.
+	var arrived sync.WaitGroup
+	arrived.Add(len(names))
+	both := make(chan struct{})
+	go func() { arrived.Wait(); close(both) }()
+	overlapped := make([]bool, len(names))
 	var wg sync.WaitGroup
 	for i, n := range names {
 		wg.Add(1)
@@ -32,14 +41,26 @@ func TestRun_ConcurrentRunsUseOwnProviders(t *testing.T) {
 			outcomes[i] = Run(context.Background(), Spec{
 				AgentName:    "test-agent",
 				Prompt:       "prompt-" + n,
+				Stdin:        strings.NewReader(""),
 				StreamWriter: stdout,
 				Stderr:       stderr,
-				Construct:    constructing(provs[i]),
+				Construct: func(provider.Resolved) (provider.Provider, error) {
+					arrived.Done()
+					select {
+					case <-both:
+						overlapped[i] = true
+					case <-time.After(10 * time.Second):
+					}
+					return provs[i], nil
+				},
 			})
 		}(i, n)
 	}
 	wg.Wait()
 	for i, n := range names {
+		if !overlapped[i] {
+			t.Errorf("%s: run did not overlap the other run", n)
+		}
 		if outcomes[i].Cause != CauseOK {
 			t.Fatalf("%s: Cause = %q, want ok (err %v)", n, outcomes[i].Cause, outcomes[i].Err)
 		}

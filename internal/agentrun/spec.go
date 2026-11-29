@@ -78,8 +78,12 @@ type Failure struct {
 }
 
 // Error returns Msg, followed by the wrapped error's text when there is one.
+// A provider-call failure has no Msg, so its text is the wrapped error's alone.
 func (f *Failure) Error() string {
 	if f.Err != nil {
+		if f.Msg == "" {
+			return f.Err.Error()
+		}
 		return f.Msg + ": " + f.Err.Error()
 	}
 	return f.Msg
