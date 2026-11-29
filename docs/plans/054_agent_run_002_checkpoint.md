@@ -18,13 +18,39 @@
 ## State
 
 - Lane: `full` — moves the main execution engine into a new package (`internal/agentrun`) behind the public `runner.Run` contract (external contract, concurrency); fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `implement`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `unchecked`
+- T2: `unchecked`
+- T3: `unchecked`
+- T4: `unchecked`
+- T5: `unchecked`
+- T6: `unchecked`
+- T6a: `unchecked`
+- T6b: `unchecked`
+- T7: `unchecked`
+- T7a: `unchecked`
+- T7b: `unchecked`
+- T8: `unchecked`
+- T8a: `unchecked`
+- T8b: `unchecked`
+- T9: `unchecked`
+- T10: `unchecked`
+- T10a: `unchecked`
+- T10b: `unchecked`
+- T11: `unchecked`
+- T12: `unchecked`
+- T13: `unchecked`
+- T14: `unchecked`
+- T15: `unchecked`
+- T16: `unchecked`
+- T17: `unchecked`
+- T18: `unchecked`
+- T19: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write 002 implementation checklist
-- Last completed phase/task/gate and timestamp: planning review r2, 2026-11-29T17:30:37.143250+00:00
+- Next safe action: Planning review of 002 checklist
+- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-29T17:50:56.504081+00:00
 
 ## Gate evidence
 
@@ -108,8 +134,29 @@ Planning review round 2 (spec, f1e17dc): APPROVED WITH NITS. All 11 round-1 find
 
 - Next action: Write 002 implementation checklist
 
+### checklist draft
+
+- Gate: checklist draft
+- Commands/results:
+Checklist written (T1-T19, 27 boxes) at fcac002. spec-lint exit 0 on spec and checklist. Decision D-AG2: exception lint repair; scope pkg/runner/stream_test.go errStream helper (no assertion) leaves pkg/runner in T12 because its only caller moves and golangci-lint fails on unused; eligibility local/reversible/in scope/no assertion change/no gate bypassed; report pending. Decision D-AG3: spec D11 extended so the agentrun copy of TestRun_CacheUsageBoundaries builds the real Anthropic provider via Spec.Construct against the same mock; keeps every fixture and assertion verbatim; report pending. Planning review round 1 of checklist in flight (shared failing rounds so far 1).
+- HEAD commit SHA: `fcac002ea4308374dd34418281200324ece627d4`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Planning review of 002 checklist
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Write 002 implementation checklist
+- Next action: Planning review of 002 checklist
