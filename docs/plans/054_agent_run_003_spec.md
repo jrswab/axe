@@ -377,7 +377,7 @@ The nested result for each case below is byte-identical to today, `IsError` incl
   ```
 
 - `git diff 339fcd5 -- cmd` prints nothing.
-- `git diff 339fcd5 -- pkg/runner` changes only `pkg/runner/max_turns_option_test.go` (R7) and `pkg/runner/bedrock_parity_test.go` (imports and the `parityNested` body).
+- `git diff 339fcd5 -- pkg/runner` changes only `pkg/runner/max_turns_option_test.go` (R7) and `pkg/runner/bedrock_parity_test.go` (imports and the `parityNested` body), and adds one new test file for the D-AG8 characterisation test (`pkg/runner/negative_max_tokens_test.go`; decision D-AG11: an added test changes no existing assertion).
 - In `internal/tool/tool_test.go`, `git diff 339fcd5` shows only the removal of whole moved functions and of imports and helpers they alone used, plus two comment-only edits (orchestrator decision) so the R1 grep stays strict: the section comment at `internal/tool/tool_test.go:130` and the doc comment of `TestEffectiveAllowedHosts` at `internal/tool/tool_test.go:1195` stop naming the deleted function. No code or assertion line of `TestEffectiveAllowedHosts` changes.
 - The milestone checkpoint records an assertion ledger: for each moved function, where each original assertion now lives, and the one R7 change.
 

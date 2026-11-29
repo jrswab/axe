@@ -18,13 +18,38 @@
 ## State
 
 - Lane: `full` — merges the nested engine into `internal/agentrun`, deletes `tool.ExecuteCallAgent`, and changes sub-agent behaviour (response_format, parallel tools) and the call_agent tool-result text (external contract to the parent LLM; concurrency); fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `implement`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `unchecked`
+- T2: `unchecked`
+- T3: `unchecked`
+- T4: `unchecked`
+- T5: `unchecked`
+- T6: `unchecked`
+- T7: `unchecked`
+- T7a: `unchecked`
+- T7b: `unchecked`
+- T7c: `unchecked`
+- T8: `unchecked`
+- T8a: `unchecked`
+- T8b: `unchecked`
+- T8c: `unchecked`
+- T9: `unchecked`
+- T10: `unchecked`
+- T11: `unchecked`
+- T11a: `unchecked`
+- T11b: `unchecked`
+- T12: `unchecked`
+- T13: `unchecked`
+- T13a: `unchecked`
+- T13b: `unchecked`
+- T14: `unchecked`
+- T15: `unchecked`
+- T16: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write 003 implementation checklist
-- Last completed phase/task/gate and timestamp: planning review r2, 2026-11-29T21:19:14.738297+00:00
+- Next safe action: Planning review of 003 checklist
+- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-29T21:42:15.176939+00:00
 
 ## Gate evidence
 
@@ -108,8 +133,30 @@ Planning review round 2 (spec, c05b16c): APPROVED WITH NITS; all round-1 finding
 
 - Next action: Write 003 implementation checklist
 
+### checklist draft
+
+- Gate: checklist draft
+- Commands/results:
+Checklist written (T1-T16, 21 leaves). spec-lint exit 0 on spec and checklist. Decision D-AG11: checklist blocker B1 resolved - T9 adds new file pkg/runner/negative_max_tokens_test.go for the D-AG8 characterisation test; spec R8 pkg/runner diff rule amended (addition only, no assertion change); report pending. Planning review round 1 of checklist in flight (shared failing rounds so far 1).
+- HEAD commit SHA: `23a775f0f48bea3c21647bf1c59f2715f077143d`
+- Relevant work: `uncommitted` — stash ref `5f3923965bea5e67135add51aca60d1b5de826fe` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+A  docs/plans/054_agent_run_003_implement.md
+ M docs/plans/054_agent_run_003_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Planning review of 003 checklist
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Write 003 implementation checklist
+- Next action: Planning review of 003 checklist
