@@ -14,17 +14,6 @@ func validateMessages(msgs []Message) error {
 	return nil
 }
 
-// firstUserMessageContent returns the Content of the first user message
-// in the slice, or empty string if none exists.
-func firstUserMessageContent(msgs []Message) string {
-	for _, m := range msgs {
-		if m.Role == "user" {
-			return m.Content
-		}
-	}
-	return ""
-}
-
 // fromProviderMessages converts a slice of provider messages to runner messages.
 func fromProviderMessages(msgs []provider.Message) []Message {
 	out := make([]Message, len(msgs))

@@ -39,6 +39,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 	defer cancel()
 
 	// Resolve credentials and create the retry-wrapped provider.
+	// @anchor:provider:configuration Open the Main Run's provider from its model, overrides and [retry], mapping setup errors to Outcome causes.
 	prov, _, err := provider.Open(provider.Setup{
 		Model:     cfg.Model,
 		Settings:  p.globalCfg,

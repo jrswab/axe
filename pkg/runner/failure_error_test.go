@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/jrswab/axe/internal/agentrun"
+	"github.com/jrswab/axe/internal/provider"
 )
 
 func TestFailureError_Causes(t *testing.T) {
@@ -49,6 +50,39 @@ func TestFailureError_Causes(t *testing.T) {
 			}
 			if got, want := err.Error(), "step failed: inner failure"; got != want {
 				t.Errorf("Error() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestFailureError_ProviderCall checks that a provider-call failure goes
+// through mapProviderError (D4), not the Msg/Err mapping.
+func TestFailureError_ProviderCall(t *testing.T) {
+	provErr := &provider.ProviderError{Category: provider.ErrCategoryServer, Message: "boom"}
+	plain := errors.New("connection reset")
+	tests := []struct {
+		name    string
+		err     error
+		wantMsg string
+	}{
+		{name: "provider error", err: provErr, wantMsg: "provider server error: retry with backoff (boom)"},
+		{name: "other error", err: plain, wantMsg: "provider call failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := failureError(&agentrun.Failure{Cause: agentrun.CauseRuntime, Err: tt.err, ProviderCall: true})
+			if !IsRuntimeError(err) {
+				t.Fatalf("failureError() = %T, want *RuntimeError", err)
+			}
+			re := err.(*RuntimeError)
+			if re.Msg != tt.wantMsg {
+				t.Errorf("Msg = %q, want %q", re.Msg, tt.wantMsg)
+			}
+			if !errors.Is(err, tt.err) {
+				t.Errorf("errors.Is(failureError(), err) = false, want true")
+			}
+			if want := mapProviderError(tt.err).Error(); err.Error() != want {
+				t.Errorf("Error() = %q, want mapProviderError text %q", err.Error(), want)
 			}
 		})
 	}
