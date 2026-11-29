@@ -2,13 +2,22 @@ package agentrun
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"strings"
+	"time"
 
+	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/mcpclient"
+	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/resolve"
 	"github.com/jrswab/axe/internal/tool"
+	"github.com/jrswab/axe/internal/xdg"
 )
 
 // Parent is the input a Nested Run inherits from the run that calls it.
@@ -37,21 +46,410 @@ type Parent struct {
 // result's Content with IsError set.
 //
 // @anchor:agentrun:entry Run one call_agent tool call as a Nested Run and return its tool result to the parent.
-func CallAgent(ctx context.Context, call provider.ToolCall, parent Parent) provider.ToolResult {
-	return tool.ExecuteCallAgent(ctx, call, tool.ExecuteOptions{
-		AllowedAgents:        parent.AllowedAgents,
-		Depth:                parent.Depth,
-		MaxDepth:             parent.MaxDepth,
-		Timeout:              parent.Timeout,
-		GlobalConfig:         parent.GlobalConfig,
-		Verbose:              parent.Verbose,
-		Stderr:               parent.Stderr,
-		BudgetTracker:        parent.BudgetTracker,
-		AgentsDir:            parent.AgentsDir,
-		AgentsBase:           parent.AgentsBase,
-		AllowedHosts:         parent.AllowedHosts,
-		ArtifactDir:          parent.ArtifactDir,
-		ArtifactTracker:      parent.ArtifactTracker,
-		DefaultArtifactWrite: parent.DefaultArtifactWrite,
+func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provider.ToolResult {
+	// Step 1: Extract arguments
+	agentName := call.Arguments["agent"]
+	task := call.Arguments["task"]
+	taskContext := call.Arguments["context"]
+
+	// Step 2: Validate agent name
+	if agentName == "" {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: `call_agent error: "agent" argument is required`,
+			IsError: true,
+		}
+	}
+
+	// Step 3: Validate task
+	if task == "" {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: `call_agent error: "task" argument is required`,
+			IsError: true,
+		}
+	}
+
+	// Step 4: Validate agent is allowed
+	allowed := false
+	for _, a := range opts.AllowedAgents {
+		if a == agentName {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("call_agent error: agent %q is not in this agent's sub_agents list", agentName),
+			IsError: true,
+		}
+	}
+
+	// Step 5: Check depth limit
+	if opts.Depth >= opts.MaxDepth {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", opts.MaxDepth),
+			IsError: true,
+		}
+	}
+
+	// Verbose: log before sub-agent call
+	if opts.Verbose && opts.Stderr != nil {
+		taskPreview := task
+		if len(taskPreview) > 80 {
+			taskPreview = taskPreview[:80] + "..."
+		}
+		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Calling %q (depth %d) with task: %s\n", agentName, opts.Depth+1, taskPreview)
+	}
+
+	start := time.Now()
+
+	// Step 6: Load sub-agent config using parent's agents resolution context
+	searchDirs := agent.BuildSearchDirs(opts.AgentsDir, opts.AgentsBase)
+	cfg, err := agent.Load(agentName, searchDirs)
+	if err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to load agent %q: %s", agentName, err), opts)
+	}
+
+	// Step 7: Validate the sub-agent's model early to keep today's check order
+	// and wording; provider.Open parses it again below.
+	if _, _, err := provider.ParseModel(cfg.Model); err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("invalid model for agent %q: %s", agentName, err), opts)
+	}
+
+	effectiveAllowedHosts := tool.EffectiveAllowedHosts(cfg.AllowedHosts, opts.AllowedHosts)
+
+	// Step 8: Resolve sub-agent's working directory, files, skill, system prompt
+	workdir, err := resolve.Workdir("", cfg.Workdir)
+	if err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to resolve workdir for agent %q: %s", agentName, err), opts)
+	}
+
+	files, err := resolve.Files(cfg.Files, workdir)
+	if err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to resolve files for agent %q: %s", agentName, err), opts)
+	}
+
+	configDir, err := xdg.GetConfigDir()
+	if err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to get config dir: %s", err), opts)
+	}
+
+	skillContent, err := resolve.Skill(cfg.Skill, configDir)
+	if err != nil {
+		return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to load skill for agent %q: %s", agentName, err), opts)
+	}
+
+	systemPrompt := resolve.BuildSystemPrompt(cfg.SystemPrompt, skillContent, files)
+
+	// Step 8b: Memory — load entries into system prompt
+	if cfg.Memory.Enabled {
+		memPath, memErr := memory.FilePath(agentName, cfg.Memory.Path)
+		if memErr != nil {
+			if opts.Verbose && opts.Stderr != nil {
+				_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: failed to load memory for %q: %v\n", agentName, memErr)
+			}
+		} else {
+			entries, memErr := memory.LoadEntries(memPath, cfg.Memory.LastN)
+			if memErr != nil {
+				if opts.Verbose && opts.Stderr != nil {
+					_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: failed to load memory for %q: %v\n", agentName, memErr)
+				}
+			} else if entries != "" {
+				systemPrompt += "\n\n---\n\n## Memory\n\n" + entries
+			}
+
+			memCount, memErr := memory.CountEntries(memPath)
+			if memErr != nil {
+				if opts.Verbose && opts.Stderr != nil {
+					_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: failed to count memory entries for %q: %v\n", agentName, memErr)
+				}
+			} else if cfg.Memory.MaxEntries > 0 && memCount >= cfg.Memory.MaxEntries {
+				if opts.Verbose && opts.Stderr != nil {
+					_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: agent %q memory has %d entries (max_entries: %d). Run 'axe gc %s' to trim.\n", agentName, memCount, cfg.Memory.MaxEntries, agentName)
+				}
+			}
+		}
+	}
+
+	// Step 9: Default a nil GlobalConfig. A typed nil inside the Settings
+	// interface would bypass Open's nil-Settings handling.
+	globalCfg := opts.GlobalConfig
+	if globalCfg == nil {
+		globalCfg = &config.GlobalConfig{}
+	}
+
+	// Step 10: Create provider
+	// @anchor:provider:configuration Open each Nested Run's provider from its own model and [retry] with path-free setup errors.
+	prov, modelName, err := provider.Open(provider.Setup{
+		Model:    cfg.Model,
+		Settings: globalCfg,
+		Retry:    cfg.Retry.ProviderRetry(opts.Verbose, opts.Stderr),
 	})
+	if err != nil {
+		var ce *provider.SetupConstructError
+		if errors.As(err, &ce) {
+			return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to create provider for agent %q: %s", agentName, ce.SafeMessage()), opts)
+		}
+		return nestedErrorResult(call.ID, agentName, err.Error(), opts)
+	}
+
+	// Step 11: Build user message
+	var userMessage string
+	if strings.TrimSpace(taskContext) != "" {
+		userMessage = fmt.Sprintf("Task: %s\n\nContext:\n%s", task, taskContext)
+	} else {
+		userMessage = fmt.Sprintf("Task: %s", task)
+	}
+
+	// Step 12: Build request
+	// @anchor:provider:policy Resolve each Nested Run's own cache choice, defaulting to enabled.
+	cacheEnabled := true
+	if cfg.Params.CacheEnabled != nil {
+		cacheEnabled = *cfg.Params.CacheEnabled
+	}
+
+	req := &provider.Request{
+		Model:           modelName,
+		System:          systemPrompt,
+		Messages:        []provider.Message{{Role: "user", Content: userMessage}},
+		Temperature:     cfg.Params.Temperature,
+		TemperatureSet:  cfg.Params.TemperatureSet,
+		MaxTokens:       cfg.Params.MaxTokens,
+		ReasoningEffort: cfg.Params.ReasoningEffort,
+		CacheConfig:     cacheEnabled,
+	}
+
+	// Inject tools if sub-agent has sub_agents and depth allows
+	newDepth := opts.Depth + 1
+	if len(cfg.SubAgents) > 0 && newDepth < opts.MaxDepth {
+		req.Tools = []provider.Tool{tool.CallAgentTool(cfg.SubAgents)}
+	}
+
+	// Resolve configured tools for the sub-agent
+	registry := tool.NewRegistry()
+	tool.RegisterAll(registry)
+	if len(cfg.Tools) > 0 {
+		resolvedTools, resolveErr := registry.Resolve(cfg.Tools)
+		if resolveErr != nil {
+			return provider.ToolResult{
+				CallID:  call.ID,
+				Content: fmt.Sprintf("failed to resolve tools for agent %q: %s", agentName, resolveErr),
+				IsError: true,
+			}
+		}
+		req.Tools = append(req.Tools, resolvedTools...)
+	}
+
+	var mcpRouter *mcpclient.Router
+	if len(cfg.MCPServers) > 0 {
+		mcpRouter = mcpclient.NewRouter()
+		defer func() { _ = mcpRouter.Close() }()
+
+		builtinNames := make(map[string]bool, len(req.Tools)+1)
+		for _, t := range req.Tools {
+			builtinNames[t.Name] = true
+		}
+		if len(cfg.SubAgents) > 0 && newDepth < opts.MaxDepth {
+			builtinNames[tool.CallAgentToolName] = true
+		}
+
+		for _, serverCfg := range cfg.MCPServers {
+			client, connErr := mcpclient.Connect(ctx, serverCfg)
+			if connErr != nil {
+				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to connect MCP server %q: %s", serverCfg.Name, connErr), opts)
+			}
+
+			tools, listErr := client.ListTools(ctx)
+			if listErr != nil {
+				_ = client.Close()
+				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to list MCP tools from %q: %s", serverCfg.Name, listErr), opts)
+			}
+
+			filtered, registerErr := mcpRouter.Register(client, tools, builtinNames)
+			if registerErr != nil {
+				_ = client.Close()
+				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to register MCP tools from %q: %s", serverCfg.Name, registerErr), opts)
+			}
+			req.Tools = append(req.Tools, filtered...)
+		}
+	}
+
+	// Step 13: Create timeout context
+	var callCtx context.Context
+	var cancel context.CancelFunc
+	if opts.Timeout > 0 {
+		callCtx, cancel = context.WithTimeout(ctx, time.Duration(opts.Timeout)*time.Second)
+	} else {
+		callCtx, cancel = context.WithCancel(ctx)
+	}
+	defer cancel()
+
+	// Step 14: Run conversation loop (or single-shot if no tools)
+	runOpts := opts
+	runOpts.AllowedHosts = effectiveAllowedHosts
+	resp, err := nestedConversationLoop(callCtx, prov, req, cfg, registry, newDepth, runOpts, mcpRouter, workdir)
+	if err != nil {
+		durationMs := time.Since(start).Milliseconds()
+		if opts.Verbose && opts.Stderr != nil {
+			_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, err)
+		}
+		_ = durationMs
+		return nestedErrorResult(call.ID, agentName, err.Error(), opts)
+	}
+
+	// Step 14b: Memory — append entry after successful response
+	if cfg.Memory.Enabled {
+		appendPath, appendErr := memory.FilePath(agentName, cfg.Memory.Path)
+		if appendErr != nil {
+			if opts.Verbose && opts.Stderr != nil {
+				_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: failed to save memory for %q: %v\n", agentName, appendErr)
+			}
+		} else {
+			if appendErr = memory.AppendEntry(appendPath, userMessage, resp.Content); appendErr != nil {
+				if opts.Verbose && opts.Stderr != nil {
+					_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Warning: failed to save memory for %q: %v\n", agentName, appendErr)
+				}
+			}
+		}
+	}
+
+	// Step 15: Return result
+	durationMs := time.Since(start).Milliseconds()
+	if opts.Verbose && opts.Stderr != nil {
+		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q completed in %dms (%d chars returned)\n", agentName, durationMs, len(resp.Content))
+	}
+
+	return provider.ToolResult{
+		CallID:  call.ID,
+		Content: resp.Content,
+		IsError: false,
+	}
+}
+
+// nestedConversationLoop runs the multi-turn conversation loop for a sub-agent.
+// If the sub-agent has no tools, this is a single-shot call.
+func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *provider.Request, cfg *agent.AgentConfig, registry *tool.Registry, depth int, opts Parent, mcpRouter *mcpclient.Router, toolWorkdir string) (*provider.Response, error) {
+	maxConversationTurns := cfg.MaxTurns
+	if maxConversationTurns == 0 {
+		maxConversationTurns = defaultMaxConversationTurns
+	}
+
+	var lastResp *provider.Response
+	for turn := 0; turn < maxConversationTurns; turn++ {
+		// Check budget before making LLM call
+		if opts.BudgetTracker != nil && opts.BudgetTracker.Exceeded() {
+			if lastResp != nil {
+				return lastResp, nil
+			}
+			return nil, fmt.Errorf("budget exceeded before first LLM call")
+		}
+
+		resp, err := prov.Send(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+
+		// Track token usage in budget
+		if opts.BudgetTracker != nil {
+			opts.BudgetTracker.Add(resp.InputTokens, resp.OutputTokens)
+		}
+		lastResp = resp
+
+		// No tool calls: we're done
+		if len(resp.ToolCalls) == 0 {
+			return resp, nil
+		}
+
+		// If no tools were sent, treat as done even if response has tool calls
+		if len(req.Tools) == 0 {
+			return resp, nil
+		}
+
+		// Stop before executing tools if budget is exceeded
+		if opts.BudgetTracker != nil && opts.BudgetTracker.Exceeded() {
+			return resp, nil
+		}
+
+		// Append assistant message with tool calls
+		assistantMsg := provider.Message{
+			Role:      "assistant",
+			Content:   resp.Content,
+			ToolCalls: resp.ToolCalls,
+		}
+		req.Messages = append(req.Messages, assistantMsg)
+
+		// Execute tool calls and collect results
+		results := make([]provider.ToolResult, len(resp.ToolCalls))
+		for i, tc := range resp.ToolCalls {
+			if mcpRouter != nil && mcpRouter.Has(tc.Name) {
+				results[i] = dispatchNestedToolCall(ctx, tc, registry, opts, mcpRouter, toolWorkdir)
+			} else if tc.Name == tool.CallAgentToolName {
+				subOpts := Parent{
+					AllowedAgents: cfg.SubAgents,
+					Depth:         depth,
+					MaxDepth:      opts.MaxDepth,
+					Timeout:       opts.Timeout,
+					GlobalConfig:  opts.GlobalConfig,
+					Verbose:       opts.Verbose,
+					Stderr:        opts.Stderr,
+					BudgetTracker: opts.BudgetTracker,
+					AgentsDir:     opts.AgentsDir,
+					AgentsBase:    toolWorkdir, // sub-agent's workdir becomes the new base
+					AllowedHosts:  opts.AllowedHosts,
+				}
+				results[i] = CallAgent(ctx, tc, subOpts)
+			} else {
+				results[i] = dispatchNestedToolCall(ctx, tc, registry, opts, mcpRouter, toolWorkdir)
+			}
+		}
+
+		// Append tool result message
+		toolMsg := provider.Message{
+			Role:        "tool",
+			ToolResults: results,
+		}
+		req.Messages = append(req.Messages, toolMsg)
+	}
+
+	return nil, fmt.Errorf("sub-agent exceeded maximum conversation turns (%d)", maxConversationTurns)
+}
+
+func dispatchNestedToolCall(ctx context.Context, tc provider.ToolCall, registry *tool.Registry, opts Parent, mcpRouter *mcpclient.Router, toolWorkdir string) provider.ToolResult {
+	if mcpRouter != nil && mcpRouter.Has(tc.Name) {
+		result, err := mcpRouter.Dispatch(ctx, tc)
+		if err != nil {
+			return provider.ToolResult{CallID: tc.ID, Content: err.Error(), IsError: true}
+		}
+		return result
+	}
+
+	execCtx := tool.ExecContext{
+		Workdir:              toolWorkdir,
+		Stderr:               opts.Stderr,
+		Verbose:              opts.Verbose,
+		AllowedHosts:         opts.AllowedHosts,
+		ArtifactDir:          opts.ArtifactDir,
+		ArtifactTracker:      opts.ArtifactTracker,
+		DefaultArtifactWrite: opts.DefaultArtifactWrite,
+	}
+	result, dispatchErr := registry.Dispatch(ctx, tc, execCtx)
+	if dispatchErr != nil {
+		return provider.ToolResult{CallID: tc.ID, Content: dispatchErr.Error(), IsError: true}
+	}
+	return result
+}
+
+// nestedErrorResult creates an error ToolResult for a sub-agent failure.
+func nestedErrorResult(callID, agentName, errMsg string, opts Parent) provider.ToolResult {
+	if opts.Verbose && opts.Stderr != nil {
+		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, errMsg)
+	}
+	return provider.ToolResult{
+		CallID:  callID,
+		Content: fmt.Sprintf("Error: sub-agent %q failed - %s. You may retry or proceed without this result.", agentName, errMsg),
+		IsError: true,
+	}
 }
