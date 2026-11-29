@@ -2,6 +2,7 @@ package provider_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/jrswab/axe/internal/config"
@@ -89,6 +90,97 @@ func TestOpen_EnvOverConfigWithGlobalConfig(t *testing.T) {
 			}
 			if v := tt.field(got[0]); v != tt.want {
 				t.Errorf("resolved value = %q, want %q", v, tt.want)
+			}
+		})
+	}
+}
+
+// TestOpen_NilGlobalConfigResolvesEnvOnly covers a typed-nil *config.GlobalConfig:
+// env values still apply, config lookup is skipped, and nothing panics.
+func TestOpen_NilGlobalConfigResolvesEnvOnly(t *testing.T) {
+	var nilCfg *config.GlobalConfig
+
+	tests := []struct {
+		name  string
+		model string
+		env   map[string]string
+		want  provider.Resolved
+	}{
+		{name: "key provider env only", model: "anthropic/m", env: map[string]string{"ANTHROPIC_API_KEY": "env-key", "AXE_ANTHROPIC_BASE_URL": "http://env"}, want: provider.Resolved{Name: "anthropic", APIKey: "env-key", BaseURL: "http://env"}},
+		{name: "keyless provider nothing set", model: "ollama/m", want: provider.Resolved{Name: "ollama"}},
+		{name: "region provider env only", model: "bedrock/m", env: map[string]string{"AXE_BEDROCK_REGION": "us-west-1"}, want: provider.Resolved{Name: "bedrock", Region: "us-west-1"}},
+		{name: "openrouter attribution env only", model: "openrouter/m", env: map[string]string{"OPENROUTER_API_KEY": "k", "AXE_OPENROUTER_REFERER": "https://env", "AXE_OPENROUTER_TITLE": "T", "AXE_OPENROUTER_CATEGORIES": "c"}, want: provider.Resolved{Name: "openrouter", APIKey: "k", Referer: "https://env", Title: "T", Categories: "c"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, k := range openConfigEnvVars {
+				t.Setenv(k, "")
+			}
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			var got []provider.Resolved
+			seam := func(r provider.Resolved) (provider.Provider, error) {
+				got = append(got, r)
+				return openConfigStub{}, nil
+			}
+
+			if _, _, err := provider.Open(provider.Setup{Model: tt.model, Settings: nilCfg, Construct: seam}); err != nil {
+				t.Fatalf("Open(%q) error = %v, want nil", tt.model, err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("seam called %d times, want 1", len(got))
+			}
+			if got[0] != tt.want {
+				t.Errorf("resolved = %+v, want %+v", got[0], tt.want)
+			}
+		})
+	}
+
+	t.Run("missing key reports config error", func(t *testing.T) {
+		for _, k := range openConfigEnvVars {
+			t.Setenv(k, "")
+		}
+		_, _, err := provider.Open(provider.Setup{Model: "anthropic/m", Settings: nilCfg})
+		var cfgErr *provider.SetupConfigError
+		if !errors.As(err, &cfgErr) {
+			t.Fatalf("Open error = %v, want *SetupConfigError", err)
+		}
+	})
+}
+
+// TestGlobalConfig_NilReceiverResolvers calls each Resolve* method on a nil
+// *config.GlobalConfig: env applies and an unset env gives "".
+func TestGlobalConfig_NilReceiverResolvers(t *testing.T) {
+	var c *config.GlobalConfig
+	tests := []struct {
+		name    string
+		resolve func(string) string
+		envVar  string
+	}{
+		{name: "ResolveAPIKey", resolve: c.ResolveAPIKey, envVar: "OPENROUTER_API_KEY"},
+		{name: "ResolveBaseURL", resolve: c.ResolveBaseURL, envVar: "AXE_OPENROUTER_BASE_URL"},
+		{name: "ResolveRegion", resolve: c.ResolveRegion, envVar: "AXE_OPENROUTER_REGION"},
+		{name: "ResolveReferer", resolve: c.ResolveReferer, envVar: "AXE_OPENROUTER_REFERER"},
+		{name: "ResolveTitle", resolve: c.ResolveTitle, envVar: "AXE_OPENROUTER_TITLE"},
+		{name: "ResolveCategories", resolve: c.ResolveCategories, envVar: "AXE_OPENROUTER_CATEGORIES"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" unset", func(t *testing.T) {
+			for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", tt.envVar} {
+				t.Setenv(k, "")
+			}
+			if got := tt.resolve("openrouter"); got != "" {
+				t.Errorf("%s = %q, want empty", tt.name, got)
+			}
+		})
+		t.Run(tt.name+" env set", func(t *testing.T) {
+			for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION"} {
+				t.Setenv(k, "")
+			}
+			t.Setenv(tt.envVar, "from-env")
+			if got := tt.resolve("openrouter"); got != "from-env" {
+				t.Errorf("%s = %q, want %q", tt.name, got, "from-env")
 			}
 		})
 	}

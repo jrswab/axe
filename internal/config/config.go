@@ -66,6 +66,16 @@ func APIKeyEnvVar(providerName string) string {
 	return provider.APIKeyEnvVar(providerName)
 }
 
+// entry returns the config entry for providerName. A nil receiver has no
+// entries, so every Resolve* method still applies env values without panicking.
+func (c *GlobalConfig) entry(providerName string) (ProviderConfig, bool) {
+	if c == nil {
+		return ProviderConfig{}, false
+	}
+	pc, ok := c.Providers[providerName]
+	return pc, ok
+}
+
 // ResolveAPIKey returns the API key for the given provider.
 // Resolution order: env var > config file > empty string.
 func (c *GlobalConfig) ResolveAPIKey(providerName string) string {
@@ -75,10 +85,8 @@ func (c *GlobalConfig) ResolveAPIKey(providerName string) string {
 		return v
 	}
 
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.APIKey
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.APIKey
 	}
 
 	return ""
@@ -93,10 +101,8 @@ func (c *GlobalConfig) ResolveBaseURL(providerName string) string {
 		return v
 	}
 
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.BaseURL
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.BaseURL
 	}
 
 	return ""
@@ -120,10 +126,8 @@ func (c *GlobalConfig) ResolveRegion(providerName string) string {
 	}
 
 	// Check config file
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Region
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Region
 	}
 
 	return ""
@@ -136,10 +140,8 @@ func (c *GlobalConfig) ResolveReferer(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Referer
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Referer
 	}
 	return ""
 }
@@ -151,10 +153,8 @@ func (c *GlobalConfig) ResolveTitle(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Title
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Title
 	}
 	return ""
 }
@@ -166,10 +166,8 @@ func (c *GlobalConfig) ResolveCategories(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Categories
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Categories
 	}
 	return ""
 }
