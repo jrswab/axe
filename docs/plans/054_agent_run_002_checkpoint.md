@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — moves the main execution engine into a new package (`internal/agentrun`) behind the public `runner.Run` contract (external contract, concurrency); fast-lane conditions fail.
-- Current phase: `setup`
+- Current phase: `spec`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- none
+none
 - Milestone checkbox: `unchecked`
-- Next safe action: Write the 002 spec.
-- Last completed phase/task/gate and timestamp: setup, 2026-11-29T17:10:47Z
+- Next safe action: Planning review round 1 of 002 spec
+- Last completed phase/task/gate and timestamp: spec draft, 2026-11-29T17:23:19.250031+00:00
 
 ## Gate evidence
 
@@ -44,8 +44,29 @@ Code review: none; combined outcome `not applicable`; round-four eligibility `no
 - 002 `needs: 001`; 001 is checked. Preflight from this run's B001 still applies (same session, same worktree).
 - HEAD `6baadba117f8bf754042e25cab86192910d5f079`; `git status --porcelain` empty.
 
+### spec draft
+
+- Gate: spec draft
+- Commands/results:
+Spec written by spec agent. spec-lint --root . docs/plans/054_agent_run_002_spec.md exit 0 (86 citations, 0 findings). Decisions D1-D10 in spec; blockers none. Planning review round 1 in flight.
+- HEAD commit SHA: `58e2e3b8d68e2ea3e53d9a5c46be14fadc5743e9`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Planning review round 1 of 002 spec
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Write the 002 spec.
+- Next action: Planning review round 1 of 002 spec
