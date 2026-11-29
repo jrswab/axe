@@ -48,7 +48,7 @@
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
 - Next safe action: T1
-- Last completed phase/task/gate and timestamp: dispatch X102 outcome, 2026-11-29T12:18:41.880983+00:00
+- Last completed phase/task/gate and timestamp: S1 review round 1 (R101 Standards, R102 Spec, R103 Design), 2026-11-29T12:24:17.055677+00:00
 
 ## Gate evidence
 
@@ -294,6 +294,27 @@ X102 done: T5a ca61968 (RED stub not-implemented TestOpen_*; GREEN config+provid
 
 ```text
  M docs/plans/054_agent_run_001_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: T1
+
+### S1 review round 1 (R101 Standards, R102 Spec, R103 Design)
+
+- Gate: S1 review round 1 (R101 Standards, R102 Spec, R103 Design)
+- Commands/results:
+Gate G101: factory-gate test on 84b664d exit 0 (log /tmp/factory-gate-1001/gate-test-84b664d901b9-20261129T121844Z.log). R101 Standards APPROVED WITH NITS: n1 unexport AuthKind; n2 bedrockSetupGuidance duplicates region branch; n3 New/Open region mapping twice; n4 config.APIKeyEnvVar middle man (kept: spec R1 keeps it). R102 Spec APPROVED WITH NITS: n1 seam test compare full Resolved per row; n2 anchor on bedrockSetupGuidance policy. R103 Design CHANGES REQUESTED: blocking typed-nil *GlobalConfig panics in Open (R3); nits nil provider from constructor, seam field comment. Code review S1 round 1: combined FAIL (Design). Fix X103 in flight: blocking + nits S1 n1,n2,n3(shared helper), Spec n1,n2, Design nits.
+- HEAD commit SHA: `84b664d901b93caa3d0748f193de02ac9f976e20`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
 ```
 
 - Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
