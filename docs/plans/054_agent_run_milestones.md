@@ -437,7 +437,7 @@ No UI. The user-visible surfaces are:
     - The duplicate `parseModel` and `mapProviderError` copies in `cmd/run.go` are deleted.
     - The precedence steps that had no test are now tested.
     - The approved 001 rewrites are applied.
-- [ ] 002: `runner.Run` is a thin adapter over `internal/agentrun`
+- [x] 002: `runner.Run` is a thin adapter over `internal/agentrun`
   - needs: 001
   - **Outcome.**
     - `runner.run()` becomes `agentrun.Run` and `agentrun.Plan`, with `Spec` and `Outcome`.

@@ -501,7 +501,7 @@ Can be drafted alongside S3 after T11.
 
 ### Final — Integrated audit and milestone gates (R10, R11, R13)
 
-- [ ] T19: mechanical audit and gates — **R1, R9, R10, R11, R12, R13**. Budget: 30 min
+- [x] T19: mechanical audit and gates — **R1, R9, R10, R11, R12, R13**. Budget: 30 min
   - Test-name check (R10). This must print nothing:
 
     ```sh

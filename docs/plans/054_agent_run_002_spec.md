@@ -12,7 +12,7 @@ This spec covers milestone 002 of [the milestone record](054_agent_run_milestone
 - No user-visible behaviour change, apart from the D-AG6 documented bug fix (the run no longer writes into spare capacity of the caller's `Options.AgentsDirs`). `call_agent` still uses the old engine.
 - Acceptance: no existing assertion changes, and `make apidiff` is clean.
 
-This is a pure refactor. Every observable result of `runner.Run` and `axe run` is the same before and after: stdout bytes, `--json` fields, returned error types and texts, exit codes, files written (memory, artifacts), requests sent to providers and MCP servers, and stderr lines that tests pin.
+This is a pure refactor. Apart from the D-AG6 documented bug fix, every observable result of `runner.Run` and `axe run` is the same before and after: stdout bytes, `--json` fields, returned error types and texts, exit codes, files written (memory, artifacts), requests sent to providers and MCP servers, and stderr lines that tests pin.
 
 Out of scope (later milestones; preserve today's behaviour at these boundaries):
 

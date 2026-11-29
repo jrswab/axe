@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — moves the main execution engine into a new package (`internal/agentrun`) behind the public `runner.Run` contract (external contract, concurrency); fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `complete`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -47,10 +47,10 @@
 - T16: `checked`
 - T17: `checked`
 - T18: `checked`
-- T19: `unchecked`
-- Milestone checkbox: `unchecked`
-- Next safe action: S3 Spec re-review round 2, then milestone review and T19 completion gate
-- Last completed phase/task/gate and timestamp: S3 T12-T17, S4 T18, 2026-11-29T19:06:33.334544+00:00
+- T19: `checked`
+- Milestone checkbox: `checked`
+- Next safe action: Push; select milestone 003
+- Last completed phase/task/gate and timestamp: completion, 2026-11-29T19:24:45.147912+00:00
 
 ## Gate evidence
 
@@ -277,8 +277,29 @@ S3 commits 8f7c0e2 (T12), 37f2d9c (T13), 0d5788d (T14), 1056cbe (T15), 1a0ddc3 (
 
 - Next action: S3 Spec re-review round 2, then milestone review and T19 completion gate
 
+### completion
+
+- Gate: completion
+- Commands/results:
+Milestone review 6baadba..5da53b0 round 1 (split): production APPROVED WITH NITS; tests APPROVED WITH NITS; records CHANGES REQUESTED -> fixed 1eff5f5 -> round 2 APPROVED WITH NITS (nit: spec :15 wording - fixed in this commit; next-action text refreshed by this write). Production/tests nits applied 39acf46 (concurrency test empty stdin + overlap barrier; Failure.Error without leading ': ' for empty Msg); not applied: Stdout default resolved twice (design nit), len/cap check in TestTools_RunDoesNotMutateOptions (harmless), NilWriters/Timeout live coverage thin (cmd covers timeout). Completion gate at 39acf46: factory-sync --wip exit 0 (ahead 79, behind 0, no change); gate-test-39acf46bea14-20261129T192241Z go test -race ./... exit 0; golangci-lint run 0 issues; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 6baadba 0 findings. Spec comparison: R1-R13 met per milestone review and slice reviews; T19 mechanical checks (comm empty, cmd/internal/tool/Stay zero-diff, full apidiff from 6baadba empty, agentrun imports no pkg/runner, no package var) recorded at 09e7576 and unchanged since (later commits: tests, comments, spec.go Error text, docs). Git status clean. This commit changes docs/plans only (spec wording, checkpoint), which no gate reads except docs-lint (rerun: 0 findings). Cap snapshot: planning failing rounds 2/3; milestone review round 1 failing (records), round 2 passing.
+- HEAD commit SHA: `39acf46bea14eb0612d076f28869490f432a7144`
+- Relevant work: `committed` — stash ref `9009741ab15924b9f9b13a2bc3eccdc2d155dbd6` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_002_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Push; select milestone 003
+
 ## Limitations & blockers
 
 - Limitations: P3 parked (negative `--max-tokens` panics a tool-using run; pre-existing; behaviour change out of 002's scope). spec-lint on the checklist reports stale line citations after the move (citations are valid at base 6baadba).
 - Blockers: none.
-- Next action: S3 Spec re-review round 2, then milestone review and T19 completion gate
+- Next action: Push; select milestone 003
