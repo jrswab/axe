@@ -7,8 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -405,5 +409,224 @@ func TestOutcomeMapping_ArtifactsNilVersusEmpty(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// outcomeMappingHookRun runs one write_file tool-use turn and a final reply
+// with the given hook, and returns the mock and the workdir.
+func outcomeMappingHookRun(t *testing.T, hook ToolHook) (*testutil.MockLLMServer, string) {
+	t.Helper()
+	workdir := t.TempDir()
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("Write file", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "out.txt", "content": "hi"}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t, outcomeMappingAnthropic, "test-agent", outcomeMappingAgent+"tools = [\"write_file\"]\n")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	stdout, stderr := newMockStdoutStderr()
+	if _, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   workdir,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		ToolHook:  hook,
+	}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	return mock, workdir
+}
+
+func TestOutcomeMapping_ToolHookContract(t *testing.T) {
+	const fixed = "tool call denied by host policy"
+	tests := []struct {
+		name        string
+		hook        ToolHook
+		wantContent string
+		wantIsError bool
+		absent      string
+	}{
+		{name: "deny with content", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolDeny, Content: "X denied"}, nil
+		}, wantContent: "X denied", wantIsError: true},
+		{name: "deny empty content", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolDeny}, nil
+		}, wantContent: fixed, wantIsError: true},
+		{name: "stub with content", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolStub, Content: "Y stubbed"}, nil
+		}, wantContent: "Y stubbed", wantIsError: false},
+		{name: "stub empty content", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolStub}, nil
+		}, wantContent: "", wantIsError: false},
+		{name: "hook error", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolAllow}, errors.New("hook error text")
+		}, wantContent: fixed, wantIsError: true, absent: "hook error text"},
+		{name: "hook panic", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			panic("hook panic text")
+		}, wantContent: fixed, wantIsError: true, absent: "hook panic text"},
+		{name: "bogus action", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{Action: ToolAction("bogus"), Content: "Z bogus"}, nil
+		}, wantContent: fixed, wantIsError: true, absent: "Z bogus"},
+		{name: "empty action", hook: func(context.Context, ToolCall) (ToolDecision, error) {
+			return ToolDecision{}, nil
+		}, wantContent: fixed, wantIsError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock, workdir := outcomeMappingHookRun(t, tt.hook)
+			tr := hookTestToolResult(t, mock)
+			if tr.Content != tt.wantContent || tr.IsError != tt.wantIsError {
+				t.Errorf("tool result = %+v, want Content %q, IsError %t", tr, tt.wantContent, tt.wantIsError)
+			}
+			if tt.absent != "" && strings.Contains(mock.Requests[1].Body, tt.absent) {
+				t.Errorf("second request contains %q", tt.absent)
+			}
+			if _, err := os.Stat(filepath.Join(workdir, "out.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("out.txt Stat error = %v, want ErrNotExist", err)
+			}
+		})
+	}
+}
+
+func TestOutcomeMapping_ToolHookMutatesCopy(t *testing.T) {
+	var seen map[string]string
+	mock, workdir := outcomeMappingHookRun(t, func(_ context.Context, call ToolCall) (ToolDecision, error) {
+		seen = maps.Clone(call.Arguments)
+		call.Arguments["path"] = "evil.txt"
+		call.Arguments["content"] = "evil"
+		call.Arguments["extra"] = "added"
+		return ToolDecision{Action: ToolAllow}, nil
+	})
+	if !reflect.DeepEqual(seen, map[string]string{"path": "out.txt", "content": "hi"}) {
+		t.Errorf("hook saw %v, want the model's arguments", seen)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, "out.txt"))
+	if err != nil || string(data) != "hi" {
+		t.Errorf("out.txt = %q, %v, want hi", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "evil.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("evil.txt Stat error = %v, want ErrNotExist", err)
+	}
+	tr := hookTestToolResult(t, mock)
+	if tr.IsError {
+		t.Errorf("tool result = %+v, want IsError false", tr)
+	}
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(mock.Requests[1].Body), &req); err != nil {
+		t.Fatalf("decode second request: %v", err)
+	}
+	var found bool
+	for _, m := range req.Messages {
+		var blocks []struct {
+			Type  string            `json:"type"`
+			Input map[string]string `json:"input"`
+		}
+		if json.Unmarshal(m.Content, &blocks) != nil {
+			continue // plain string content
+		}
+		for _, b := range blocks {
+			if b.Type == "tool_use" {
+				found = true
+				if !reflect.DeepEqual(b.Input, map[string]string{"path": "out.txt", "content": "hi"}) {
+					t.Errorf("history tool_use input = %v, want the original arguments", b.Input)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("second request has no tool_use block")
+	}
+}
+
+func TestOutcomeMapping_ToolObserverEvents(t *testing.T) {
+	workdir := t.TempDir()
+	big := strings.Repeat("0123456789abcdef", 128) // 2048 bytes
+	if err := os.WriteFile(filepath.Join(workdir, "big.txt"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("Two calls", []testutil.MockToolCall{
+			{ID: "tool_deny", Name: "write_file", Input: map[string]string{"path": "out.txt", "content": "hi"}},
+			{ID: "tool_allow", Name: "read_file", Input: map[string]string{"path": "big.txt"}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t, outcomeMappingAnthropic, "test-agent", outcomeMappingAgent+"tools = [\"write_file\", \"read_file\"]\n")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	var events []ToolEvent
+	stdout, stderr := newMockStdoutStderr()
+	_, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   workdir,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		JSON:      true,
+		ToolHook: func(_ context.Context, call ToolCall) (ToolDecision, error) {
+			if call.Name == "write_file" {
+				return ToolDecision{Action: ToolDeny}, nil
+			}
+			return ToolDecision{Action: ToolAllow}, nil
+		},
+		ToolObserver: func(_ context.Context, ev ToolEvent) { events = append(events, ev) },
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	var req struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(mock.Requests[1].Body), &req); err != nil {
+		t.Fatalf("decode second request: %v", err)
+	}
+	var blocks []struct {
+		CallID  string `json:"tool_use_id"`
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(req.Messages[len(req.Messages)-1].Content, &blocks); err != nil {
+		t.Fatalf("decode tool results: %v", err)
+	}
+	lengths := map[string]int{}
+	for _, b := range blocks {
+		lengths[b.CallID] = len(b.Content)
+	}
+	if lengths["tool_allow"] <= maxToolOutputBytes {
+		t.Fatalf("allowed result length = %d, want over %d", lengths["tool_allow"], maxToolOutputBytes)
+	}
+	want := []struct {
+		id, name string
+		args     map[string]string
+		action   ToolAction
+		isError  bool
+	}{
+		{id: "tool_deny", name: "write_file", args: map[string]string{"path": "out.txt", "content": "hi"}, action: ToolDeny, isError: true},
+		{id: "tool_allow", name: "read_file", args: map[string]string{"path": "big.txt"}, action: ToolAllow, isError: false},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("events = %d, want %d", len(events), len(want))
+	}
+	for i, w := range want {
+		ev := events[i]
+		if ev.CallID != w.id || ev.Call.ID != w.id || ev.Call.Name != w.name || !reflect.DeepEqual(ev.Call.Arguments, w.args) {
+			t.Errorf("event %d call = %q %+v, want %s %s %v", i, ev.CallID, ev.Call, w.id, w.name, w.args)
+		}
+		if ev.Action != w.action || ev.IsError != w.isError || ev.Turn != 0 {
+			t.Errorf("event %d = action %q, IsError %t, Turn %d, want %q, %t, 0", i, ev.Action, ev.IsError, ev.Turn, w.action, w.isError)
+		}
+		if ev.ContentLength != lengths[w.id] {
+			t.Errorf("event %d ContentLength = %d, want %d", i, ev.ContentLength, lengths[w.id])
+		}
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "out.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("out.txt Stat error = %v, want ErrNotExist", err)
 	}
 }
