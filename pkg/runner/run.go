@@ -383,59 +383,37 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	// Step 14: Resolve API key and validate
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	if opts.APIKey != "" {
-		apiKey = opts.APIKey
-	}
-	if opts.BaseURL != "" {
-		baseURL = opts.BaseURL
-	}
-	region := globalCfg.ResolveRegion(provName)
-
-	if provName == "bedrock" {
-		if region == "" {
-			return nil, &ConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = ""
-	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return nil, &ConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
-	}
-
-	// Step 15: Create provider
-	var prov provider.Provider
-	if provName == "openrouter" {
-		prov, err = provider.NewOpenRouterProvider(apiKey, baseURL, globalCfg.ResolveReferer(provName), globalCfg.ResolveTitle(provName), globalCfg.ResolveCategories(provName))
-	} else {
-		resolved := provider.Resolved{Name: provName, APIKey: apiKey, BaseURL: baseURL}
-		if provName == "bedrock" {
-			resolved = provider.Resolved{Name: provName, Region: region}
-		}
-		if construct != nil {
-			prov, err = construct(resolved)
-		} else {
-			prov, err = provider.New(provName, apiKey, baseURL)
-		}
-	}
+	// Step 14: Resolve credentials and create the retry-wrapped provider
+	prov, _, err := provider.Open(provider.Setup{
+		Model:    cfg.Model,
+		Settings: globalCfg,
+		APIKey:   opts.APIKey,
+		BaseURL:  opts.BaseURL,
+		Retry: provider.RetryConfig{
+			MaxRetries:     cfg.Retry.MaxRetries,
+			Backoff:        cfg.Retry.Backoff,
+			InitialDelayMs: cfg.Retry.InitialDelayMs,
+			MaxDelayMs:     cfg.Retry.MaxDelayMs,
+			Verbose:        opts.Verbose,
+			Stderr:         stderr,
+		},
+		Construct: construct,
+	})
 	if err != nil {
+		var configErr *provider.SetupConfigError
+		if errors.As(err, &configErr) {
+			return nil, &ConfigError{Msg: err.Error()}
+		}
+		var constructErr *provider.SetupConstructError
+		if errors.As(err, &constructErr) {
+			return nil, &RuntimeError{Msg: "failed to create provider", Err: constructErr.Err}
+		}
 		return nil, &RuntimeError{Msg: "failed to create provider", Err: err}
 	}
-
-	// Step 15b: Wrap provider with retry decorator
-	retryProv := provider.NewRetry(prov, provider.RetryConfig{
-		MaxRetries:     cfg.Retry.MaxRetries,
-		Backoff:        cfg.Retry.Backoff,
-		InitialDelayMs: cfg.Retry.InitialDelayMs,
-		MaxDelayMs:     cfg.Retry.MaxDelayMs,
-		Verbose:        opts.Verbose,
-		Stderr:         stderr,
-	})
-	prov = retryProv
+	retryProv, ok := prov.(*provider.RetryProvider)
+	if !ok {
+		return nil, &RuntimeError{Msg: "failed to create provider"}
+	}
 
 	// Step 16: Build request
 	var messages []provider.Message
