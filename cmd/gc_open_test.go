@@ -95,22 +95,22 @@ func TestGC_SetupExitCodes(t *testing.T) {
 		wantCount bool   // stdout must show the entry count
 	}{
 		{
-			name: "TestGC_MalformedModelExit1", agent: "gc-malformed", model: "anthropic/claude-3",
+			name: "malformed_model_exit_1", agent: "gc-malformed", model: "anthropic/claude-3",
 			args: []string{"--model", "/"}, wantExit: 1,
 			wantMsg: `invalid model format "/": empty provider`, wantCount: true,
 		},
 		{
-			name: "TestGC_MissingKeyExit2", agent: "gc-nokey", model: "anthropic/claude-3", wantExit: 2,
+			name: "missing_key_exit_2", agent: "gc-nokey", model: "anthropic/claude-3", wantExit: 2,
 			wantMsg: `API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)`,
 		},
 		{
-			name: "TestGC_MissingRegionExit2", agent: "gc-noregion", model: "bedrock/anthropic.claude-3",
+			name: "missing_region_exit_2", agent: "gc-noregion", model: "bedrock/anthropic.claude-3",
 			env:      map[string]string{"BEDROCK_API_KEY": "decoy-key", "AXE_BEDROCK_BASE_URL": "http://127.0.0.1:1"},
 			wantExit: 2,
 			wantMsg:  `region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)`,
 		},
 		{
-			name: "TestGC_UnknownProviderExit1", agent: "gc-unknown", model: "groq/m", wantExit: 1,
+			name: "unknown_provider_exit_1", agent: "gc-unknown", model: "groq/m", wantExit: 1,
 			wantPref: `unsupported provider "groq": supported providers are `,
 		},
 	}

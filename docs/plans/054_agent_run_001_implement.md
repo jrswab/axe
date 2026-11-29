@@ -360,7 +360,7 @@ T14 can be drafted alongside S2–S4 once S1 is done. Check it against the integ
   - `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains three entries:
     - `axe gc` honours the collected agent's `[retry]`.
     - Sub-agents and `axe gc` send OpenRouter attribution (`AXE_OPENROUTER_REFERER`/`TITLE`/`CATEGORIES` or `[providers.openrouter]`).
-    - Main-run Bedrock setup failures include the setup guidance and keep the underlying detail.
+    - Main Run (`axe run` and `pkg/runner`) and `axe gc` Bedrock setup failures include the setup guidance and keep the underlying detail (D-B3).
   - `docs/src/providers.md`:
     - In the AWS Bedrock section, state that setup guidance appears on `axe run`, sub-agents and `axe gc`, and that only nested (sub-agent) results omit credential-file details.
     - Add an OpenRouter attribution subsection that lists `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES`, then the `[providers.openrouter]` `referer`, `title` and `categories` entries, in env-over-config order (`internal/config/config.go:148-191`). It applies to `axe run`, sub-agents and `axe gc`.
@@ -369,7 +369,7 @@ T14 can be drafted alongside S2–S4 once S1 is done. Check it against the integ
   - `TAGS.md` `provider` surface line: replace "safe Nested credential diagnostics" with wording that covers per-path Bedrock setup guidance, for example "Bedrock setup guidance (path-free for Nested results)". Then run the discovery command: it must list the `Open` entry anchor and the `descriptors` configuration anchor, and must not list either removed site (`internal/config/config.go:59`; `internal/tool/tool.go:225`). Keep the `BedrockSetupDiagnostic` policy anchor and update its context only if the scope wording changed.
   - Verify: `~/.agents/scripts/docs-lint --since e346f12` exits 0. `mdbook build docs/` if `mdbook` is installed; otherwise report it as not run with that reason.
 
-- [ ] T15: integrated assertion audit and milestone gates — **R11, R14**. Budget: 30 min
+- [x] T15: integrated assertion audit and milestone gates — **R11, R14**. Budget: 30 min
   - R11 audit: in `git diff e346f12 -- '*_test.go'`, every removed or changed line is either a call-shape change at a seam user (table above), the `provider.ParseModel` switch in `pkg/runner/run_test.go:1739-1773`, or one of the two approved rewrites. `pkg/runner/bedrock_parity_test.go`, `cmd/gc_test.go`, `internal/provider/registry_test.go` and `internal/config/config_test.go` have no diff. Any other assertion change is a blocker: stop and report.
   - The R1 acceptance `rg` from T4 lists provider names only in `internal/provider/descriptors.go` (plus the SigV4 service name).
   - Unchanged-test spot checks:

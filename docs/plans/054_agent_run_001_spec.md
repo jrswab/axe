@@ -233,7 +233,7 @@ Requirements use stable IDs. "All three paths" means main (`runner.Run` / `axe r
 
 ### R13 — Docs and CHANGELOG
 
-- `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains entries for: `axe gc` honours `[retry]`; sub-agents and `axe gc` send OpenRouter attribution; main-run Bedrock setup failures include the setup guidance and keep the underlying detail.
+- `CHANGELOG.md` `[Unreleased]` → `### Fixed` gains entries for: `axe gc` honours `[retry]`; sub-agents and `axe gc` send OpenRouter attribution; Main Run (`axe run` and `pkg/runner`) and `axe gc` Bedrock setup failures include the setup guidance and keep the underlying detail (D-B3).
 - `docs/src/providers.md`: the Bedrock section states that guidance appears on every path and that only nested results omit file details. A new OpenRouter attribution subsection lists `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES`, then the `[providers.openrouter]` config entries, in env-over-config order (`internal/config/config.go:148-191`), applying to `axe run`, sub-agents and `axe gc`.
 - `docs/src/configuration/retry.md` states that `[retry]` applies to the agent's own top-level runs and under `axe gc`, and not yet to sub-agent runs.
 - No doc claims new exit codes, keys or flags.

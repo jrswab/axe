@@ -45,10 +45,10 @@
 - T12a: `checked`
 - T13: `checked`
 - T14: `checked`
-- T15: `unchecked`
+- T15: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: T15
-- Last completed phase/task/gate and timestamp: S4+T14 review round 1 (R401-R403), 2026-11-29T13:06:41.841978+00:00
+- Next safe action: Await milestone review M101.
+- Last completed phase/task/gate and timestamp: T15 audit and gates; milestone review M101 dispatch, 2026-11-29T13:21:58.061363+00:00
 
 ## Gate evidence
 
@@ -430,8 +430,29 @@ Gate G106 factory-gate test c48e4d3 exit 0. R401 Standards APPROVED WITH NITS (r
 
 - Next action: T15
 
+### T15 audit and gates; milestone review M101 dispatch
+
+- Gate: T15 audit and gates; milestone review M101 dispatch
+- Commands/results:
+T15 at 4a1bdd8: R11 audit git diff e346f12 -- '*_test.go' removed lines = seam call shapes, two approved rewrites (credentials_option_test.go bedrock region; large_integer_args_test.go), parseModel->ParseModel switch only; bedrock_parity_test.go, cmd/gc_test.go, registry_test.go, config_test.go no diff. R1 rg: only descriptors.go + SigV4 'bedrock' at bedrock.go:343. Spot: TestRun_UnsupportedProvider|TestIntegration_RetrySuccess_After429 ./cmd ok; TestNew_UnsupportedProvider_ErrorMessage ok. Gates: factory-gate test 4a1bdd8 exit 0 (log gate-test-4a1bdd8beea2-20261129T130650Z.log); golangci-lint run 0 issues exit 0; make apidiff exit 0 (no output beyond toolchain switch); ci-check integrity exit 0 (all modules verified), vet exit 0, build exit 0; ci-check test skipped (duplicate of gate 1). Not run: mdbook (not installed), docker smoke/actionlint/python helper tests (no workflow/script changes). Records review: docs-lint 1 --since 40a236a PASS 69 files 0 findings exit 0. Milestone review range 40a236a..4a1bdd8: 33 commits 30 files > split threshold; M101a backend (24 files) and M101b spec/records (6 files) in flight; UI subset empty.
+- HEAD commit SHA: `4a1bdd8beea233ff2c71b77f617d3c807758c2f4`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Await milestone review M101.
+
 ## Limitations & blockers
 
-- Limitations: none yet.
+- Limitations: `mdbook build docs/` not run (mdbook not installed); docker smoke, actionlint and Python helper tests not run (no workflow or script changes); `ci-check test` skipped as a duplicate of `go test -race ./...`.
 - Blockers: none
-- Next action: T15
+- Next action: Await milestone review M101.

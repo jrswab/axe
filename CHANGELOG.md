@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ignore malformed optional gateway cost metadata without breaking OpenAI-compatible streams or JSON results (#95).
 - Honor the collected agent's `[retry]` settings in `axe gc`.
 - Send OpenRouter attribution from `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES` or `[providers.openrouter]` for sub-agents and `axe gc`, as `axe run` already did.
-- Include the setup guidance, followed by the underlying error, in `axe run` Bedrock setup failures.
+- Include the setup guidance, followed by the underlying error, in Bedrock setup failures for Main Runs (`axe run` and `pkg/runner`) and `axe gc`.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.

@@ -153,6 +153,23 @@ func TestRun_OpenErrorMapping(t *testing.T) {
 		}
 	})
 
+	t.Run("missing region is a config error with the shared text", func(t *testing.T) {
+		setupTestEnv(t, "", "test-agent", "name = \"test-agent\"\nmodel = \"bedrock/m\"\n")
+		for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AXE_BEDROCK_REGION"} {
+			t.Setenv(k, "")
+		}
+		t.Setenv("BEDROCK_API_KEY", "decoy")
+		stdout, stderr := newMockStdoutStderr()
+		_, err := Run(context.Background(), Options{AgentName: "test-agent", Stdin: strings.NewReader(""), Stdout: stdout, Stderr: stderr})
+		if !IsConfigError(err) {
+			t.Fatalf("expected ConfigError, got %T: %v", err, err)
+		}
+		want := `region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)`
+		if err.Error() != want {
+			t.Errorf("error = %q, want %q", err, want)
+		}
+	})
+
 	keyTests := []struct {
 		name    string
 		option  string
