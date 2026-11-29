@@ -265,14 +265,14 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
 
 After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run alongside T7–T10, which touch only `internal/agentrun`. T11 is last in S2.
 
-- [ ] T5: `DrainEventStream` has its one implementation in `agentrun` — **R6 (D8)**. Budget: 20 min
+- [x] T5: `DrainEventStream` has its one implementation in `agentrun` — **R6 (D8)**. Budget: 20 min
   - New `internal/agentrun/stream.go: DrainEventStream(stream *provider.EventStream, w io.Writer) (*provider.Response, error)`. Its body is `drainEventStream` (`pkg/runner/run.go:874`), moved verbatim from `pkg/runner/run.go:872-962`.
   - `pkg/runner/run.go: drainEventStream` keeps its signature and becomes `return agentrun.DrainEventStream(stream, w)`.
   - No RED (pure move). Existing tests pass unchanged: `go test -race -run 'TestDrainEventStream|TestLargeIntegerArgs_DrainErrors|TestLargeIntegerArgs_Ollama_StreamHistory|TestLargeIntegerArgs_Gemini_StreamHistory|TestLargeIntegerArgs_OpenAI_StreamHistory|TestRun_Streaming' ./pkg/runner`.
   - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
-- [ ] T6: R4 adapter tests (parent; characterization, test-only, before T11) — **R4, R8**
-  - [ ] T6a: cause rows and artifacts — **R4, R8**. Budget: 30 min
+- [x] T6: R4 adapter tests (parent; characterization, test-only, before T11) — **R4, R8**
+  - [x] T6a: cause rows and artifacts — **R4, R8**. Budget: 30 min
     - New `pkg/runner/outcome_mapping_test.go`, through public `Run` with the `testutil` Anthropic mock.
     - `TestOutcomeMapping_Causes` (table). Every error row asserts the concrete unwrapped type with `IsConfigError`, `IsRuntimeError` or `IsBudgetExceededError`, plus `errors.Is`/`errors.As` where noted. Rows:
       - `ok` text: non-nil `Result`, nil error, stdout equals the content byte for byte.
@@ -290,7 +290,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
       - `ArtifactDir: t.TempDir()` and no writes → `Result.Artifacts != nil && len == 0`;
       - with `JSON: true`, neither JSON line has an `artifacts` key.
     - Record that these pass before T11. Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
-  - [ ] T6b: public hook and observer contract through `runner.Run` — **R4, R2 (hook rows), R7**. Budget: 30 min
+  - [x] T6b: public hook and observer contract through `runner.Run` — **R4, R2 (hook rows), R7**. Budget: 30 min
     - In `pkg/runner/outcome_mapping_test.go`, through public `Run` with the Anthropic mock: a tool-use reply for `write_file`, then a final reply. Tool results are read with `hookTestToolResult` (`pkg/runner/run_test.go:1821`).
     - `TestOutcomeMapping_ToolHookContract` (table). Each row asserts the tool result's `Content` and `IsError`, and that the target file was not written:
       - deny with content X → X, `IsError` true;
@@ -310,8 +310,8 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
       - `IsError`.
     - Record that these pass before T11. Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T7: `agentrun.Run` single-shot (parent; split below) — **R1, R4, R5, R6, R8, R9**
-  - [ ] T7a: `Run`, `Outcome`, provider, single-shot send and stream — **R1, R5, R6, R9**. Budget: 30 min
+- [x] T7: `agentrun.Run` single-shot (parent; split below) — **R1, R4, R5, R6, R8, R9**
+  - [x] T7a: `Run`, `Outcome`, provider, single-shot send and stream — **R1, R5, R6, R9**. Budget: 30 min
     - Test first, in `internal/agentrun`. RED against a stub `Run` that returns `Outcome{}`:
       - Copies (R10 rules 1–3), in `run_test.go`:
         - `TestRun_ReasoningEffort` and `TestRun_TemperaturePresence` use `capturingProvider` through `Spec.Construct`.
@@ -329,7 +329,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
       - Single-shot branch (`pkg/runner/run.go:584-606`). A provider-call error is `Failure{runtime, ProviderCall: true, Err: err}`.
       - Outcome build (`pkg/runner/run.go:768-788`, minus the adapter-owned fields).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T7b: verbose lines, memory and artifacts in `Run`; verbose `Params` copy — **R6, R8, R3**. Budget: 30 min
+  - [x] T7b: verbose lines, memory and artifacts in `Run`; verbose `Params` copy — **R6, R8, R3**. Budget: 30 min
     - Test first, RED against T7a's `Run`:
       - Extend the `internal/agentrun` copy of `TestRun_ParamsOutput` with the verbose mode: entry `Run` with `Verbose: true`, and the `Params:` stderr assertion from `pkg/runner/run_test.go:185-186` verbatim.
       - Copy `TestRun_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend` and `TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage` with scripted fakes.
@@ -345,8 +345,8 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
     - Artifact behaviour has no `agentrun` copy in the Move set. Its evidence is T11 (cmd artifact tests and T6a).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T8: turn loop and dispatch (parent; split below) — **R6, R7 (D6), R4**
-  - [ ] T8a: the turn loop with sequential registry dispatch — **R6**. Budget: 30 min
+- [x] T8: turn loop and dispatch (parent; split below) — **R6, R7 (D6), R4**
+  - [x] T8a: the turn loop with sequential registry dispatch — **R6**. Budget: 30 min
     - Test first, with these copies (rules 1–3). RED against T7's `Run`, which has no loop:
       - with scripted fakes: `TestRun_ConversationLoop_OneToolCall` (assertions other than stdout), `TestRun_ConversationLoop_CacheTokensAccumulate`, `TestRun_PreBuiltMessages_ToolLoop` (assertions other than `Result.Messages`), `TestRun_MaxTurnsConfigured` (fake request count), `TestRun_BudgetTracking`;
       - `TestRun_CacheUsageBoundaries` (assertions other than error text, nil `Result` and stdout JSON): it builds the real Anthropic provider through `Spec.Construct` against the same mock (B2 resolved).
@@ -356,7 +356,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
       - `runState` with T8a's fields only (see the design choices), and `(*runState).executeToolCalls` taking the sequential path only: registry dispatch, `toolExecResult` and `CallRecord`.
     - Ceiling: when the tracker is exceeded, the Outcome has cause `ceiling`, a nil `Err` and every output field filled, and memory is not saved.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T8b: parallel dispatch and `call_agent` through the old engine — **R7 (D6)**. Budget: 30 min
+  - [x] T8b: parallel dispatch and `call_agent` through the old engine — **R7 (D6)**. Budget: 30 min
     - Test first:
       - Copies with scripted fakes: `TestRun_ParallelToolExecution` and `TestRun_SequentialToolExecution`. These check content, tool-call count and request count only (`pkg/runner/run_test.go:647-743`), never concurrency, so they pass against T8a and are not the RED.
       - Copies with the real provider against the mock (D11), in `internal/agentrun/tools_option_test.go`: `TestTools_OptionReplacesTOMLList` (live part; the dry-run part is adapter-owned) and `TestTools_NilUsesTOMLList`.
@@ -372,7 +372,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
     - Dispatching a `call_agent` call needs a nested run, which has no fake seam until 003, so it has no `agentrun` copy (D9). Its evidence is T11: `TestBedrock_AWSRunParity`, `TestRun_SubAgent`, and the cmd sub-agent tests.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T9: MCP connect, classification, register and dispatch — **R7**. Budget: 30 min
+- [x] T9: MCP connect, classification, register and dispatch — **R7**. Budget: 30 min
   - Test first, in `internal/agentrun/mcp_servers_test.go` (its helpers landed in T2). This task lands `hookTestToolResult` in `helpers_test.go` for the `TestMCPServers_EmptySliceUnchanged` copy. RED against T8's `Run`, which connects no MCP:
     - with the real provider against the mock (D11), because they read request bodies: `TestMCPServers_OptionsOnlyToolsInRequest`, `TestMCPServers_MergedDistinctNames` (live part), `TestMCPServers_HeaderExpandedOnWire`, `TestMCPServers_EmptySliceUnchanged` (live part), `TestMCPServers_VerboseNoHeaders`;
     - with a scripted fake: `TestMCPServers_InvalidServerNoConnect` (request-count assertions; error type is adapter-owned);
@@ -385,8 +385,8 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
   - Also move `dispatchMCPToolCall` and the MCP-first dispatch branch.
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T10: hook and observer (parent; split below) — **R2 (hook contract), R7**
-  - [ ] T10a: hook decisions — **R7, R2**. Budget: 30 min
+- [x] T10: hook and observer (parent; split below) — **R2 (hook contract), R7**
+  - [x] T10a: hook decisions — **R7, R2**. Budget: 30 min
     - Test first. Copies of the eight `TestToolHook*` Move-set functions in `pkg/runner/run_test.go` (`TestToolHookNilHookUnchanged`, `TestToolHookDenyWriteFile`, `TestToolHookArgumentsAsParsed`, `TestToolHookUnknownAction`, `TestToolHookErrorDenies`, `TestToolHookPanicDenies`, `TestToolHookParallelTurn`, `TestToolHookCancelDuringDecision`), plus `internal/agentrun/hook_mcp_test.go` copies of `TestToolHookMCPDeny`, `TestToolHookMCPStub` and `TestToolHookMCPAllow` with their helpers.
       - Tests that call `hookTestToolResult` or read `mock.Requests` use the real provider against the mock (D11). The others use scripted fakes.
       - The hook is an `agentrun.ToolHook`, and the action strings are identical (rule 3).
@@ -397,7 +397,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
       - the decision pass before dispatch (`pkg/runner/run.go:1003-1034`), with the fixed deny text and unknown actions denied;
       - cancellation → `Failure{runtime, "tool hook: run canceled", ctx.Err()}`.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T10b: observer events — **R7, R2**. Budget: 30 min
+  - [x] T10b: observer events — **R7, R2**. Budget: 30 min
     - Test first. Copies of the nine `TestToolObserver*` Move-set functions (`TestToolObserverOrderAndArguments`, `TestToolObserverFullContentLength`, `TestToolObserverNilUnchanged`, `TestToolObserverActionDecisions`, `TestToolObserverPanicLine`, `TestToolObserverNilHookAllow`, `TestToolObserverCancelDuringDecision`, `TestToolObserverDispatchCancel`, `TestToolObserverDispatchError`). They use the real provider where they read request bodies (D11) and scripted fakes otherwise.
       - The adapter-owned parts stay in `pkg/runner`:
         - `ToolCallDetails` nil (`pkg/runner/run_test.go:2396-2398`, `pkg/runner/run_test.go:2449-2451`);
@@ -406,7 +406,7 @@ After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run
     - Implement `callToolObserver` (panic → `Warning: tool observer panicked`) and the per-turn event loop after dispatch (`pkg/runner/run.go:695-712`). Events carry the effective action, the untruncated length, dispatch-only duration and the zero-based turn.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
-- [ ] T11: `runner.Run` live path becomes the adapter over `agentrun.Run` — **R1, R4, R5, R6, R7, R8, R9, R11, R12 (provider anchor)**. Budget: 30 min
+- [x] T11: `runner.Run` live path becomes the adapter over `agentrun.Run` — **R1, R4, R5, R6, R7, R8, R9, R11, R12 (provider anchor)**. Budget: 30 min
   - Depends on reads: every reader of the code taken out here is inside the code taken out, and the Phase 2 table names each one. Specifically:
     - `executeToolCalls`, `dispatchMCPToolCall`, `callToolObserver`, `writeReportedCacheCounts`, `toolExecResult`, `defaultUserMessage` and `defaultMaxConversationTurns` are read only inside `run`'s live body.
     - `callToolHook`, `errHookPanic` and `toolDenyText` (`pkg/runner/hook.go:9-11`, `pkg/runner/hook.go:71-84`) are read only by `executeToolCalls`.

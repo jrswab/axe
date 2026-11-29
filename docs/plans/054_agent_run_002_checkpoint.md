@@ -25,21 +25,21 @@
 - T2: `checked`
 - T3: `checked`
 - T4: `checked`
-- T5: `unchecked`
-- T6: `unchecked`
-- T6a: `unchecked`
-- T6b: `unchecked`
-- T7: `unchecked`
-- T7a: `unchecked`
-- T7b: `unchecked`
-- T8: `unchecked`
-- T8a: `unchecked`
-- T8b: `unchecked`
-- T9: `unchecked`
-- T10: `unchecked`
-- T10a: `unchecked`
-- T10b: `unchecked`
-- T11: `unchecked`
+- T5: `checked`
+- T6: `checked`
+- T6a: `checked`
+- T6b: `checked`
+- T7: `checked`
+- T7a: `checked`
+- T7b: `checked`
+- T8: `checked`
+- T8a: `checked`
+- T8b: `checked`
+- T9: `checked`
+- T10: `checked`
+- T10a: `checked`
+- T10b: `checked`
+- T11: `checked`
 - T12: `unchecked`
 - T13: `unchecked`
 - T14: `unchecked`
@@ -49,8 +49,8 @@
 - T18: `unchecked`
 - T19: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: S2 gate and reviews
-- Last completed phase/task/gate and timestamp: S1 T1-T4, 2026-11-29T18:32:37.454242+00:00
+- Next safe action: S3 gate and reviews; S4 with S2 nits
+- Last completed phase/task/gate and timestamp: S2 T5-T11, 2026-11-29T18:48:33.272120+00:00
 
 ## Gate evidence
 
@@ -219,8 +219,29 @@ S1 commits cf67dfd (T1), 5fb8379 (T2), 71f2a79 (T3), 53e1650 (T4). RED: T1 messa
 
 - Next action: S2 gate and reviews
 
+### S2 T5-T11
+
+- Gate: S2 T5-T11
+- Commands/results:
+S2 commits b956538 (T5), b365387 (T6a), 651eaaa (T6b), 9dbedce (T7a), d5a5273 (T7b), f8e87ba (T8a), 377d460 (T8b), 654ed24 (T9), 9ee5b83 (T10a), c683c1b (T10b), 4835a85 (T11), 5d23ba7 (S1 nit 4). RED evidence per task in code agent report (e.g. T7a concurrency_test.go:43 stub; T8b dispatch_test.go:64 call A saw b=false; T9 mcp_servers_test.go:88; T10a hook_mcp_test.go:94; T10b observer_test.go:121). T6a/T6b characterization passed pre-switch (-count=3). T11 switch: go test -race ./internal/agentrun ./pkg/runner ok; go test ./cmd/... ok. Acceptance: R1 rg empty; no package-level var; agentrun imports no pkg/runner; git diff 6baadba -- cmd internal/tool empty. Gate gate-test-e94810d6b243-20261129T183238Z go test -race ./... exit 0. Reviews round 1 range 53e1650..5d23ba7: Standards, Spec, Design all APPROVED WITH NITS. Nits to batch with S4: AgentsDirs regression test + CHANGELOG Fixed line; maps.Clone for args copies; prepare doc comment; depth constant comment; sequential TestRun_ParallelCallsOverlap bound; R9 test comment re artifacts until 006; unreachable dry-run/agent-run-failed branches commented. Parked P3 (negative MaxTokens panic, pre-existing, behaviour change). Accepted: long Run function and duplicated summary blocks (inherited), MCP string classification (inherited, record t3 targets it later), D7 ordering.
+- HEAD commit SHA: `90eb76cc1ed827c68304f971bd63ffc10a8afeda`
+- Relevant work: `committed` — stash ref `3a6f41a559bfc3fddc1fe67165610c090df922ad` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: S3 gate and reviews; S4 with S2 nits
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: S2 gate and reviews
+- Next action: S3 gate and reviews; S4 with S2 nits

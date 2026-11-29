@@ -25,3 +25,11 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Evidence.** `docs/plans/054_agent_run_milestones.md:440,448,458,468,477`: each milestone needs 001 directly or through 002 and 003. Milestone 001 is unchecked because P1 is open.
 - **Recommendation.** Decide P1. After that, finish 001's nested-retry step (listed under P1) and rerun Factory on this document. Every other 001 task is built, reviewed and gated on this branch.
 - **What the run did instead.** Ended the run after 001. No work on 002–006 was started.
+
+## P3 — 002: Negative `--max-tokens` panics a tool-using run (pre-existing bug; decision)
+
+- **Milestone:** 002 (does not block it; recorded for a later fix).
+- **Kind:** decision (fixing it changes user-visible behaviour, which milestone 002 forbids).
+- **Evidence.** S2 design review: a negative `Options.MaxTokens` (CLI `--max-tokens -1`) on an agent with tools makes `budget.Exceeded` true at turn 0, the loop breaks with `resp == nil`, and `internal/agentrun/run.go` reads `resp.Content` (and `resp.StopReason` with `--verbose`), a nil dereference. The old engine did the same (`git show 6baadba:pkg/runner/run.go`, around line 583). `prepare` rejects a negative `MaxTurns` and TOML rejects a negative `budget.max_tokens` (`internal/agent/agent.go`), but nothing checks the flag/option value.
+- **Recommendation.** Reject `MaxTokens < 0` in `agentrun.prepare` as a config error (exit 2), mirroring the negative `MaxTurns` check, with tests for the flag and the `runner.Options` value, plus a CHANGELOG Fixed entry. Today the process panics, so no working caller depends on the current behaviour.
+- **What the run did instead.** Left the behaviour unchanged in 002 (no user-visible change allowed).
