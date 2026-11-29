@@ -17,9 +17,9 @@ func (openConfigStub) Send(context.Context, *provider.Request) (*provider.Respon
 
 // openConfigEnvVars are every env var GlobalConfig consults for the providers below.
 var openConfigEnvVars = []string{
-	"OLLAMA_API_KEY", "ANTHROPIC_API_KEY", "AXE_ANTHROPIC_BASE_URL",
+	"OLLAMA_API_KEY", "AXE_OLLAMA_BASE_URL", "ANTHROPIC_API_KEY", "AXE_ANTHROPIC_BASE_URL",
 	"AWS_REGION", "AWS_DEFAULT_REGION", "AXE_BEDROCK_REGION",
-	"OPENROUTER_API_KEY", "AXE_OPENROUTER_REFERER", "AXE_OPENROUTER_TITLE", "AXE_OPENROUTER_CATEGORIES",
+	"OPENROUTER_API_KEY", "AXE_OPENROUTER_BASE_URL", "AXE_OPENROUTER_REFERER", "AXE_OPENROUTER_TITLE", "AXE_OPENROUTER_CATEGORIES",
 }
 
 func TestOpen_EnvOverConfigWithGlobalConfig(t *testing.T) {
