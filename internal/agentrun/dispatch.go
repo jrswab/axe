@@ -54,6 +54,11 @@ type runState struct {
 	observer        ToolObserver
 	streamEnabled   bool
 	construct       func(provider.Resolved) (provider.Provider, error)
+	// nested is true for a Nested Run: it prints no [mcp] routing lines and
+	// passes no artifact routing to its own sub-agents.
+	nested               bool
+	subAgentTimeout      int
+	defaultArtifactWrite bool
 }
 
 // executeToolCalls decides all calls before dispatching any and returns their
@@ -68,21 +73,25 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 	}
 
 	parent := Parent{
-		AllowedAgents:        rs.cfg.SubAgents,
-		Depth:                rs.depth,
-		MaxDepth:             rs.maxDepth,
-		Timeout:              rs.cfg.SubAgentsConf.Timeout,
-		GlobalConfig:         rs.globalCfg,
-		Verbose:              rs.verbose,
-		Stderr:               rs.stderr,
-		BudgetTracker:        rs.budgetTracker,
-		AgentsDir:            agentsDir,
-		AgentsBase:           rs.workdir,
-		AllowedHosts:         rs.allowedHosts,
-		ArtifactDir:          rs.artifactDir,
-		ArtifactTracker:      rs.artifactTracker,
-		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
-		Construct:            rs.construct,
+		AllowedAgents: rs.cfg.SubAgents,
+		Depth:         rs.depth,
+		MaxDepth:      rs.maxDepth,
+		Timeout:       rs.subAgentTimeout,
+		GlobalConfig:  rs.globalCfg,
+		Verbose:       rs.verbose,
+		Stderr:        rs.stderr,
+		BudgetTracker: rs.budgetTracker,
+		AgentsDir:     agentsDir,
+		AgentsBase:    rs.workdir,
+		AllowedHosts:  rs.allowedHosts,
+		Construct:     rs.construct,
+	}
+	// First-level sub-agents inherit the top-level artifact routing; deeper
+	// ones get none.
+	if !rs.nested {
+		parent.ArtifactDir = rs.artifactDir
+		parent.ArtifactTracker = rs.artifactTracker
+		parent.DefaultArtifactWrite = rs.defaultArtifactWrite
 	}
 
 	ec := tool.ExecContext{
@@ -92,7 +101,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		AllowedHosts:         rs.allowedHosts,
 		ArtifactDir:          rs.artifactDir,
 		ArtifactTracker:      rs.artifactTracker,
-		DefaultArtifactWrite: rs.cfg.Artifacts.DefaultWrite,
+		DefaultArtifactWrite: rs.defaultArtifactWrite,
 	}
 
 	var handled []bool
@@ -132,7 +141,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 		start := time.Now()
 		var r provider.ToolResult
 		if rs.mcpRouter != nil && rs.mcpRouter.Has(call.Name) {
-			r = dispatchMCPToolCall(ctx, call, rs.mcpRouter, rs.verbose, rs.stderr)
+			r = dispatchMCPToolCall(ctx, call, rs.mcpRouter, rs.verbose && !rs.nested, rs.stderr)
 		} else if call.Name == tool.CallAgentToolName {
 			r = CallAgent(ctx, call, parent)
 		} else {

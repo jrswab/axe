@@ -12,7 +12,6 @@ import (
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
-	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/resolve"
@@ -53,7 +52,6 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	// Step 1: Extract arguments
 	agentName := call.Arguments["agent"]
 	task := call.Arguments["task"]
-	taskContext := call.Arguments["context"]
 
 	// Step 2: Validate agent name
 	if agentName == "" {
@@ -107,7 +105,15 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Calling %q (depth %d) with task: %s\n", agentName, opts.Depth+1, taskPreview)
 	}
 
-	start := time.Now()
+	return runNested(ctx, call, opts, time.Now())
+}
+
+// runNested runs a validated call_agent call from the sub-agent load on and
+// returns its tool result. start is when CallAgent began the call.
+func runNested(ctx context.Context, call provider.ToolCall, opts Parent, start time.Time) provider.ToolResult {
+	agentName := call.Arguments["agent"]
+	task := call.Arguments["task"]
+	taskContext := call.Arguments["context"]
 
 	// Step 6: Load sub-agent config using parent's agents resolution context
 	searchDirs := agent.BuildSearchDirs(opts.AgentsDir, opts.AgentsBase)
@@ -231,38 +237,12 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		req.Tools = append(req.Tools, resolvedTools...)
 	}
 
-	var mcpRouter *mcpclient.Router
-	if len(cfg.MCPServers) > 0 {
-		mcpRouter = mcpclient.NewRouter()
+	mcpRouter, setupErr := connectMCP(ctx, cfg.MCPServers, req, false, nil)
+	if setupErr != nil {
+		return nestedErrorResult(call.ID, agentName, setupErr.nestedDetail(), opts)
+	}
+	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
-
-		builtinNames := make(map[string]bool, len(req.Tools)+1)
-		for _, t := range req.Tools {
-			builtinNames[t.Name] = true
-		}
-		if len(cfg.SubAgents) > 0 && newDepth < opts.MaxDepth {
-			builtinNames[tool.CallAgentToolName] = true
-		}
-
-		for _, serverCfg := range cfg.MCPServers {
-			client, connErr := mcpclient.Connect(ctx, serverCfg)
-			if connErr != nil {
-				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to connect MCP server %q: %s", serverCfg.Name, connErr), opts)
-			}
-
-			tools, listErr := client.ListTools(ctx)
-			if listErr != nil {
-				_ = client.Close()
-				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to list MCP tools from %q: %s", serverCfg.Name, listErr), opts)
-			}
-
-			filtered, registerErr := mcpRouter.Register(client, tools, builtinNames)
-			if registerErr != nil {
-				_ = client.Close()
-				return nestedErrorResult(call.ID, agentName, fmt.Sprintf("failed to register MCP tools from %q: %s", serverCfg.Name, registerErr), opts)
-			}
-			req.Tools = append(req.Tools, filtered...)
-		}
 	}
 
 	// Step 13: Create timeout context
@@ -276,9 +256,41 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	defer cancel()
 
 	// Step 14: Run conversation loop (or single-shot if no tools)
-	runOpts := opts
-	runOpts.AllowedHosts = effectiveAllowedHosts
-	resp, err := nestedConversationLoop(callCtx, prov, req, cfg, registry, newDepth, runOpts, mcpRouter, workdir)
+	parallel := true
+	if cfg.SubAgentsConf.Parallel != nil {
+		parallel = *cfg.SubAgentsConf.Parallel
+	}
+	var agentsDirs []string
+	if opts.AgentsDir != "" {
+		agentsDirs = []string{opts.AgentsDir}
+	}
+	maxTurns := cfg.MaxTurns
+	if maxTurns == 0 {
+		maxTurns = defaultMaxConversationTurns
+	}
+	rs := &runState{
+		cfg:                  cfg,
+		globalCfg:            globalCfg,
+		registry:             registry,
+		mcpRouter:            mcpRouter,
+		depth:                newDepth,
+		maxDepth:             opts.MaxDepth,
+		parallel:             parallel,
+		verbose:              opts.Verbose,
+		stderr:               opts.Stderr,
+		workdir:              workdir,
+		allowedHosts:         effectiveAllowedHosts,
+		artifactDir:          opts.ArtifactDir,
+		artifactTracker:      opts.ArtifactTracker,
+		budgetTracker:        opts.BudgetTracker,
+		agentsDirs:           agentsDirs,
+		maxTurns:             maxTurns,
+		construct:            opts.Construct,
+		nested:               true,
+		subAgentTimeout:      opts.Timeout,
+		defaultArtifactWrite: opts.DefaultArtifactWrite,
+	}
+	resp, err := nestedConversationLoop(callCtx, prov, req, rs)
 	if err != nil {
 		durationMs := time.Since(start).Milliseconds()
 		if opts.Verbose && opts.Stderr != nil {
@@ -319,16 +331,11 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 
 // nestedConversationLoop runs the multi-turn conversation loop for a sub-agent.
 // If the sub-agent has no tools, this is a single-shot call.
-func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *provider.Request, cfg *agent.AgentConfig, registry *tool.Registry, depth int, opts Parent, mcpRouter *mcpclient.Router, toolWorkdir string) (*provider.Response, error) {
-	maxConversationTurns := cfg.MaxTurns
-	if maxConversationTurns == 0 {
-		maxConversationTurns = defaultMaxConversationTurns
-	}
-
+func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *provider.Request, rs *runState) (*provider.Response, error) {
 	var lastResp *provider.Response
-	for turn := 0; turn < maxConversationTurns; turn++ {
+	for turn := 0; turn < rs.maxTurns; turn++ {
 		// Check budget before making LLM call
-		if opts.BudgetTracker != nil && opts.BudgetTracker.Exceeded() {
+		if rs.budgetTracker != nil && rs.budgetTracker.Exceeded() {
 			if lastResp != nil {
 				return lastResp, nil
 			}
@@ -341,8 +348,8 @@ func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *pr
 		}
 
 		// Track token usage in budget
-		if opts.BudgetTracker != nil {
-			opts.BudgetTracker.Add(resp.InputTokens, resp.OutputTokens)
+		if rs.budgetTracker != nil {
+			rs.budgetTracker.Add(resp.InputTokens, resp.OutputTokens)
 		}
 		lastResp = resp
 
@@ -357,78 +364,33 @@ func nestedConversationLoop(ctx context.Context, prov provider.Provider, req *pr
 		}
 
 		// Stop before executing tools if budget is exceeded
-		if opts.BudgetTracker != nil && opts.BudgetTracker.Exceeded() {
+		if rs.budgetTracker != nil && rs.budgetTracker.Exceeded() {
 			return resp, nil
 		}
 
 		// Append assistant message with tool calls
-		assistantMsg := provider.Message{
+		req.Messages = append(req.Messages, provider.Message{
 			Role:      "assistant",
 			Content:   resp.Content,
 			ToolCalls: resp.ToolCalls,
-		}
-		req.Messages = append(req.Messages, assistantMsg)
+		})
 
-		// Execute tool calls and collect results
-		results := make([]provider.ToolResult, len(resp.ToolCalls))
-		for i, tc := range resp.ToolCalls {
-			if mcpRouter != nil && mcpRouter.Has(tc.Name) {
-				results[i] = dispatchNestedToolCall(ctx, tc, registry, opts, mcpRouter, toolWorkdir)
-			} else if tc.Name == tool.CallAgentToolName {
-				subOpts := Parent{
-					AllowedAgents: cfg.SubAgents,
-					Depth:         depth,
-					MaxDepth:      opts.MaxDepth,
-					Timeout:       opts.Timeout,
-					GlobalConfig:  opts.GlobalConfig,
-					Verbose:       opts.Verbose,
-					Stderr:        opts.Stderr,
-					BudgetTracker: opts.BudgetTracker,
-					AgentsDir:     opts.AgentsDir,
-					AgentsBase:    toolWorkdir, // sub-agent's workdir becomes the new base
-					AllowedHosts:  opts.AllowedHosts,
-					Construct:     opts.Construct,
-				}
-				results[i] = CallAgent(ctx, tc, subOpts)
-			} else {
-				results[i] = dispatchNestedToolCall(ctx, tc, registry, opts, mcpRouter, toolWorkdir)
-			}
+		// Execute tool calls through the single dispatch. A nested run has no
+		// hook, so dispatch never fails.
+		results, _ := rs.executeToolCalls(ctx, resp.ToolCalls)
+		toolResults := make([]provider.ToolResult, len(results))
+		for i, r := range results {
+			toolResults[i] = r.Result
 		}
 
 		// Append tool result message
-		toolMsg := provider.Message{
+		req.Messages = append(req.Messages, provider.Message{
 			Role:        "tool",
-			ToolResults: results,
-		}
-		req.Messages = append(req.Messages, toolMsg)
+			ToolResults: toolResults,
+		})
 	}
 
-	return nil, fmt.Errorf("sub-agent exceeded maximum conversation turns (%d)", maxConversationTurns)
-}
-
-func dispatchNestedToolCall(ctx context.Context, tc provider.ToolCall, registry *tool.Registry, opts Parent, mcpRouter *mcpclient.Router, toolWorkdir string) provider.ToolResult {
-	if mcpRouter != nil && mcpRouter.Has(tc.Name) {
-		result, err := mcpRouter.Dispatch(ctx, tc)
-		if err != nil {
-			return provider.ToolResult{CallID: tc.ID, Content: err.Error(), IsError: true}
-		}
-		return result
-	}
-
-	execCtx := tool.ExecContext{
-		Workdir:              toolWorkdir,
-		Stderr:               opts.Stderr,
-		Verbose:              opts.Verbose,
-		AllowedHosts:         opts.AllowedHosts,
-		ArtifactDir:          opts.ArtifactDir,
-		ArtifactTracker:      opts.ArtifactTracker,
-		DefaultArtifactWrite: opts.DefaultArtifactWrite,
-	}
-	result, dispatchErr := registry.Dispatch(ctx, tc, execCtx)
-	if dispatchErr != nil {
-		return provider.ToolResult{CallID: tc.ID, Content: dispatchErr.Error(), IsError: true}
-	}
-	return result
+	return nil, fmt.Errorf("sub-agent exceeded maximum conversation turns (%d)", rs.maxTurns)
 }
 
 // nestedErrorResult creates an error ToolResult for a sub-agent failure.

@@ -378,6 +378,8 @@ func TestRun_NestedArtifactRouting(t *testing.T) {
 // blockingAgentServer answers Anthropic requests by system prompt: requests
 // whose body contains block hang until their context ends, and every other
 // request takes the next reply queued for the first marker it contains.
+// Markers must not overlap (use ROLE-CHILD and ROLE-GRAND, not CHILD and
+// GRANDCHILD), because map order picks the first match.
 func blockingAgentServer(t *testing.T, block string, replies map[string][]testutil.MockLLMResponse) *httptest.Server {
 	t.Helper()
 	var mu sync.Mutex
@@ -427,8 +429,8 @@ func TestCallAgent_DeadlineFromTopLevel(t *testing.T) {
 			name: "CallAgent at depth 2",
 			run: func(t *testing.T) provider.ToolResult {
 				agentsDir := setupToolTestAgentsDir(t)
-				writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"system_prompt = \"CHILD\"\ntimeout = 100\n")
-				srv := blockingAgentServer(t, "CHILD", nil)
+				writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"system_prompt = \"ROLE-CHILD\"\ntimeout = 100\n")
+				srv := blockingAgentServer(t, "ROLE-CHILD", nil)
 				t.Setenv("ANTHROPIC_API_KEY", "k")
 				t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
 				return CallAgent(context.Background(), nestedCall("h"), Parent{
@@ -446,15 +448,15 @@ func TestCallAgent_DeadlineFromTopLevel(t *testing.T) {
 			name: "Run child to grandchild",
 			run: func(t *testing.T) provider.ToolResult {
 				setupNestedRun(t,
-					"name = \"p\"\n"+nestedResultModel+"system_prompt = \"PARENT\"\nsub_agents = [\"c\"]\n[sub_agents_config]\ntimeout = 1\n",
+					"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-PARENT\"\nsub_agents = [\"c\"]\n[sub_agents_config]\ntimeout = 1\n",
 					map[string]string{
-						"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"CHILD\"\nsub_agents = [\"g\"]\n",
-						"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"GRANDCHILD\"\ntimeout = 100\n",
+						"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"ROLE-CHILD\"\nsub_agents = [\"g\"]\n",
+						"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"ROLE-GRAND\"\ntimeout = 100\n",
 					},
 				)
-				srv := blockingAgentServer(t, "GRANDCHILD", map[string][]testutil.MockLLMResponse{
-					"PARENT": {delegateTo("c"), testutil.AnthropicResponse("p done")},
-					"CHILD":  {delegateTo("g"), testutil.AnthropicResponse("c done")},
+				srv := blockingAgentServer(t, "ROLE-GRAND", map[string][]testutil.MockLLMResponse{
+					"ROLE-PARENT": {delegateTo("c"), testutil.AnthropicResponse("p done")},
+					"ROLE-CHILD":  {delegateTo("g"), testutil.AnthropicResponse("c done")},
 				})
 				t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
 				o := Run(context.Background(), Spec{
@@ -491,7 +493,7 @@ func TestCallAgent_DeadlineFromTopLevel(t *testing.T) {
 }
 
 // newMCPGateServer proxies to target only once the file at path exists,
-// polling for up to 10 s.
+// polling for up to 10 s or until the request's context ends.
 func newMCPGateServer(t *testing.T, target *httptest.Server, path string) *httptest.Server {
 	t.Helper()
 	u, err := url.Parse(target.URL)
@@ -510,7 +512,11 @@ func newMCPGateServer(t *testing.T, target *httptest.Server, path string) *httpt
 				http.Error(w, "gate timed out", http.StatusServiceUnavailable)
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
 		proxy.ServeHTTP(w, r)
 	}))

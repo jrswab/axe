@@ -23,7 +23,9 @@ const (
 )
 
 // mcpSetupError records which MCP setup step failed for which server, so each
-// adapter can render its own text from one connect path.
+// adapter can render its own text from one connect path. It is deliberately
+// not an error: callers must pick mainFailure or nestedDetail, so neither
+// adapter's text leaks into the other.
 type mcpSetupError struct {
 	step   mcpStep
 	server string
@@ -41,6 +43,19 @@ func (e *mcpSetupError) mainFailure() *Failure {
 		return &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to register MCP tools from %q", e.server), Err: e.err}
 	default:
 		return &Failure{Cause: classifyConnectError(e.err), Msg: fmt.Sprintf("failed to connect MCP server %q", e.server), Err: e.err}
+	}
+}
+
+// nestedDetail renders the setup error as the detail of a Nested Run's
+// wrapped call_agent failure.
+func (e *mcpSetupError) nestedDetail() string {
+	switch e.step {
+	case mcpStepList:
+		return fmt.Sprintf("failed to list MCP tools from %q: %s", e.server, e.err)
+	case mcpStepRegister:
+		return fmt.Sprintf("failed to register MCP tools from %q: %s", e.server, e.err)
+	default:
+		return fmt.Sprintf("failed to connect MCP server %q: %s", e.server, e.err)
 	}
 }
 
