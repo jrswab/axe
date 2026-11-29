@@ -11,7 +11,7 @@ The main Agent Run engine lives inside `pkg/runner/run.go` as one 780-line funct
   - Each task also runs `gofmt -l` on its changed files and `golangci-lint run` on the packages it touched.
   - Each task lists its package set. A task may also list targeted evidence runs in packages it does not touch, for example `cmd`, because the spec's acceptance names those tests.
 - **Seams (from the spec's acceptance boundaries; confirmed, no further confirmation needed):**
-  - `internal/agentrun`: `Run`, `Plan`, `DrainEventStream` and `ValidateMessages`. The provider comes from scripted fakes through `Spec.Construct`. A real provider built through `Spec.Construct` against the existing `testutil` mock is used only where an assertion reads the mock's request bodies or headers (D11).
+  - `internal/agentrun`: `Run`, `Plan`, `DrainEventStream` and `ValidateMessages`. The provider comes from scripted fakes through `Spec.Construct`. A real provider built through `Spec.Construct` against the existing `testutil` mock is used only where an assertion reads the mock's request bodies or headers, or where the fixtures are literal provider wire bodies whose parsing the assertions test (amended D11; today only `TestRun_CacheUsageBoundaries`, copied in T8a).
   - `pkg/runner`: public `Run`, and the package seam `run(ctx, Options, construct)` (D8), with `testutil.NewMockLLMServer` and the existing helpers.
   - `cmd`: `rootCmd.Execute()`, unchanged and read-only (zero diff).
   - Do not mock internal collaborators. Do not add production injection points beyond `Spec.Construct`.
@@ -67,7 +67,7 @@ These names are binding so that parallel lanes agree. All are in `internal/agent
   - `Artifacts []artifact.Entry`: nil when the artifact system is inactive, non-nil when active even if empty;
   - `Budget BudgetState{Max, Used int; Exceeded bool}`;
   - `Streamed bool`: true when text was already written to `StreamWriter`.
-- **`CallRecord`** is `{Name string; Arguments map[string]string; Output string; IsError bool; Turn int; Duration time.Duration}`. It is recorded for every executed call, untruncated. Unlike today, it is not limited to JSON runs; the adapter decides what to expose.
+- **`CallRecord`** is `{Name string; Arguments map[string]string; Output string; IsError bool; Turn int; Duration time.Duration}`. It is recorded for every call in the turn, including hook-denied and stubbed calls (`TestToolHookErrorDenies` expects one `ToolCallDetails` entry for a denied call), with untruncated output. Unlike today, it is not limited to JSON runs; the adapter decides what to expose.
 - **`DryRunInfo`** has exactly the 19 fields of `runner.DryRunInfo` (`pkg/runner/result.go:30`), with the same names and types.
 - **Hook and observer types** mirror `pkg/runner/hook.go:13-69` one to one: `ToolCall`, `ToolAction` (`ToolAllow = "allow"`, `ToolDeny = "deny"`, `ToolStub = "stub"`), `ToolDecision`, `ToolHook`, `ToolEvent` and `ToolObserver`. The fixed deny text `tool call denied by host policy` and the observer panic line `Warning: tool observer panicked` live in `dispatch.go`.
 - **No package-level `var`** in non-test `internal/agentrun` files (R1, R9). `validRoles` becomes a `switch` inside `validRole(role string) bool`. The hook panic is recorded with an `errors.New` value created inside the deferred recover, not a package sentinel.
@@ -77,6 +77,8 @@ These names are binding so that parallel lanes agree. All are in `internal/agent
   - `budgetTracker`, `agentsDirs`, `artifactDir`, `artifactTracker`, `hook`.
 
   It is built once per `Run`. `(*runState).executeToolCalls(ctx, calls []provider.ToolCall) ([]toolExecResult, *Failure)` builds `tool.ExecuteOptions` and `tool.ExecContext` with today's values (`pkg/runner/run.go:974-1001`), as D6 requires.
+  - Fields land with their first use, so `unused` stays quiet: T8a adds `cfg`, `registry`, `verbose`, `stderr`, `workdir`, `artifactDir` and `artifactTracker` (the `tool.ExecContext` inputs); T8b adds `parallel`, `globalCfg`, `depth`, `maxDepth`, `budgetTracker` and `agentsDirs` (the `tool.ExecuteOptions` inputs); T9 adds `mcpRouter`; T10a adds `hook`.
+  - The same rule holds for the unexported constants: the deny text lands in T10a and the observer panic line in T10b.
 - **Adapter functions** live in `pkg/runner/run.go`, which stays the public adapter:
   - `run(ctx, opts, construct)` is the adapter body and keeps its signature (D8);
   - `specFromOptions(opts Options, construct func(provider.Resolved) (provider.Provider, error)) agentrun.Spec`;
@@ -88,13 +90,18 @@ These names are binding so that parallel lanes agree. All are in `internal/agent
   `drainEventStream` (`pkg/runner/run.go:874`) stays as a one-line forwarder to `agentrun.DrainEventStream` with today's signature (D8). `validateMessages` (`pkg/runner/messages.go:19`) delegates (D2).
 - **Hook conversion.** The `pkg/runner` closure calls the public hook with `ToolCall{ID, Name, Arguments}` built from the internal call. The internal call's `Arguments` map is already the fresh copy that `agentrun.callToolHook` makes, and `agentrun.callToolHook` also recovers a panic raised inside the public hook. The decision converts with `agentrun.ToolAction(d.Action)`, so unknown and empty actions pass through and are denied inside `agentrun`. The observer closure converts `ToolEvent` field by field. A panic there is recovered by `agentrun.callToolObserver`.
 - **Import direction.** `internal/agentrun` imports `internal/agent`, `artifact`, `budget`, `config`, `envinterp`, `mcpclient`, `memory`, `provider`, `resolve`, `tool`, `toolname` and `xdg`. It never imports `pkg/runner`.
-- **Test helpers in `internal/agentrun`** (rule 6 copies):
-  - `helpers_test.go`: `setupTestEnv`, `newMockStdoutStderr`, `capturingProvider`, `hookTestToolResult` (returns `provider.ToolResult`), and two scripted fakes:
-    - `scriptedProvider`: Send-only. It holds a mutex, a queue of `*provider.Response` or errors, recorded `[]provider.Request`, and `RequestCount()`.
-    - `scriptedStreamProvider`: embeds `scriptedProvider` and adds `SendStream` from queued event slices.
-  - `stream_test.go`: `nopCloser`, `makeStream` and `errStream`.
-  - `mcp_servers_test.go`: `newMCPServersTestServer` and `mcpServersRecorder`.
-  - `hook_mcp_test.go`: `newHookTestMCPServer` and `runHookTestMCP`.
+- **Test helpers in `internal/agentrun`** (rule 6 copies). Each lands in the task of its first caller and never earlier, because `unused` also checks test files:
+
+  | Helper | File | Lands in | First caller |
+  |---|---|---|---|
+  | `setupTestEnv`, `newMockStdoutStderr` | `helpers_test.go` | T2 | T2 copy of `TestRun_ParamsOutput`; `TestPlan_FailurePrecedence` |
+  | `capturingProvider`, `nopCloser`, `makeStream` | `helpers_test.go` | T2 | T2 copy of `TestRun_ParamsOutput` (`capturingProvider.SendStream` calls `makeStream`) |
+  | `newMCPServersTestServer`, `mcpServersRecorder` | `mcp_servers_test.go` (created by T2 with only these helpers) | T2 | `TestPlan_NoCredentialsNoSideEffects` (asserts the recorder count stays 0) |
+  | `scriptedProvider` (Send-only: mutex, queue of `*provider.Response` or errors, recorded `[]provider.Request`, `RequestCount()`) | `helpers_test.go` | T7a | `TestRun_ConcurrentRunsUseOwnProviders` |
+  | `scriptedStreamProvider` (embeds `scriptedProvider`, adds `SendStream` from queued event slices) | `helpers_test.go` | T7a | `TestRun_NilWritersStillStream` |
+  | `hookTestToolResult` (returns `provider.ToolResult`) | `helpers_test.go` | T9 | T9 copy of `TestMCPServers_EmptySliceUnchanged` (live part, `pkg/runner/mcp_servers_test.go:471`) |
+  | `newHookTestMCPServer`, `runHookTestMCP` | `hook_mcp_test.go` | T10a | T10a copies of `TestToolHookMCP*` |
+  | `errStream` | `stream_test.go` | T12 | T12 copy of `TestDrainEventStream_MidStreamError` |
 
 ## Phase 2 gate: changed signatures and complete caller lists
 
@@ -179,10 +186,12 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
     - Pre-built messages are validated after the memory load, with `Failure{Cause: CauseConfig, Msg: err.Error()}`.
     - The user message comes from the prompt, then stdin, then `defaultUserMessage`.
     - `paramsLine(cfg)` builds the params text exactly as the dry-run code does (`pkg/runner/run.go:332-338`).
-  - New `internal/agentrun/plan.go: Plan(spec Spec) (DryRunInfo, error)` fills every field as `pkg/runner/run.go:331-378` does. It never calls `Construct`, never opens the provider, creates no artifact directory, connects no MCP server, reads no header variables, and never calls the hook or observer.
+    - Max turns: T2 keeps only the negative-value check (`pkg/runner/run.go:114-116`) at its place in the order. The resolution to TOML and then the default 50 (`pkg/runner/run.go:131-137`) lands in T8a with its first reader, the loop.
+    - `prepared` gains each field in the task of its first reader.
+  - New `internal/agentrun/plan.go: Plan(spec Spec) (DryRunInfo, error)` fills every field as `pkg/runner/run.go:331-378` does. On failure the `error` is always a non-nil `*Failure`. On success `Plan` returns a literal `nil`, never a typed-nil `*Failure` in the interface. It never calls `Construct`, never opens the provider, creates no artifact directory, connects no MCP server, reads no header variables, and never calls the hook or observer.
   - Test first (RED against a stub `Plan` that returns a zero `DryRunInfo` and nil):
     - `internal/agentrun/run_test.go: TestRun_ParamsOutput`, the agentrun copy (R3), dry-run mode only. Same table rows and fixture as `pkg/runner/run_test.go:127-193`. Entry `Plan(Spec{…, Construct: <fails the test if called>})`, asserting `DryRunInfo.Params == tt.want`. T7b adds the verbose mode.
-    - `internal/agentrun/plan_test.go: TestPlan_FailurePrecedence`. Expected values come from the probe table. Each row asserts `Failure.Cause`, `Msg` and `errors.Unwrap` text:
+    - `internal/agentrun/plan_test.go: TestPlan_FailurePrecedence`. Expected values come from the probe table. Each failure row asserts that `errors.As(err, &f)` finds a `*Failure`, then `f.Cause`, `f.Msg` and `errors.Unwrap` text. Success rows assert `err == nil`:
       - malformed model `/` with a malformed `config.toml` → `config`, `invalid model`;
       - `MaxTurns` -1 → `config`;
       - `Tools` `{""}` → `config`;
@@ -193,7 +202,8 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
       - a 1 MiB prompt → success with `UserMessage` unchanged.
     - `internal/agentrun/plan_test.go: TestPlan_NoCredentialsNoSideEffects` (edge row 1):
       - setup: no API key anywhere; a constructor, hook and observer that each fail the test if called; TOML `[artifacts] enabled = true` with `XDG_CACHE_HOME=t.TempDir()`; a `Spec.MCPServers` entry whose header is `${AXE_PROBE_UNSET}`;
-      - expected: success; the cache directory stays empty; no MCP request reaches the recorder.
+      - the MCP server is `newMCPServersTestServer` (landed by this task, see the helper table);
+      - expected: success; the cache directory stays empty; the recorder count stays 0.
   - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
 - [ ] T3: R2 explicit/omitted adapter tests (characterization, test-only) — **R2**. Budget: 30 min
@@ -241,18 +251,19 @@ S1 is the enabling slice: S2 and S3 need the `Spec`, the shared resolution steps
 - [ ] T4: the adapter's dry-run path goes through `Plan` — **R2, R3**. Budget: 30 min
   - In `pkg/runner/run.go`, add the adapter functions `specFromOptions`, `hookFromOptions`, `observerFromOptions`, `dryRunInfoFromPlan` and `failureError`:
     - `specFromOptions` follows the R2 table. `StreamWriter` is `Stdout` (nil → `os.Stdout`) only when `JSON` is false. `Messages` comes from `toProviderMessages(opts.Messages)`. `MCPServers` comes from `mcpServerConfigs(opts.MCPServers)`, which clones the header maps.
-    - `failureError` maps `CauseConfig` → `&ConfigError{Msg, Err}` and `CauseRuntime` or `CauseCancelled` → `&RuntimeError{Msg, Err}`. T11 adds the provider-call branch.
-  - At the top of `run`, when `opts.DryRun`: call `agentrun.Plan(specFromOptions(opts, construct))`. On error, return `nil, failureError(f)`. Otherwise return `&Result{Content: "", DryRun: true, DryRunInfo: dryRunInfoFromPlan(info), DurationMs: time.Since(start).Milliseconds()}`.
+    - `failureError(f *agentrun.Failure) error` maps `CauseConfig` → `&ConfigError{Msg, Err}` and `CauseRuntime` or `CauseCancelled` → `&RuntimeError{Msg, Err}`. It is only called with a non-nil `f` and always returns one of those concrete pointers, unwrapped. T11 adds the provider-call branch.
+  - At the top of `run`, when `opts.DryRun`: `info, err := agentrun.Plan(specFromOptions(opts, construct))`. When `err != nil`, recover the failure with `var f *agentrun.Failure; errors.As(err, &f)` and return `nil, failureError(f)`. If `errors.As` fails (unreachable under `Plan`'s contract), return `nil, &RuntimeError{Msg: "dry run failed", Err: err}` rather than a typed-nil error. Otherwise return `&Result{Content: "", DryRun: true, DryRunInfo: dryRunInfoFromPlan(info), DurationMs: time.Since(start).Milliseconds()}`.
   - The engine's own dry-run block (`pkg/runner/run.go:329-381`) goes in the same edit, and the `if !opts.DryRun` guard around the artifact block (`pkg/runner/run.go:167`) becomes unconditional.
     - Depends on reads: none. The block is the only dry-run return, and nothing reads its locals afterwards.
-  - No RED (refactor). T2's tests drove `Plan`; T3 and the tests below are the evidence and pass unchanged:
+  - Test first: `pkg/runner/failure_error_test.go: TestFailureError_Causes` calls `failureError` directly (the only adapter test for `cancelled`, which `agentrun` never produces in 002). Rows: `CauseConfig` → `IsConfigError`, same `Msg`, `errors.Is` reaches `Err`; `CauseRuntime` → `IsRuntimeError`, same `Msg` and `Err`; `CauseCancelled` → `IsRuntimeError`, same `Msg` and `Err`. RED against a stub `failureError` that returns `&RuntimeError{}` for every cause.
+  - The dry-run switch itself is a refactor with no RED. T2's tests drove `Plan`; T3 and the tests below are the evidence and pass unchanged:
     - `go test -race -run 'TestRun_ParamsOutput|TestRun_PreBuiltMessages_DryRun|TestMCPServers_DryRunMergedNoHeaders|TestToolObserverDryRunAndBudget|TestMaxTurnsOption_NegativeConfigError|TestMCPServers_InvalidServerNoConnect|TestTools_UnknownNameConfigError|TestRun_OpenErrorMapping' ./pkg/runner`
-    - evidence in `cmd` (not touched): `go test -race -run 'TestRun_DryRun|TestRunCmd_DryRun|TestRun_MemoryEnabled_DryRun|TestIntegration_DryRun_ShowsTools|TestRun_InvalidModelFormat|TestRun_MissingAgent' ./cmd`
+    - evidence in `cmd` (not touched, so without `-race`): `go test -run 'TestRun_DryRun|TestRunCmd_DryRun|TestRun_MemoryEnabled_DryRun|TestIntegration_DryRun_ShowsTools|TestRun_InvalidModelFormat|TestRun_MissingAgent' ./cmd`
   - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
 ### S2 — `Run`, `Outcome` and the adapter (R4–R9)
 
-After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-only in `pkg/runner` and can run alongside T7–T10, which touch only `internal/agentrun`. T11 is last in S2.
+After T4. T5 lands first. T6a then T6b are test-only in `pkg/runner` and can run alongside T7–T10, which touch only `internal/agentrun`. T11 is last in S2.
 
 - [ ] T5: `DrainEventStream` has its one implementation in `agentrun` — **R6 (D8)**. Budget: 20 min
   - New `internal/agentrun/stream.go: DrainEventStream(stream *provider.EventStream, w io.Writer) (*provider.Response, error)`. Its body is `drainEventStream` (`pkg/runner/run.go:874`), moved verbatim from `pkg/runner/run.go:872-962`.
@@ -272,6 +283,8 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
       - `runtime`, not a provider call: `MaxTurns: 1` with a tool-use reply → `*RuntimeError` with `Msg` `agent exceeded maximum conversation turns (1)` and nil `Err`; stdout empty.
       - `runtime`, MCP connect: a closed `httptest` server URL in `Options.MCPServers` → `*RuntimeError` with `Msg` `failed to connect MCP server "<name>"` (edge row "MCP other connect failure").
       - `runtime`, MCP list: an inline `httptest` MCP handler that initializes and then answers `tools/list` with a JSON-RPC error → `*RuntimeError` with `Msg` `failed to list tools from MCP server "<name>"`.
+      - `runtime`, unreadable stdin (live, no pre-built messages): `Stdin` is a reader whose `Read` returns an error → `*RuntimeError` with `Msg` `failed to read stdin`, `errors.Unwrap` text `failed to read stdin: <reader error>` (probe value); no request reaches the mock; stdout empty.
+      - `runtime`, mid-stream provider error, not JSON, no tools: `Stream: true`, mock SSE body (`ContentType: "text/event-stream"`) that sends a text delta "partial" and then an `event: error` frame, as in `pkg/runner/run_test.go:375-382` → stdout is exactly "partial" (already streamed, not written again), nil `Result`, `IsRuntimeError`, and `err.Error()` equals the literal text observed before T11 (record it from the passing pre-switch run; it is today's `mapProviderError` output).
     - `TestOutcomeMapping_ArtifactsNilVersusEmpty`:
       - no artifact config → `Result.Artifacts == nil`;
       - `ArtifactDir: t.TempDir()` and no writes → `Result.Artifacts != nil && len == 0`;
@@ -320,10 +333,14 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
     - Test first, RED against T7a's `Run`:
       - Extend the `internal/agentrun` copy of `TestRun_ParamsOutput` with the verbose mode: entry `Run` with `Verbose: true`, and the `Params:` stderr assertion from `pkg/runner/run_test.go:185-186` verbatim.
       - Copy `TestRun_MemoryAppend`, `TestRun_PreBuiltMessages_MemoryAppend` and `TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage` with scripted fakes.
+      - New `internal/agentrun/artifacts_test.go: TestRun_ArtifactLifecycle`, with TOML `[artifacts] enabled = true` and `XDG_CACHE_HOME=t.TempDir()` (no `t.Parallel`, because the setenv is process-wide):
+        - success row: `Outcome.Artifacts` is non-nil and empty; after `Run` returns, `AXE_ARTIFACT_DIR` is unset and `<cache>/axe/artifacts` holds no run directory. RED against T7a, whose `Outcome.Artifacts` is nil.
+        - `KeepArtifacts` row: the run directory remains and stderr has `artifacts preserved: <dir>`.
+        - later-failure row: TOML `skill = "missing/SKILL.md"` gives cause `config` with `Msg` `failed to load skill`; afterwards `AXE_ARTIFACT_DIR` is unset and no run directory remains.
     - Implement:
       - the verbose header (`pkg/runner/run.go:515-550`) and the single-shot verbose and budget lines (`pkg/runner/run.go:603-617`), with `writeReportedCacheCounts` moved;
       - the memory load warnings, already in `prepare`, and the memory save on `ok` only (`pkg/runner/run.go:825-842`), with `firstUserMessageContent` on `provider.Message` and the placeholder text;
-      - the artifact step in `prepare` between workdir and files, live only (`pkg/runner/run.go:157-223`): resolution order, `AXE_ARTIFACT_DIR` setenv and unsetenv (unchanged until 006), tracker, and cleanup or the `artifacts preserved:` line in a deferred function that runs before `Run` returns;
+      - the artifact step in `prepare` between workdir and files, live only (`pkg/runner/run.go:157-223`): resolution order, `AXE_ARTIFACT_DIR` setenv (unchanged until 006) and tracker. `prepare` now returns a `cleanup func()` (a no-op when inactive) that unsets `AXE_ARTIFACT_DIR` and removes the generated directory or prints `artifacts preserved: <dir>`. `prepare` calls `cleanup` itself before returning any later failure (files, skill, stdin, memory, message validation), because today's deferred cleanup (`pkg/runner/run.go:209-221`) also runs on those returns. `Run` defers `cleanup` for every return after `prepare` succeeds, so it runs before `Run` returns;
       - `Outcome.Artifacts` non-nil when the tracker exists (`append([]artifact.Entry{}, tracker.Entries()...)`).
     - Artifact behaviour has no `agentrun` copy in the Move set. Its evidence is T11 (cmd artifact tests and T6a).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
@@ -335,25 +352,28 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
       - `TestRun_CacheUsageBoundaries` (assertions other than error text, nil `Result` and stdout JSON): it builds the real Anthropic provider through `Spec.Construct` against the same mock (B2 resolved).
     - Implement:
       - the loop (`pkg/runner/run.go:618-763`): budget checks before each call and before tools, the verbose turn lines, the max-turns `Failure{runtime, "agent exceeded maximum conversation turns (N)"}`, the budget stderr line and the summary;
-      - `defaultMaxConversationTurns` and max-turns resolution in `prepare`;
-      - `runState`, with `(*runState).executeToolCalls` taking the sequential path only: registry dispatch, `toolExecResult` and `CallRecord`.
+      - `defaultMaxConversationTurns` and the max-turns resolution (TOML, then 50; `pkg/runner/run.go:131-137`) in `prepare`, next to T2's negative-value check;
+      - `runState` with T8a's fields only (see the design choices), and `(*runState).executeToolCalls` taking the sequential path only: registry dispatch, `toolExecResult` and `CallRecord`.
     - Ceiling: when the tracker is exceeded, the Outcome has cause `ceiling`, a nil `Err` and every output field filled, and memory is not saved.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T8b: parallel dispatch and `call_agent` through the old engine — **R7 (D6)**. Budget: 30 min
-    - Test first, with these copies:
-      - `TestRun_ParallelToolExecution` and `TestRun_SequentialToolExecution`, with scripted fakes;
-      - `TestTools_OptionReplacesTOMLList` (live part; the dry-run part is adapter-owned) and `TestTools_NilUsesTOMLList`, with the real provider against the mock (D11), in `internal/agentrun/tools_option_test.go`.
-      - The `parallel = false` case is RED if T8a's sequential path is kept unconditionally for multi-call turns. Record the observed RED. If both cases already pass, record that and treat this task as structure-only.
+    - Test first:
+      - Copies with scripted fakes: `TestRun_ParallelToolExecution` and `TestRun_SequentialToolExecution`. These check content, tool-call count and request count only (`pkg/runner/run_test.go:647-743`), never concurrency, so they pass against T8a and are not the RED.
+      - Copies with the real provider against the mock (D11), in `internal/agentrun/tools_option_test.go`: `TestTools_OptionReplacesTOMLList` (live part; the dry-run part is adapter-owned) and `TestTools_NilUsesTOMLList`.
+      - New `internal/agentrun/dispatch_test.go: TestRun_ParallelCallsOverlap` (table), with TOML `tools = ["run_command"]`, `Workdir: t.TempDir()` and a `scriptedProvider` whose first reply has two `run_command` calls and whose second reply is final text. Call A runs `touch a; i=0; while [ ! -f b ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done; [ -f b ] && echo saw-b`, and call B is the mirror (`touch b`, waits for `a`, prints `saw-a`). The commands use only relative paths, so they pass `internal/tool/command_validation.go`. Each call waits at most 3 s. Read both tool results from the fake's second recorded request:
+        - parallel (no `[sub_agents_config]`): both results contain their `saw-` marker. RED against T8a, where call A waits out its bound before B starts, so A has no `saw-b`.
+        - `parallel = false`: call A's result has no `saw-b`, and call B's has `saw-a`. This passes before and after (the sequential guard).
+      - New `internal/agentrun/dispatch_test.go: TestRun_CallAgentToolOffered`: TOML `sub_agents = ["helper"]` and no hook, with a `scriptedProvider` that returns final text, so no nested run starts. The first recorded request's `Tools` contains a tool named `call_agent`. RED against T8a, which does no injection.
     - Implement:
       - the parallel branch with results in model order (`pkg/runner/run.go:1036-1090`);
       - dispatch order MCP → `call_agent` → registry (MCP lands in T9);
       - `call_agent` → `tool.ExecuteCallAgent(ctx, tc, execOpts)`, with `execOpts` built from `runState` exactly as `pkg/runner/run.go:974-991`. `AgentsDir` is the first of `Spec.AgentsDirs`, and `AgentsBase` is the workdir.
       - the `call_agent` tool injection (`pkg/runner/run.go:456-460`).
-    - `call_agent` has no `agentrun` copy (D9). Its evidence is T11: `TestBedrock_AWSRunParity`, `TestRun_SubAgent`, and the cmd sub-agent tests.
+    - Dispatching a `call_agent` call needs a nested run, which has no fake seam until 003, so it has no `agentrun` copy (D9). Its evidence is T11: `TestBedrock_AWSRunParity`, `TestRun_SubAgent`, and the cmd sub-agent tests.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
 
 - [ ] T9: MCP connect, classification, register and dispatch — **R7**. Budget: 30 min
-  - Test first, in `internal/agentrun/mcp_servers_test.go`, with copies of `newMCPServersTestServer` and `mcpServersRecorder`. RED against T8's `Run`, which connects no MCP:
+  - Test first, in `internal/agentrun/mcp_servers_test.go` (its helpers landed in T2). This task lands `hookTestToolResult` in `helpers_test.go` for the `TestMCPServers_EmptySliceUnchanged` copy. RED against T8's `Run`, which connects no MCP:
     - with the real provider against the mock (D11), because they read request bodies: `TestMCPServers_OptionsOnlyToolsInRequest`, `TestMCPServers_MergedDistinctNames` (live part), `TestMCPServers_HeaderExpandedOnWire`, `TestMCPServers_EmptySliceUnchanged` (live part), `TestMCPServers_VerboseNoHeaders`;
     - with a scripted fake: `TestMCPServers_InvalidServerNoConnect` (request-count assertions; error type is adapter-owned);
     - in `internal/agentrun/tools_option_test.go`, with the real provider: `TestTools_MCPShadowingFollowsEffectiveList`.
@@ -391,7 +411,7 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
     - `executeToolCalls`, `dispatchMCPToolCall`, `callToolObserver`, `writeReportedCacheCounts`, `toolExecResult`, `defaultUserMessage` and `defaultMaxConversationTurns` are read only inside `run`'s live body.
     - `callToolHook`, `errHookPanic` and `toolDenyText` (`pkg/runner/hook.go:9-11`, `pkg/runner/hook.go:71-84`) are read only by `executeToolCalls`.
     - `firstUserMessageContent` (`pkg/runner/messages.go:67-76`) is read only at `pkg/runner/run.go:833`.
-    - All of these have `agentrun` replacements from T7–T10, so this task runs after T10b. The hook.go doc comments and exported types stay byte-identical.
+    - All of these have `agentrun` replacements from T7–T10, so this task runs after T10b. The hook.go doc comments and exported types stay byte-identical; its `errors` import goes with `errHookPanic`, and `run.go` drops imports left unused.
   - The live body of `run` (`pkg/runner/run.go:79-845`) becomes:
     1. `o := agentrun.Run(ctx, specFromOptions(opts, construct))`.
     2. On `CauseConfig`, `CauseRuntime` or `CauseCancelled`, return `nil, failureError(o.Err)`. Add the provider-call branch: `ProviderCall` → `mapProviderError(o.Err.Err)`.
@@ -407,7 +427,7 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
   - No RED (switch). Evidence, all unchanged and passing:
     - `go test -race ./pkg/runner/...`. This covers every Stay, deferred and not-yet-moved Move test, plus T3, T6a and T6b.
     - `go test -race ./internal/agentrun/...`.
-    - evidence in `cmd` (not touched; R4 acceptance requires every cmd test): `go test -race ./cmd/...`.
+    - evidence in `cmd` (not touched, so without `-race`; R4 acceptance requires every cmd test): `go test ./cmd/...`.
   - Acceptance checks (R1):
     - `go list -deps ./internal/agentrun | grep -c 'jrswab/axe/pkg/runner'` prints `0`.
     - `rg -n 'executeToolCalls|mcpclient\.Connect|for turn :=' pkg/runner/run.go` prints nothing.
@@ -419,7 +439,7 @@ After T4. T5 lands first, T12 (S3) follows it, and then T7a. T6a/T6b are test-on
 The lanes run in parallel by file. T12 runs right after T5. T13–T17 run after T11. T13 and T14 edit different functions of `pkg/runner/run_test.go`; in one worktree, run them in sequence. Each task records its rows of the assertion ledger in the checkpoint: for each moved or split function, the file and function where each original assertion now lives.
 
 - [ ] T12: `stream_test.go` tests move to `agentrun` — **R6, R10**. Budget: 20 min
-  - New `internal/agentrun/stream_test.go` with `nopCloser`, `makeStream`, `errStream` and the eleven tests from `pkg/runner/stream_test.go:47-342`: the ten `TestDrainEventStream_*` plus `TestLargeIntegerArgs_DrainErrors`. The only call-shape change is `drainEventStream(` → `DrainEventStream(`. Every assertion is byte-identical.
+  - New `internal/agentrun/stream_test.go` with `errStream` and the eleven tests from `pkg/runner/stream_test.go:47-342`: the ten `TestDrainEventStream_*` plus `TestLargeIntegerArgs_DrainErrors`. `nopCloser` and `makeStream` are already in `internal/agentrun/helpers_test.go` (T2). The only call-shape change is `drainEventStream(` → `DrainEventStream(`. Every assertion is byte-identical.
   - `pkg/runner/stream_test.go` keeps the helpers that remaining `pkg/runner` tests use, byte-identical (`pkg/runner/stream_test.go:14-31`), and no `Test` function. Its import block shrinks to what those helpers use. `errStream` (`pkg/runner/stream_test.go:33-45`) is deleted (B1 resolved).
   - Verify: `go test -race ./internal/agentrun/... ./pkg/runner/...`; `golangci-lint run ./internal/agentrun/... ./pkg/runner/...`.
 
@@ -514,14 +534,14 @@ Can be drafted alongside S3 after T11.
     - `rg -n 'Construct' pkg/runner/run.go` shows only the `run` parameter passed through `specFromOptions`.
   - Docs: `AGENTS.md:44` and `AGENTS.md:48` name `internal/agentrun`. `TAGS.md` registers `agentrun`. `git diff 6baadba -- GLOSSARY.md CHANGELOG.md docs/src` prints nothing.
   - Gates (R13), in order, recording each command's exit status:
-    1. `go test -race ./...` (declared gate in `.agents/factory-gates.json`)
+    1. The declared test gate in `.agents/factory-gates.json` (`go test -race ./...`): do not run it here. The Factory completion gate runs it; record its result and exit status from the orchestrator's evidence.
     2. `golangci-lint run` (declared gate)
     3. `make apidiff`, which must report no change to `pkg/runner`
     4. `.agents/scripts/ci-check integrity` (gofmt, `go mod verify`, `go mod tidy -diff`)
     5. `.agents/scripts/ci-check vet`
     6. `.agents/scripts/ci-check build`
     7. `~/.agents/scripts/docs-lint --since 6baadba`
-  - `.agents/scripts/ci-check test` is `go test -race -v ./...`, the same suite as gate 1, so it may be skipped as a duplicate; say so. Report any gate not run, with the reason:
+  - `.agents/scripts/ci-check test` is `go test -race -v ./...`, the same suite as gate 1, so it is not run here either; say so. Report any gate not run, with the reason:
     - Docker smoke, actionlint and the Python helper tests apply only to workflow, container or script changes, and 002 has none.
     - `mdbook` does not apply, because `docs/src` is unchanged.
 
@@ -532,11 +552,11 @@ Can be drafted alongside S3 after T11.
 | R1 | T1, T2, T7a (nil writers), T11 (run.go no longer holds the engine), T19 (deps and no `var`) |
 | R2 | T1 (seed messages), T2, T3 (explicit/omitted tests and evidence table), T4, T6b and T10a/T10b (hook contract) |
 | R3 | T2, T4, T7b (verbose `Params`), T13 (`TestRun_ParamsOutput` split) |
-| R4 | T6a, T6b, T7a, T8a (ceiling), T11 |
+| R4 | T4 (`TestFailureError_Causes`, incl. `cancelled`), T6a, T6b, T7a, T8a (ceiling), T11 |
 | R5 | T7a, T11 (zero diff for `credentials_option_test.go`, `provider_open_test.go`, `bedrock_parity_test.go`) |
 | R6 | T5, T7a, T7b, T8a, T12, T11 (`large_integer_args_test.go` zero diff, `TestRun_StreamDecisionThroughSupportsStream`) |
 | R7 | T8b, T9, T10a, T10b, T6b, T11 (`internal/tool` zero diff, parity and deferred sub-agent tests) |
-| R8 | T7b, T6a (artifacts nil/empty), T11 (cmd artifact and memory tests) |
+| R8 | T7b (`TestRun_ArtifactLifecycle`), T6a (artifacts nil/empty), T11 (cmd artifact and memory tests) |
 | R9 | T7a (concurrency test), T11, T19 |
 | R10 | T7a–T10b (copies), T12–T17 (moves and splits), T19 (name check, diffs, ledger) |
 | R11 | every task; T19 (full apidiff, `make apidiff`) |
@@ -544,7 +564,7 @@ Can be drafted alongside S3 after T11.
 | R13 | T18 (docs), T19 (gates) |
 | D1 | T2, T4, T5, T7–T11 (engine in `agentrun`; adapter-owned facts stay in `pkg/runner`) |
 | D2 | T1, T2 |
-| D3 | design choices (`Cause`); T4 and T11 (`failureError`) |
+| D3 | design choices (`Cause`); T4 (`failureError`, `TestFailureError_Causes`) and T11 |
 | D4 | design choices (`Failure.ProviderCall`); T7a, T11; `TestMapProviderError_*` unchanged |
 | D5 | design choices (no Ceilings field); T2, T8a |
 | D6 | T8b |
@@ -552,19 +572,19 @@ Can be drafted alongside S3 after T11.
 | D8 | T5, T11 (`run` and `drainEventStream` keep their signatures) |
 | D9 | T13–T17 move only the 59 listed functions; deferred tests stay byte-identical (T19 diff checks) |
 | D10 | T11, T18 |
-| D11 | T7a, T8b, T9, T10a, T10b (real provider only where request bodies or headers are read); blocker B2 |
+| D11 (amended) | T7a, T8b, T9, T10a, T10b (real provider where request bodies or headers are read); T8a `TestRun_CacheUsageBoundaries` (literal wire fixtures whose parsing is tested; B2 resolved) |
 | D12 | T18 |
 
 | Edge case | Tasks / pinning tests |
 |---|---|
 | Dry run with no API key or region | T2 `TestPlan_NoCredentialsNoSideEffects`; `TestRun_ParamsOutput` (fails if constructed) |
 | Dry run with malformed model, unknown agent, negative `MaxTurns`, invalid messages | T2 `TestPlan_FailurePrecedence`; T4 evidence (`TestMaxTurnsOption_NegativeConfigError`, cmd `TestRun_InvalidModelFormat`, `TestRun_MissingAgent`) |
-| Unreadable stdin, no pre-built messages | T2 (Plan row); probe (live); T11 |
+| Unreadable stdin, no pre-built messages | T2 (Plan row); T6a live stdin row through `runner.Run` |
 | Stream requested, no tools, not JSON | T3 `TestOptionsMapping_Stream`; `TestRun_Streaming`; cmd `TestIntegration_Streaming_SingleShot_Anthropic` |
 | Stream requested with JSON | T7a `TestRun_NilWritersStillStream`; cmd `TestIntegration_Streaming_JSON_Buffers` |
 | Stream requested with tools | cmd `TestIntegration_Streaming_WithTools` (T11 evidence) |
 | Stream requested, provider lacks streaming | `TestRun_StreamDecisionThroughSupportsStream` (zero diff) |
-| Mid-stream error | `TestRun_CacheUsageBoundaries` (T8a copy; T13 split keeps the error and stdout checks); T12 `TestDrainEventStream_MidStreamError` |
+| Mid-stream error | T6a mid-stream row (non-JSON: streamed text stays on stdout, error from `mapProviderError`); `TestRun_CacheUsageBoundaries` (JSON case; T8a copy, T13 split); T12 `TestDrainEventStream_MidStreamError` |
 | Budget exceeded after single shot or in the loop | T6a ceiling row; T8a; `TestRun_BudgetExceeded`; cmd `TestRun_BudgetExceeded_ConversationLoop`, `TestRun_BudgetExceeded_NoMemoryAppend` |
 | `MaxTokens` explicit 0 versus nil | T3 `TestOptionsMapping_MaxTokens` |
 | Max turns with pending tool calls | T6a; `TestRun_MaxTurnsExceeded`; T8a copy of `TestRun_MaxTurnsConfigured` |
@@ -584,9 +604,9 @@ Can be drafted alongside S3 after T11.
 | Pre-built messages with no user message, memory enabled | T7b copy of `TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage` |
 | Artifacts inactive versus active with no files | T6a `TestOutcomeMapping_ArtifactsNilVersusEmpty` |
 | Generated artifact directory with and without `KeepArtifacts` | cmd `TestRun_AutoGeneratedArtifactsCleanedUp`, `TestRun_KeepArtifactsPreservesDirectory` (T11 evidence) |
-| `call_agent` in a turn, parallel and sequential | T8b; `TestBedrock_AWSRunParity`; cmd `TestIntegration_Tools_MixedWithSubAgents_Sequential`, `TestIntegration_Tools_MixedWithSubAgents_Parallel` |
+| `call_agent` in a turn, parallel and sequential | T8b (`TestRun_ParallelCallsOverlap`, `TestRun_CallAgentToolOffered`); `TestBedrock_AWSRunParity`; cmd `TestIntegration_Tools_MixedWithSubAgents_Sequential`, `TestIntegration_Tools_MixedWithSubAgents_Parallel` |
 | Nil `Stdout`, `Stderr`, `Stdin` | T3 `TestOptionsMapping_NilWriters`; T7a; cmd `TestRun_Success` (nil `Stdin`) |
-| Concurrent runs | T7a `TestRun_ConcurrentRunsUseOwnProviders`; `TestCredentialsOption_ParallelRun`; T19 `go test -race ./...` |
+| Concurrent runs | T7a `TestRun_ConcurrentRunsUseOwnProviders`; `TestCredentialsOption_ParallelRun`; the Factory completion gate (recorded in T19) |
 
 | Acceptance check (spec) | Task |
 |---|---|
@@ -598,7 +618,7 @@ Can be drafted alongside S3 after T11.
 | R6: stream tests on `agentrun`; `large_integer_args_test.go` zero diff | T12, T19 |
 | R7: parity, deferred, hook, observer and MCP tests; `internal/tool` zero diff | T11, T19 |
 | R8: cmd artifact and memory tests | T11 |
-| R9: `go test -race ./...`, `TestCredentialsOption_ParallelRun`, the concurrency test | T7a, T19 |
+| R9: race-clean suite (Factory completion gate, recorded in T19), `TestCredentialsOption_ParallelRun`, the concurrency test | T7a, T19 |
 | R10: `comm`, zero-diff and diff-shape checks; ledger | T12–T17, T19 |
 | R11: `make apidiff` and full apidiff | T19 |
 | R12: discovery lists the anchors; registry matches | T18 |
@@ -607,15 +627,16 @@ Can be drafted alongside S3 after T11.
 ## Ordering and parallel work
 
 1. **S1, in order:** T1 → T2 → T3 → T4. T3 is test-only and may run in parallel with T1–T2, but it must pass before T4 lands.
-2. **S2:** T5, then T12 (S3, so that `makeStream` exists in `agentrun` before the helper copies), then T7a → T7b → T8a → T8b → T9 → T10a → T10b → T11. These all edit `internal/agentrun/run.go` or `dispatch.go`, so they run in sequence.
-   - T6a and T6b touch only the new `pkg/runner/outcome_mapping_test.go`. They run in parallel with T7–T10, and must pass before T11.
-3. **S3, after T11, in parallel by file:** T13/T14 (`run_test.go`; in sequence if they share a worktree), T15, T16 and T17. T12 is already done.
+2. **S2:** T5, then T7a → T7b → T8a → T8b → T9 → T10a → T10b → T11. These all edit `internal/agentrun/run.go`, `prepare.go` or `dispatch.go`, so they run in sequence.
+   - T6a → T6b, in that order: T6a creates `pkg/runner/outcome_mapping_test.go` and T6b adds to it. They touch only that file, run in parallel with T7–T10, and must pass before T11.
+   - T12 (S3) can run any time after T5, in parallel with T7–T11; it touches only the two `stream_test.go` files.
+3. **S3, after T11, in parallel by file:** T13/T14 (`run_test.go`; in sequence if they share a worktree), T15, T16 and T17. T12 needs only T5.
 4. **S4:** T18 can be drafted after T11, alongside S3.
 5. **T19** runs last.
 
 The build and `go test -race` on the touched packages stay green after every task. Each task is committable alone:
 - Helpers that lose their last caller go in the same task as that caller: `validRoles` in T1; the runner engine helpers in T11; the moved test helpers in T12–T17.
-- No `agentrun` helper lands before its first use: `defaultMaxConversationTurns` lands in T8a, `firstUserMessageContent` and `writeReportedCacheCounts` in T7b.
+- No `agentrun` helper lands before its first use: `defaultMaxConversationTurns` and the max-turns resolution land in T8a, `firstUserMessageContent` and `writeReportedCacheCounts` in T7b, `runState` fields as listed in the design choices, the deny text in T10a, the observer panic line in T10b, and the test helpers per the helper table.
 
 ## Blockers
 
