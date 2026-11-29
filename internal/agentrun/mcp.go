@@ -35,7 +35,7 @@ func connectMCP(ctx context.Context, servers []agent.MCPServerConfig, req *provi
 		client, connErr := mcpclient.Connect(ctx, serverCfg)
 		if connErr != nil {
 			_ = mcpRouter.Close()
-			if errors.Is(connErr, envinterp.ErrUnsetEnv) || strings.Contains(connErr.Error(), "environment variable") || strings.Contains(connErr.Error(), "unsupported MCP transport") {
+			if classifyConnectError(connErr) == CauseConfig {
 				return nil, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
 			}
 			return nil, &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
@@ -67,4 +67,23 @@ func connectMCP(ctx context.Context, servers []agent.MCPServerConfig, req *provi
 		req.Tools = append(req.Tools, filtered...)
 	}
 	return mcpRouter, nil
+}
+
+// classifyConnectError maps an MCP connect error to its Outcome cause. Typed
+// checks run first; the text match is a compatibility fallback for errors that
+// carry no type.
+//
+// @anchor:agentrun:policy Classify MCP connect errors as config (unset env, unsupported transport) or runtime.
+func classifyConnectError(err error) Cause {
+	if errors.Is(err, envinterp.ErrUnsetEnv) {
+		return CauseConfig
+	}
+	var transportErr *mcpclient.UnsupportedTransportError
+	if errors.As(err, &transportErr) {
+		return CauseConfig
+	}
+	if msg := err.Error(); strings.Contains(msg, "environment variable") || strings.Contains(msg, "unsupported MCP transport") {
+		return CauseConfig
+	}
+	return CauseRuntime
 }
