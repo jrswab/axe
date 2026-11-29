@@ -172,35 +172,169 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		return sendErr
 	}
 
-	// Single-shot: no tools, no conversation loop
-	if err := sendRequest(); err != nil {
+	var totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheWriteTokens, totalToolCalls int
+	var calls []CallRecord
+
+	if len(req.Tools) == 0 {
+		// Single-shot: no tools, no conversation loop
+		if err := sendRequest(); err != nil {
+			if spec.Verbose {
+				_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+			}
+			return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
+		}
+		// Append assistant response to message history
+		req.Messages = append(req.Messages, provider.Message{
+			Role:    "assistant",
+			Content: resp.Content,
+		})
+		totalInputTokens = resp.InputTokens
+		totalOutputTokens = resp.OutputTokens
+		totalCacheReadTokens = resp.CacheReadTokens
+		totalCacheWriteTokens = resp.CacheWriteTokens
+		tracker.Add(resp.InputTokens, resp.OutputTokens)
+
+		if tracker.Exceeded() {
+			_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
+		}
+
 		if spec.Verbose {
 			_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+			if tracker.Max() > 0 {
+				_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output (cumulative, budget: %d/%d)\n", resp.InputTokens, resp.OutputTokens, tracker.Used(), tracker.Max())
+				_, _ = fmt.Fprintf(stderr, "Cache:    %d read, %d written\n", resp.CacheReadTokens, resp.CacheWriteTokens)
+			} else {
+				_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output\n", resp.InputTokens, resp.OutputTokens)
+				writeReportedCacheCounts(stderr, resp.CacheReadTokens, resp.CacheWriteTokens)
+			}
+			_, _ = fmt.Fprintf(stderr, "Stop:     %s\n", resp.StopReason)
 		}
-		return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
-	}
-	req.Messages = append(req.Messages, provider.Message{
-		Role:    "assistant",
-		Content: resp.Content,
-	})
-	tracker.Add(resp.InputTokens, resp.OutputTokens)
-
-	if tracker.Exceeded() {
-		_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
-	}
-
-	if spec.Verbose {
-		_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
-		if tracker.Max() > 0 {
-			_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output (cumulative, budget: %d/%d)\n", resp.InputTokens, resp.OutputTokens, tracker.Used(), tracker.Max())
-			_, _ = fmt.Fprintf(stderr, "Cache:    %d read, %d written\n", resp.CacheReadTokens, resp.CacheWriteTokens)
-		} else {
-			_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output\n", resp.InputTokens, resp.OutputTokens)
-			writeReportedCacheCounts(stderr, resp.CacheReadTokens, resp.CacheWriteTokens)
+	} else {
+		rs := &runState{
+			cfg:             cfg,
+			registry:        registry,
+			verbose:         spec.Verbose,
+			stderr:          stderr,
+			workdir:         p.workdir,
+			artifactDir:     p.artifactDir,
+			artifactTracker: p.artifactTracker,
 		}
-		_, _ = fmt.Fprintf(stderr, "Stop:     %s\n", resp.StopReason)
+
+		// Conversation loop: handle tool calls
+		budgetExceeded := false
+		for turn := 0; turn < p.maxTurns; turn++ {
+			// Check budget before making LLM call
+			if tracker.Exceeded() {
+				budgetExceeded = true
+				break
+			}
+
+			if spec.Verbose {
+				pendingToolCalls := 0
+				for _, m := range req.Messages {
+					if m.Role == "tool" {
+						pendingToolCalls += len(m.ToolResults)
+					}
+				}
+				if streamEnabled {
+					_, _ = fmt.Fprintf(stderr, "[turn %d] Streaming request (%d messages)\n", turn+1, len(req.Messages))
+				} else {
+					_, _ = fmt.Fprintf(stderr, "[turn %d] Sending request (%d messages, %d tool calls pending)\n", turn+1, len(req.Messages), pendingToolCalls)
+				}
+			}
+
+			if err := sendRequest(); err != nil {
+				if spec.Verbose {
+					_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+				}
+				return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
+			}
+
+			totalInputTokens += resp.InputTokens
+			totalOutputTokens += resp.OutputTokens
+			totalCacheReadTokens += resp.CacheReadTokens
+			totalCacheWriteTokens += resp.CacheWriteTokens
+			tracker.Add(resp.InputTokens, resp.OutputTokens)
+
+			if spec.Verbose {
+				label := "Received response"
+				if streamEnabled {
+					label = "Stream complete"
+				}
+				_, _ = fmt.Fprintf(stderr, "[turn %d] %s: %s (%d tool calls)\n", turn+1, label, resp.StopReason, len(resp.ToolCalls))
+			}
+
+			// Append assistant response to history before deciding if we continue
+			req.Messages = append(req.Messages, provider.Message{
+				Role:      "assistant",
+				Content:   resp.Content,
+				ToolCalls: resp.ToolCalls,
+			})
+
+			// No tool calls: conversation is done
+			if len(resp.ToolCalls) == 0 {
+				break
+			}
+
+			// Stop before executing tools if budget is exceeded
+			if tracker.Exceeded() {
+				budgetExceeded = true
+				break
+			}
+
+			totalToolCalls += len(resp.ToolCalls)
+
+			// Execute tool calls
+			results, f := rs.executeToolCalls(ctx, resp.ToolCalls)
+			if f != nil {
+				return failed(f)
+			}
+
+			for i, tc := range resp.ToolCalls {
+				calls = append(calls, CallRecord{
+					Name:      tc.Name,
+					Arguments: tc.Arguments,
+					Output:    results[i].Result.Content,
+					IsError:   results[i].Result.IsError,
+					Turn:      turn,
+					Duration:  results[i].Duration,
+				})
+			}
+
+			// Append tool result message
+			toolResults := make([]provider.ToolResult, len(results))
+			for i, r := range results {
+				toolResults[i] = r.Result
+			}
+			req.Messages = append(req.Messages, provider.Message{
+				Role:        "tool",
+				ToolResults: toolResults,
+			})
+		}
+
+		// Check if we exhausted turns
+		if !budgetExceeded && resp != nil && len(resp.ToolCalls) > 0 {
+			return failed(&Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", p.maxTurns)})
+		}
+
+		if tracker.Exceeded() {
+			_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
+		}
+
+		if spec.Verbose {
+			_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+			if tracker.Max() > 0 {
+				_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output (cumulative, budget: %d/%d)\n", totalInputTokens, totalOutputTokens, tracker.Used(), tracker.Max())
+				_, _ = fmt.Fprintf(stderr, "Cache:    %d read, %d written\n", totalCacheReadTokens, totalCacheWriteTokens)
+			} else {
+				_, _ = fmt.Fprintf(stderr, "Tokens:   %d input, %d output (cumulative)\n", totalInputTokens, totalOutputTokens)
+				writeReportedCacheCounts(stderr, totalCacheReadTokens, totalCacheWriteTokens)
+			}
+			_, _ = fmt.Fprintf(stderr, "Stop:     %s\n", resp.StopReason)
+		}
 	}
 
+	// A ceiling Outcome carries every output field; memory is not saved.
 	cause := CauseOK
 	if tracker.Exceeded() {
 		cause = CauseCeiling
@@ -221,11 +355,13 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		Model:            resp.Model,
 		StopReason:       resp.StopReason,
 		CacheStatus:      resp.CacheStatus,
-		InputTokens:      resp.InputTokens,
-		OutputTokens:     resp.OutputTokens,
-		CacheReadTokens:  resp.CacheReadTokens,
-		CacheWriteTokens: resp.CacheWriteTokens,
+		InputTokens:      totalInputTokens,
+		OutputTokens:     totalOutputTokens,
+		CacheReadTokens:  totalCacheReadTokens,
+		CacheWriteTokens: totalCacheWriteTokens,
 		Cost:             resp.Cost,
+		ToolCalls:        totalToolCalls,
+		Calls:            calls,
 		Messages:         req.Messages,
 		RetryAttempts:    retryProv.Attempts(),
 		Budget: BudgetState{
