@@ -36,10 +36,10 @@
 - T8b: `checked`
 - T8c: `checked`
 - T9: `checked`
-- T10: `unchecked`
-- T11: `unchecked`
-- T11a: `unchecked`
-- T11b: `unchecked`
+- T10: `checked`
+- T11: `checked`
+- T11a: `checked`
+- T11b: `checked`
 - T12: `unchecked`
 - T13: `unchecked`
 - T13a: `unchecked`
@@ -48,8 +48,8 @@
 - T15: `unchecked`
 - T16: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Gate at a1f0088, T10-T11b reviews, T12-T13b
-- Last completed phase/task/gate and timestamp: T1-T9, 2026-11-29T22:21:02.448635+00:00
+- Next safe action: Gate at 96c0be5; T12-T13b review; T14-T15
+- Last completed phase/task/gate and timestamp: T10-T11b, 2026-11-29T22:43:01.271743+00:00
 
 ## Gate evidence
 
@@ -219,8 +219,29 @@ Commits a2ce260 (T1), 382cc5f (T2), 97a85c7 (T3), e287a59 (T4), 53c65d2 (T5), 84
 
 - Next action: Gate at a1f0088, T10-T11b reviews, T12-T13b
 
+### T10-T11b
+
+- Gate: T10-T11b
+- Commands/results:
+Commits 91d9c5e (T10), 7975ff5 (T11a), a1f0088 (T11b). Refactors (no RED): all T4-T9 tests and the 27 moved tests pass unchanged; R1 grep empty; internal/tool imports no agentrun. Gate gate-test-a255dcaec224-20261129T222103Z go test -race ./... exit 0. Review round 1 (f59c74f..a1f0088): Spec APPROVED, Standards APPROVED, Design APPROVED WITH NITS (turnLoop nil tracker - fixed in T13b 96c0be5 with nil guards loop.go:36,70,95, covered by moved tests with nil BudgetTracker).
+- HEAD commit SHA: `96c0be50b9b32fb528ee15e38cc9afdaa4766dcc`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Gate at 96c0be5; T12-T13b review; T14-T15
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Gate at a1f0088, T10-T11b reviews, T12-T13b
+- Next action: Gate at 96c0be5; T12-T13b review; T14-T15

@@ -362,7 +362,7 @@ Order: T2 → T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (t
   - Passes before T11b, and again unchanged after T11b and T13b.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`.
 
-- [ ] T10: the nested engine moves into `agentrun`; the old engine leaves `internal/tool` — **R1**. Budget: 30 min
+- [x] T10: the nested engine moves into `agentrun`; the old engine leaves `internal/tool` — **R1**. Budget: 30 min
   - Pure move, no behaviour change. In `internal/agentrun/nested.go`, the body of `CallAgent` becomes today's `ExecuteCallAgent` body (`internal/tool/tool.go:92-372`), with `opts` typed `Parent`.
   - The helpers move as:
     - `runConversationLoop` → `nestedConversationLoop`. Its grandchild `ExecuteOptions` literal (`internal/tool/tool.go:433-447`) becomes a `Parent` literal without `ParentModel` and `MCPRouter`, and it recurses through `CallAgent`.
@@ -381,14 +381,14 @@ Order: T2 → T3 → T4 → T5 → T6. T7a–T7c and T8a–T8c start after T4 (t
     - `git grep -n -E '\bExecuteCallAgent\b|\bExecuteOptions\b|\brunConversationLoop\b|\bdispatchToolCall\b' -- '*.go'` prints nothing.
   - Verify: `golangci-lint run ./internal/agentrun/... ./internal/tool/...`.
 
-- [ ] T11: top-level pieces the nested run will share (parent; split below) — **R2, R6 (enabling S3)**
-  - [ ] T11a: `openProvider` and `newRequest` — **D10**. Budget: 20 min
+- [x] T11: top-level pieces the nested run will share (parent; split below) — **R2, R6 (enabling S3)**
+  - [x] T11a: `openProvider` and `newRequest` — **D10**. Budget: 20 min
     - In `internal/agentrun/run.go`, add `openProvider` around the one `provider.Open` call (`internal/agentrun/run.go:43-51`). It carries `// @anchor:provider:configuration Open the provider of a Main or Nested Run from its model, [retry] and the constructor seam; Main Runs also pass overrides, and Nested setup text stays path-free.` This anchor replaces the one at `internal/agentrun/run.go:43`, which moves with the call and is not left behind.
     - Add `newRequest`. It builds the request of `internal/agentrun/run.go:74-96` and carries `// @anchor:provider:policy Resolve each run's own cache choice, defaulting to enabled, at every depth.` on the cache choice.
     - `Run` uses both, and its error mapping stays where it is. The nested code still has its own `Open` and request until T12.
     - No RED (refactor). Evidence, unchanged: `go test -race ./internal/agentrun/...`; `go test -run 'TestRun_OpenErrorMapping|TestRun_ParamsOutput|TestBedrock_AWSRunParity|TestCredentialsOption_' ./pkg/runner` (not touched, so without `-race`).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T11b: `turnLoop` — **R6, D-AG8**. Budget: 30 min
+  - [x] T11b: `turnLoop` — **R6, D-AG8**. Budget: 30 min
     - New `internal/agentrun/loop.go`. Move the turn loop (`internal/agentrun/run.go:252-362`) out of `Run` and into `(*runState).turnLoop`, as the design choices say. Add the `runState` fields `maxTurns`, `observer` and `streamEnabled`. The verbose `Duration:` print on a send failure (`internal/agentrun/run.go:276-278`) stays in `Run`, which prints it only when `loopResult.failure.ProviderCall` is true; `turnLoop` has no start time and prints no `Duration:` line.
     - `Run` keeps the single-shot path (`internal/agentrun/run.go:194-227`, no budget check before its call), the post-loop budget line and summary (`internal/agentrun/run.go:364-378`), and the Outcome build.
     - The turn-0 path for an exhausted budget is unchanged. It breaks with `budgetExceeded` and a nil response, so the top-level behaviour with a negative `MaxTokens` and tools is kept exactly (D-AG8).
