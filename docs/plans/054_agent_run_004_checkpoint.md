@@ -21,27 +21,27 @@
 - Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- T1: `unchecked`
-- T2: `unchecked`
-- T2a: `unchecked`
-- T2b: `unchecked`
-- T3: `unchecked`
-- T3a: `unchecked`
-- T3b: `unchecked`
-- T4: `unchecked`
-- T4a: `unchecked`
-- T4b: `unchecked`
-- T4c: `unchecked`
-- T5a: `unchecked`
-- T5: `unchecked`
-- T5c: `unchecked`
-- T5d: `unchecked`
-- T6: `unchecked`
+- T1: `checked`
+- T2: `checked`
+- T2a: `checked`
+- T2b: `checked`
+- T3: `checked`
+- T3a: `checked`
+- T3b: `checked`
+- T4: `checked`
+- T4a: `checked`
+- T4b: `checked`
+- T4c: `checked`
+- T5a: `checked`
+- T5: `checked`
+- T5c: `checked`
+- T5d: `checked`
+- T6: `checked`
 - T7: `unchecked`
 - T8: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Implement T1
-- Last completed phase/task/gate and timestamp: planning review checklist r2, 2026-11-30T01:55:24.748670+00:00
+- Next safe action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8
+- Last completed phase/task/gate and timestamp: groups 1-2 (T1-T6), 2026-11-30T02:28:38.491823+00:00
 
 ## Gate evidence
 
@@ -190,8 +190,29 @@ Planning review round 2 (checklist, d3cb0ab): APPROVED, no new findings. Cap sna
 
 - Next action: Implement T1
 
+### groups 1-2 (T1-T6)
+
+- Gate: groups 1-2 (T1-T6)
+- Commands/results:
+Group 1: 2c6aa2f (T1), 87372a0 (T2a), 737f83f (T3a), 6968b26 (T4a), da963bd (T5a), 70a0532 (T6; approved P3 rewrite of TestRun_NegativeMaxTokensSingleShot -> TestRun_NegativeMaxTokensConfigError per fact map). Gate gate-test-70a0532cbfe0-20261130T021145Z exit 0. Review round 1 (1776384..70a0532): Spec APPROVED; Standards APPROVED WITH NITS (context_end_test elapsed checks; unused errBuf); Design APPROVED WITH NITS (guard untested until T5d - resolved, mutation check shows TestRun_ContextEndErrorsUnchanged and the exit-3 cmd test fail without it; SequentialCallTimersStartPerCall margin). Group 2: d631f61 (T2b; approved own-budget row rewrite, test renamed TestCallAgent_OwnCeilingsTighten), e7fa1fe (T3b; approved DepthLimitReached rewrite as 3 subtests), 00b7d51 (T4b), 76ad018 (T4c), c85235f (T5c; D9 comments), f17632e (T5d; approved observer/hook cause rewrites, 2 lines each). RED observed per task; group-1 characterization re-run green after each task. endedCause at exactly 5 sites.
+- HEAD commit SHA: `f17632ef583ccb0787781d55fdbb0c4c5c9b0da6`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Implement T1
+- Next action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8

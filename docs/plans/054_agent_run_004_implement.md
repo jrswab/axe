@@ -165,7 +165,7 @@ Pre-flight: no checklist command runs `go install` or sets `GOPROXY=`. `make api
 
 T1 enables the S1 wiring, because a Nested Run needs a budget that charges its ancestors and sees their exhaustion. Readiness proof: after T1, `go test -race ./internal/budget/...` passes, and `TestBudgetTracker_Child` shows that a grandchild's tokens reach the root.
 
-- [ ] T1: parent/child trackers in `internal/budget` — **R1 (enabling)**. Budget: 30 min. Package: `internal/budget`. Runs in parallel with T2a–T6.
+- [x] T1: parent/child trackers in `internal/budget` — **R1 (enabling)**. Budget: 30 min. Package: `internal/budget`. Runs in parallel with T2a–T6.
   - Test first, in the new `internal/budget/hierarchy_test.go`:
     - `TestBudgetTracker_Child` (table). Each row builds its trackers, adds tokens, and asserts `Exceeded`, `Used` and `Max` at every level:
       - `child limit stops child not parent`: root `New(100)`, child `Child(10)`, `child.Add(6, 4)`. The child is exceeded and the root is not. Root `Used` is 10.
@@ -183,8 +183,8 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
   - `internal/budget/budget_test.go` is unchanged.
   - Verify: `go test -race ./internal/budget/...`; `golangci-lint run ./internal/budget/...`.
 
-- [ ] T2: nested budget (parent; split below) — **R1, D1, D6**
-  - [ ] T2a: characterization — budget guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T3a, T4a, T5a and T6.
+- [x] T2: nested budget (parent; split below) — **R1, D1, D6**
+  - [x] T2a: characterization — budget guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T3a, T4a, T5a and T6.
     - New `internal/agentrun/ceiling_budget_test.go`:
       - `TestCallAgent_OmittedBudgetNeverTightens` (table). The sub-agent `h` has `tools = ["read_file"]`, and the call uses `Parent{AllowedAgents: []string{"h"}, MaxDepth: 3, BudgetTracker: budget.New(50), GlobalConfig: &config.GlobalConfig{}}`. The mock queues three `testutil.AnthropicToolUseResponse` replies (10+20 tokens each) with texts `t1`, `t2` and `t3`, each calling `read_file`. Every row expects result `t2`, `IsError` false and exactly 2 requests: the shared 50 is spent after the second reply, before its tools. Rows:
         - `omitted`: no `[budget]` (R1 "Omitted never tightens");
@@ -203,7 +203,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
         - Expected: cause `ok` and `Budget.Used` exactly 70 (10 responses × 7). `fp` saw exactly 2 requests each for p, a and b, and 4 for x. Run it under `-race`.
     - Expected values come from the spec's arithmetic. There is no RED: each test must pass at `657bf35`. Record the passing run in the checkpoint before T2b.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T2b: child budgets charge their ancestors; the approved `own budget` rewrite — **R1, D1**. Budget: 30 min. Package: `internal/agentrun`. After T1 and T2a; first in the nested-setup chain (T2b → T3b → T4b → T4c → T5c).
+  - [x] T2b: child budgets charge their ancestors; the approved `own budget` rewrite — **R1, D1**. Budget: 30 min. Package: `internal/agentrun`. After T1 and T2a; first in the nested-setup chain (T2b → T3b → T4b → T4c → T5c).
     - Test first:
       - **Approved rewrite** (`054_agent_run_milestones.md:353`), in `internal/agentrun/nested_result_test.go`. Its old-to-new fact map:
 
@@ -241,8 +241,8 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
 
 ### S2 — Depth (R3, D1, D2)
 
-- [ ] T3: depth (parent; split below) — **R3, D1, D2**
-  - [ ] T3a: characterization — depth guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T2a, T4a, T5a and T6.
+- [x] T3: depth (parent; split below) — **R3, D1, D2**
+  - [x] T3a: characterization — depth guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T2a, T4a, T5a and T6.
     - New `internal/agentrun/ceiling_depth_test.go`, with `requestToolNames` landing here:
       - `TestCallAgent_DepthCheckOrder` (table, D2 "argument, task and allow-list checks still come first"). Every row has 0 remaining depth (`Depth == MaxDepth`):
         - empty `agent` → `call_agent error: "agent" argument is required`;
@@ -264,7 +264,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
         - Expected: result `partial`, `IsError` false, 1 request, and a body with no `"tools"` key.
     - No RED. Record the passing run before T3b.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T3b: the min rule, the D2 text and the approved depth rewrite — **R3, D2**. Budget: 30 min. Package: `internal/agentrun`. After T2b and T3a.
+  - [x] T3b: the min rule, the D2 text and the approved depth rewrite — **R3, D2**. Budget: 30 min. Package: `internal/agentrun`. After T2b and T3a.
     - Test first:
       - **Approved rewrite** (`054_agent_run_milestones.md:347`) of `internal/agentrun/call_agent_test.go: TestExecuteCallAgent_DepthLimitReached` (`internal/agentrun/call_agent_test.go:92-111`). The test becomes three subtests under the same function name. Its old-to-new fact map:
 
@@ -297,8 +297,8 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
 
 ### S3 — Deadline (R2, D1, D3)
 
-- [ ] T4: deadline (parent; split below) — **R2, D1, D3**
-  - [ ] T4a: characterization — deadline and zero-setting guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T2a, T3a, T5a and T6.
+- [x] T4: deadline (parent; split below) — **R2, D1, D3**
+  - [x] T4a: characterization — deadline and zero-setting guards that pass at `657bf35`. Budget: 30 min. Package: `internal/agentrun` (new test file only). Runs in parallel with T1, T2a, T3a, T5a and T6.
     - New `internal/agentrun/ceiling_deadline_test.go`, with `deadlineProvider` landing here:
       - `TestCallAgent_NoNestedDefaultDeadline` (table, R2 "No 120s nested default"). It calls `CallAgent` with `Parent{…, Timeout: 0, Construct: constructing(dp)}`, and the sub-agent has no `timeout`. `dp` answers `final` at once.
         - row `no parent deadline`: the context is `context.Background()`, and `dp` recorded no deadline;
@@ -324,7 +324,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
         - expected: both tool results (`o.Calls`) are the children's texts with `IsError` false, and the elapsed time is at least 4 s and under 10 s. If one timer covered the whole batch, b would fail at 3 s.
     - No RED. Record the passing run before T4b.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T4b: own `timeout` and the direct parent's per-call value — **R2, D1**. Budget: 30 min. Package: `internal/agentrun`. After T3b and T4a.
+  - [x] T4b: own `timeout` and the direct parent's per-call value — **R2, D1**. Budget: 30 min. Package: `internal/agentrun`. After T3b and T4a.
     - Test first, in `internal/agentrun/ceiling_deadline_test.go` (every test under a 10 s guard):
       - `TestCallAgent_OwnTimeoutTightens` (R2): the sub-agent has `timeout = 1`, `Parent.Timeout` is 0, and the server is `blockingAgentServer`. Expected: a wrapped failure containing `context deadline exceeded` in under 5 s. RED: today only the 10 s guard ends it (probe 7).
       - `TestRun_PerCallOnlyAtDirectParent` (R2):
@@ -341,7 +341,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
     - Evidence, unchanged: T4a; `go test -race -run 'TestCallAgent_DeadlineFromTopLevel|TestExecuteCallAgent_Timeout|TestCallAgent_ZeroTimeoutUsesParentContext|TestCallAgent_RetryWithinDeadline|TestRun_NestedBudgetSiblings' ./internal/agentrun`; `go test -run 'TestBedrock_AWSRunParity' ./pkg/runner` (not touched, so without `-race`); cmd evidence `go test -run 'TestIntegration_SubAgent|TestIntegration_Timeout_ContextDeadlineExceeded' ./cmd`.
     - Ledger rows: the comment-only edits above.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T4c: the deadline starts at dispatch and covers setup — **R2, D3**. Budget: 30 min. Package: `internal/agentrun`. After T4b.
+  - [x] T4c: the deadline starts at dispatch and covers setup — **R2, D3**. Budget: 30 min. Package: `internal/agentrun`. After T4b.
     - Test first: `TestCallAgent_DeadlineCoversSetup` in `internal/agentrun/ceiling_deadline_test.go`, with `newMCPStallServer` landing here.
       - setup: the sub-agent has one `[[mcp_servers]]` entry, `name = "s"`, `transport = "streamable-http"`, at `newMCPStallServer(t, "initialize")`. `Parent.Timeout` is 1, under a 10 s guard.
       - expected: in under 5 s, a wrapped failure whose content starts with `Error: sub-agent "h" failed - failed to connect MCP server "s": ` and ends with `. You may retry or proceed without this result.`, and 0 LLM requests.
@@ -358,7 +358,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
 
 S4 needs S3, because its deadline cases need nested deadlines.
 
-- [ ] T5a: characterization of runner errors on deadline and cancel, then the runner guard — **R4, D5**. Budget: 30 min. Package: `pkg/runner`. Runs in parallel with T1–T4c and T6; lands before T5c.
+- [x] T5a: characterization of runner errors on deadline and cancel, then the runner guard — **R4, D5**. Budget: 30 min. Package: `pkg/runner`. Runs in parallel with T1–T4c and T6; lands before T5c.
   - New `pkg/runner/context_end_test.go: TestRun_ContextEndErrorsUnchanged` (table, through public `Run`). The provider server blocks until the request context ends or 8 s, and signals each arrival on a channel. Every row expects:
     - nil `Result`;
     - `IsRuntimeError(err)`, and not `IsBudgetExceededError(err)`;
@@ -375,8 +375,8 @@ S4 needs S3, because its deadline cases need nested deadlines.
   - Evidence, unchanged: `go test -race -run 'TestOutcomeMapping_Causes|TestFailureError_Causes|TestToolObserverCancelDuringDecision|TestToolHookCancelDuringDecision|TestRun_BudgetExceeded' ./pkg/runner`; cmd evidence `go test -run 'TestIntegration_Timeout_ContextDeadlineExceeded|TestRun_BudgetExceeded' ./cmd`.
   - Verify: `go test -race ./pkg/runner/...`; `golangci-lint run ./pkg/runner/...`; `git diff 657bf35 -- pkg/runner/run.go` shows only the one condition.
 
-- [ ] T5: context-end causes (parent; split below) — **R4, D4, D5**
-  - [ ] T5c: `endedCause`, the turn loop and Nested Run causes — **R4, D4**. Budget: 30 min. Package: `internal/agentrun`. After T4c and T5a.
+- [x] T5: context-end causes (parent; split below) — **R4, D4, D5**
+  - [x] T5c: `endedCause`, the turn loop and Nested Run causes — **R4, D4**. Budget: 30 min. Package: `internal/agentrun`. After T4c and T5a.
     - Test first, in the new `internal/agentrun/cause_test.go`, with `cancelOnWriter` landing here:
       - `TestEndedCause` (table): runtime with a live context → `runtime`; `config` with an ended context → `config`; a passed deadline → `ceiling`; a cancel with no deadline → `cancelled`; a cancel with a future deadline → `cancelled`; a parent past its deadline with a `WithCancel` child → `ceiling` (deadline wins).
       - `TestRunNested_ContextEndCauses` (table). Each row runs twice on a fresh setup (servers, contexts, signal channels): `runNested` for the `Outcome` cause, and `CallAgent` for the text. Each text must equal the probe's text byte for byte. Blocking rows run under a 10 s guard and assert under 5 s. Rows:
@@ -403,7 +403,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
       - cmd evidence `go test -run 'TestIntegration_Timeout_ContextDeadlineExceeded|TestIntegration_SubAgent' ./cmd`.
     - Ledger rows: the five comment edits above (`internal/agentrun/spec.go:59`, `internal/agentrun/spec.go:65`, `internal/agentrun/spec.go:69-70`, `internal/agentrun/spec.go:119`, `internal/agentrun/run.go:268`).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
-  - [ ] T5d: top-level causes and the approved cancel-cause rewrites — **R4, D5**. Budget: 30 min. Package: `internal/agentrun`. After T5c.
+  - [x] T5d: top-level causes and the approved cancel-cause rewrites — **R4, D5**. Budget: 30 min. Package: `internal/agentrun`. After T5c.
     - Test first:
       - **Approved rewrite** (`054_agent_run_milestones.md:354`). Its old-to-new fact map:
 
@@ -438,7 +438,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
 
 ### S6 — Negative `MaxTokens` (R8, D8)
 
-- [ ] T6: a negative `MaxTokens` is a config error — **R8, D8**. Budget: 30 min. Packages: `internal/agentrun`, `pkg/runner`, `cmd` (three packages, one R-ID). Independent of S1–S4: it touches `prepare.go`, `plan_test.go`, two `pkg/runner` test files and one new `cmd` test file, and none of them is edited by another task. It runs in parallel with any task.
+- [x] T6: a negative `MaxTokens` is a config error — **R8, D8**. Budget: 30 min. Packages: `internal/agentrun`, `pkg/runner`, `cmd` (three packages, one R-ID). Independent of S1–S4: it touches `prepare.go`, `plan_test.go`, two `pkg/runner` test files and one new `cmd` test file, and none of them is edited by another task. It runs in parallel with any task.
   - Test first:
     - `internal/agentrun/plan_test.go: TestPlan_FailurePrecedence` gains three rows after the `negative MaxTurns` row (`internal/agentrun/plan_test.go:50-55`); no existing row changes. A local `neg := -1` is added at the top of the function. The rows:
       - `negative MaxTokens`: `Spec{MaxTokens: &neg}` → `config`, `Options.MaxTokens must be non-negative, got -1`, no wrapped error;
