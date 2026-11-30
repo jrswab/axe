@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.
-- Last completed phase/task/gate and timestamp: run-end records lint result, 2026-11-30T03:06:12.375915+00:00
+- Next safe action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
+- Last completed phase/task/gate and timestamp: run-end sync result and push intent, 2026-11-30T03:06:57.206675+00:00
 
 ## Gate evidence
 
@@ -112,8 +112,29 @@ Run-end records check in flight: `docs-lint --since 40cc009d8cb07393a6ee937e4901
 
 - Next action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.
 
+### run-end sync result and push intent
+
+- Gate: run-end sync result and push intent
+- Commands/results:
+`factory-sync --wip` exit 0: {"branch":"20261126-arch-improve","base":"origin/master","head_before":"df6e1027e78f16ce0b0ced51fe06d2b1fb687982","ahead":148,"behind":0,"shared_files":[],"conflicts":[],"synced":true}. HEAD stayed at df6e1027e78f16ce0b0ced51fe06d2b1fb687982. No merge or WIP commit was needed. In flight: commit this sync record, repeat `factory-sync --wip` on the resulting clean HEAD, then `factory-gh push --require-open-pr` for draft PR #114. The existing draft body does not reflect the latest milestone status. `factory-gh` provides no operation to edit it, so the committed parking file and checkpoints carry the current state.
+- HEAD commit SHA: `df6e1027e78f16ce0b0ced51fe06d2b1fb687982`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.
+- Next action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
