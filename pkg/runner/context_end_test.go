@@ -62,6 +62,7 @@ func TestRun_ContextEndErrorsUnchanged(t *testing.T) {
 				err error
 			}
 			done := make(chan runResult, 1)
+			start := time.Now()
 			go func() {
 				res, err := Run(ctx, Options{
 					AgentName: "ce",
@@ -82,11 +83,17 @@ func TestRun_ContextEndErrorsUnchanged(t *testing.T) {
 				}
 				cancel()
 			}
+			// The wait outlasts the 10s guard, so a hung run ends at the guard
+			// and fails the elapsed or error checks below rather than racing it.
 			var got runResult
 			select {
 			case got = <-done:
-			case <-time.After(10 * time.Second):
-				t.Fatal("Run did not return within 10s")
+			case <-time.After(15 * time.Second):
+				t.Fatal("Run did not return within 15s")
+			}
+			elapsed := time.Since(start)
+			if !tc.cancel && elapsed >= 5*time.Second {
+				t.Errorf("Run took %v, want < 5s from a 1s timeout", elapsed)
 			}
 
 			if got.res != nil {

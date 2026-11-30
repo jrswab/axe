@@ -3,6 +3,7 @@ package agentrun
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -227,7 +228,8 @@ func TestCallAgent_ExplicitLargerTimeoutNeverLoosens(t *testing.T) {
 }
 
 // TestRun_TopLevelDeadlineReachesDescendants pins that the top-level timeout,
-// explicit or from TOML, bounds a grandchild with no limits of its own (R2).
+// explicit or from TOML, bounds a grandchild with no limits of its own (R2),
+// and that the top-level Outcome then reports ceiling (R4).
 func TestRun_TopLevelDeadlineReachesDescendants(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -271,16 +273,22 @@ func TestRun_TopLevelDeadlineReachesDescendants(t *testing.T) {
 			if o.Cause == CauseOK {
 				t.Errorf("Cause = ok (text %q), want a failure", o.Text)
 			}
+			if o.Cause != CauseCeiling {
+				t.Errorf("Cause = %q, want %q (err %v)", o.Cause, CauseCeiling, o.Err)
+			}
+			if o.Err == nil || !errors.Is(o.Err, context.DeadlineExceeded) {
+				t.Errorf("Err = %v, want errors.Is(context.DeadlineExceeded)", o.Err)
+			}
 		})
 	}
 }
 
 // TestRun_SequentialCallTimersStartPerCall pins that each call of a
-// sequential batch gets its own per-call timer (D3): two 2 s calls under a
-// 3 s per-call timeout both succeed.
+// sequential batch gets its own per-call timer (D3): two 2.5 s calls under a
+// 4 s per-call timeout both succeed, though together they outlast it.
 func TestRun_SequentialCallTimersStartPerCall(t *testing.T) {
 	setupNestedRun(t,
-		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"a\", \"b\"]\n[sub_agents_config]\nparallel = false\ntimeout = 3\n",
+		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"a\", \"b\"]\n[sub_agents_config]\nparallel = false\ntimeout = 4\n",
 		map[string]string{
 			"a": "name = \"a\"\n" + nestedResultModel + "system_prompt = \"ROLE-A\"\n",
 			"b": "name = \"b\"\n" + nestedResultModel + "system_prompt = \"ROLE-B\"\n",
@@ -301,7 +309,7 @@ func TestRun_SequentialCallTimersStartPerCall(t *testing.T) {
 		switch {
 		case strings.Contains(string(body), "ROLE-A"), strings.Contains(string(body), "ROLE-B"):
 			select {
-			case <-time.After(2 * time.Second):
+			case <-time.After(2500 * time.Millisecond):
 			case <-r.Context().Done():
 				return
 			}
@@ -356,8 +364,8 @@ func TestRun_SequentialCallTimersStartPerCall(t *testing.T) {
 			t.Errorf("Calls[%d] = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", i, c.IsError, c.Output, want)
 		}
 	}
-	if elapsed < 4*time.Second || elapsed >= 10*time.Second {
-		t.Errorf("elapsed = %v, want at least 4s and under 10s", elapsed)
+	if elapsed < 5*time.Second || elapsed >= 10*time.Second {
+		t.Errorf("elapsed = %v, want at least 5s and under 10s", elapsed)
 	}
 }
 

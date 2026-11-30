@@ -61,6 +61,11 @@ func TestRun_MaxTokensFlagExplicitValues(t *testing.T) {
 			if got := server.RequestCount(); got != tc.wantRequests {
 				t.Errorf("RequestCount = %d, want %d", got, tc.wantRequests)
 			}
+			// No row may reach the budget path: an explicit value replaces the
+			// TOML budget of 5, and a negative one fails before any request.
+			if got := errBuf.String(); strings.Contains(got, "budget exceeded:") {
+				t.Errorf("stderr = %q, want no budget exceeded line", got)
+			}
 			if tc.wantCode == 0 {
 				if err != nil {
 					t.Fatalf("Execute() error = %v, want nil", err)
