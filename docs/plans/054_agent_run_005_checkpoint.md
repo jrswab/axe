@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Jaron answers P8; then planning review of the 005 spec
-- Last completed phase/task/gate and timestamp: spec re-grounded; parked, 2026-11-30T02:55:29.286918+00:00
+- Next safe action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.
+- Last completed phase/task/gate and timestamp: restart preflight and parking, 2026-11-30T03:02:59.781321+00:00
 
 ## Gate evidence
 
@@ -108,8 +108,29 @@ M  docs/plans/054_agent_run_005_spec.md
 
 - Next action: Jaron answers P8; then planning review of the 005 spec
 
+### restart preflight and parking
+
+- Gate: restart preflight and parking
+- Commands/results:
+Restart at 40cc009d8cb07393a6ee937e490136ecbb00447b on 20261126-arch-improve. `repo-state --commits 3` exit 0: no operation and zero staged, unstaged, untracked, or conflicted paths. `milestone-entries -- /home/jaron/dev/axe/20261126-arch-improve/docs/plans/054_agent_run_milestones.md` exit 0: six entries. `factory-preflight --fix` exit 1: gates fail (`lint: golangci-lint not found`); disk, tmp, origin, Go, browsers, and sandbox passed. `factory-preflight` recheck without --fix exit 1 with the same failure. A subagent saw `/home/jaron/.cache/pi-go-bin/golangci-lint` on a different PATH; that is not a pass in the Factory execution environment. Milestone shared verification requires `golangci-lint run`. P8 remains unresolved and still parks 005. No 005 task, review, or completion gate ran and no counter was reset. Current blockers supersede the older setup summary: P8 assertion-change decision and failed lint prerequisite. Exact checks not run: `go test -race ./...`, `golangci-lint run`, `make apidiff`, `make check`, and the focused checks in the 005 spec.
+- HEAD commit SHA: `40cc009d8cb07393a6ee937e490136ecbb00447b`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
-- Blockers: none.
-- Next action: Jaron answers P8; then planning review of the 005 spec
+- Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
+- Next action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.

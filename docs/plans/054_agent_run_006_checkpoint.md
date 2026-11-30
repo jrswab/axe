@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
-- Current phase: `setup`
+- Current phase: `blocked`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-- none
+none
 - Milestone checkbox: `unchecked`
-- Next safe action: Write the 006 spec.
-- Last completed phase/task/gate and timestamp: setup, 2026-11-30T02:55:39Z
+- Next safe action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.
+- Last completed phase/task/gate and timestamp: run-end records lint result, 2026-11-30T03:06:12.375915+00:00
 
 ## Gate evidence
 
@@ -43,8 +43,77 @@ Current snapshot: no review gate yet; planning failing rounds `0`; code review n
 - 006 `needs: 003`; 003 is checked. 004 is checked (2db1ce7). 005 is parked (P8) and is not a dependency of 006.
 - Pre-selection: HEAD `c55610758730435f0a2cd2237dbc1aa32f3899c0`; `git status --porcelain` empty; sync at 004 completion (ahead 144, behind 0).
 
+### restart preflight and parking
+
+- Gate: restart preflight and parking
+- Commands/results:
+Restart at 40cc009d8cb07393a6ee937e490136ecbb00447b on 20261126-arch-improve. Initial `repo-state --commits 3` exit 0: no operation and a clean worktree. `milestone-entries -- /home/jaron/dev/axe/20261126-arch-improve/docs/plans/054_agent_run_milestones.md` exit 0: six entries. `factory-preflight --fix` exit 1 and `factory-preflight` recheck exit 1: gates fail (`lint: golangci-lint not found`); disk, tmp, origin, Go, browsers, and sandbox passed. A subagent saw `/home/jaron/.cache/pi-go-bin/golangci-lint` on a different PATH; that does not verify Factory preflight. Milestone 006 needs 003, which is checked, and is not blocked by 005. Milestone 006 requires lint and is parked on the failed prerequisite. No spec, checklist, task, review, or completion gate ran and no counter was reset. Exact completion commands not run: `go test -race ./...`, `golangci-lint run`, and `make apidiff`.
+- HEAD commit SHA: `40cc009d8cb07393a6ee937e490136ecbb00447b`
+- Relevant work: `committed` — stash ref `cb01e13776f83c4090e91e23245e1d37db573a31` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep 006 parked until Factory preflight can find golangci-lint in the Factory execution environment.
+
+### run-end records lint and sync intent
+
+- Gate: run-end records lint and sync intent
+- Commands/results:
+Run-end records check in flight: `docs-lint --since 40cc009d8cb07393a6ee937e490136ecbb00447b` on parking records. Run-end sync in flight after the parking commit on a clean tree: `factory-sync --wip` against origin/master. This sync does not reopen either milestone. The open draft is https://github.com/jrswab/axe/pull/114 as verified by `factory-gh gh pr view 114`. The CONTRIBUTING.md:227 submission checklist requires a CHANGELOG update, so this record-only change adds one Internal line without a product claim. No scope, acceptance, or assertions changed.
+- HEAD commit SHA: `40cc009d8cb07393a6ee937e490136ecbb00447b`
+- Relevant work: `committed` — stash ref `40c4444fa6454c0b27e29a3a9d4853d4618bdfb0` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M CHANGELOG.md
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Check the parking records, commit the run-end records, and sync before pushing to the open draft PR.
+
+### run-end records lint result
+
+- Gate: run-end records lint result
+- Commands/results:
+`docs-lint --since 40cc009d8cb07393a6ee937e490136ecbb00447b` exit 0. Header: `docs-lint 1: checks task-id, stale-milestone, broken-mem-link, stale-citation; changed since 40cc009d8cb07393a6ee937e490136ecbb00447b (merge-base 40cc009d8cb0)`. Result: 82 Markdown files, 0 findings. This records check is not the milestone completion gate.
+- HEAD commit SHA: `40cc009d8cb07393a6ee937e490136ecbb00447b`
+- Relevant work: `committed` — stash ref `294a2d11574f7f0fa550aaf28cfe8e6417294f45` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M CHANGELOG.md
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
-- Blockers: none.
-- Next action: Write the 006 spec.
+- Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
+- Next action: Sync the committed parking records before pushing to the open draft PR. Keep 005 and 006 parked.

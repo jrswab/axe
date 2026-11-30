@@ -109,3 +109,11 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
   - The spec treats 004's `run max_depth 1` subtest of `TestExecuteCallAgent_DepthLimitReached` as covered by the existing approved "004 (text in 005)" row.
 - **Recommendation.** Approve all eight: each pins exactly the text (or the budget-ceiling-as-success result) that 005 changes; no cause, request-count, timing or order check changes, and after the rewrite they serve as 005's acceptance tests.
 - **What the run did instead.** Committed the re-grounded 005 spec and moved on to 006 (needs only 003; P7 approved its assertion category).
+
+## P9 — 005 and 006: Factory preflight lint prerequisite failed (failed gate)
+
+- **Milestones:** 005 and 006 remain unchecked. 005 separately remains parked at P8; 006 needs only completed 003 and does not depend on 005.
+- **Kind:** failed gate.
+- **Evidence.** At startup HEAD `40cc009d8cb07393a6ee937e490136ecbb00447b`, the allowlisted Factory `factory-preflight --fix` and `factory-preflight` each exited 1 with `lint: golangci-lint not found`. Shared milestone verification requires lint (`docs/plans/054_agent_run_milestones.md:384`).
+- **Recommendation.** The Factory script environment needs to resolve the declared `golangci-lint` binary, and preflight must pass before resuming 006. A subagent's cache binary on another PATH is not a Factory pass.
+- **What the run did instead.** Parked 006 without implementation or completion checks and did not reopen P8.

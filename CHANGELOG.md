@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+- Factory plan records 005 and 006 remain parked.
+
 ### Added
 - Cheaper Inference provider using the OpenAI-compatible Chat Completions API
 - LiteLLM proxy provider (`litellm/<model>`), with the final response's cost reported from the proxy when available (#95).
