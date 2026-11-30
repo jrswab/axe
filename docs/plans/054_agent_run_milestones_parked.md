@@ -26,7 +26,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Decide P1. After that, finish 001's nested-retry step (listed under P1) and rerun Factory on this document. Every other 001 task is built, reviewed and gated on this branch.
 - **What the run did instead.** Ended the run after 001. No work on 002–006 was started.
 
-## P3 — 002: Negative `--max-tokens` panics a tool-using run (pre-existing bug; decision)
+## P3 — 002: Negative `--max-tokens` panics a tool-using run (pre-existing bug; decision) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron: "I agree with your recommendations." Recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
 
 - **Milestone:** 002 (does not block it; recorded for a later fix).
 - **Kind:** decision (fixing it changes user-visible behaviour, which milestone 002 forbids).
@@ -34,7 +36,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Reject `MaxTokens < 0` in `agentrun.prepare` as a config error (exit 2), mirroring the negative `MaxTurns` check, with tests for the flag and the `runner.Options` value, plus a CHANGELOG Fixed entry. Today the process panics, so no working caller depends on the current behaviour.
 - **What the run did instead.** Left the behaviour unchanged in 002 (no user-visible change allowed).
 
-## P4 — 003: A sub-agent's missing-skill error shows an absolute path to the parent LLM (pre-existing; decision)
+## P4 — 003: A sub-agent's missing-skill error shows an absolute path to the parent LLM (pre-existing; decision) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron: "I agree with your recommendations." Recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
 
 - **Milestone:** 003 (does not block it; recorded for a later decision).
 - **Kind:** decision (security/opacity boundary; changing the text is a behaviour change outside 003's outcome).
@@ -42,7 +46,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Decide whether nested setup failures (skill, files, workdir) should become path-free like the provider-construct errors. If yes, do it in 005 (Nested Outcome text), which already rewrites nested failure text, and update those two test rows as an approved rewrite.
 - **What the run did instead.** Kept today's text in 003 (no behaviour change beyond the 003 outcome).
 
-## P5 — 004: Two assertion changes outside the approved table (decision; milestone 004 parked)
+## P5 — 004: Two assertion changes outside the approved table (decision; milestone 004 parked) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron: "I agree with your recommendations." Recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
 
 - **Milestone:** 004 (parked; spec written at `docs/plans/054_agent_run_004_spec.md`, no code). 005 and 006 need only 003 and continue.
 - **Kind:** decision (assertion changes outside the approved rewrite table; the milestone record says Factory must stop the milestone and report).
@@ -50,7 +56,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **B1 (avoidable; asked for completeness).** Should an explicit cancel of a top-level run report `cancelled`, and an expired top-level deadline `ceiling`, on the internal `Outcome`? That rewrites two internal assertions from `CauseRuntime` to `CauseCancelled` (`internal/agentrun/observer_test.go:508` `TestToolObserverCancelDuringDecision`, `internal/agentrun/hook_test.go:423` `TestToolHookCancelDuringDecision`), keeping their `errors.Is(context.Canceled)` and message checks. `runner.Run` errors and exit codes stay the same. **Recommendation: yes** (the outcome says "on the Outcome" without limiting it to sub-agents). If declined, 004 applies the new causes to Nested Runs only and both assertions stay.
 - **What the run did instead.** Committed the 004 spec (spec-lint exit 0, not yet planning-reviewed) and moved on to 005 and 006. To resume: answer B2 (and B1), then rerun Factory; it restarts 004 at the spec's planning review.
 
-## P6 — 005: Twelve 003-era assertions pin the text 005 changes (decision; milestone 005 parked)
+## P6 — 005: Twelve 003-era assertions pin the text 005 changes (decision; milestone 005 parked) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron: "I agree with your recommendations." Recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
 
 - **Milestone:** 005 (parked; spec written at `docs/plans/054_agent_run_005_spec.md`, spec-lint exit 0, not yet planning-reviewed; no code). Needs only 003.
 - **Kind:** decision (assertion changes outside the approved rewrite table; the record's stop rule).
@@ -70,7 +78,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Approve all twelve as one decision: each pins exactly the text 005 is meant to change, and the new values follow from t5. The approved 005 rows (EmptyAgentName/EmptyTask/AgentNotAllowed, the depth text, the Bedrock parity nested rows and cancellation row) need no further approval.
 - **What the run did instead.** Committed the 005 spec and parked 005. To resume: approve (or amend) the list, then rerun Factory; it restarts 005 at the spec's planning review. 005 overlaps with 004 are recorded in the 005 spec.
 
-## P7 — 006: 003-era assertions pin the artifact and memory behaviour 006 changes (decision; milestone 006 parked, no spec)
+## P7 — 006: 003-era assertions pin the artifact and memory behaviour 006 changes (decision; milestone 006 parked, no spec) — RESOLVED
+
+**Resolution (2026-11-29).** Jaron: "I agree with your recommendations." Recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
 
 - **Milestone:** 006 (parked before its spec; no artifacts or code). Needs only 003.
 - **Kind:** decision (assertion changes outside the approved rewrite table; the record's stop rule). The approved 006 rows are only `cmd/run_test.go:3239,3294` and `:3319,3374`.
