@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `blocked`
+- Current phase: `spec`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Jaron answers P5, P6, P7; then rerun Factory
-- Last completed phase/task/gate and timestamp: spec draft; parked, 2026-11-29T23:19:35.866312+00:00
+- Next safe action: Spec re-grounding, then planning review round 1
+- Last completed phase/task/gate and timestamp: restart after approvals and 004, 2026-11-30T02:49:46.332004+00:00
 
 ## Gate evidence
 
@@ -65,8 +65,29 @@ A  docs/plans/054_agent_run_005_spec.md
 
 - Next action: Jaron answers P5, P6, P7; then rerun Factory
 
+### restart after approvals and 004
+
+- Gate: restart after approvals and 004
+- Commands/results:
+Restart (RESTART.md): Jaron approved P6 (twelve 003-era assertions) and P4 (nested setup text path-free, in 005) on 2026-11-29; rows in the milestone record's table. 004 completed and pushed (2db1ce7). The 005 spec (a334ded) predates 004 and must be re-grounded: 004 already maps context end to ceiling/cancelled (endedCause, five sites) at every depth, tracks budget per subtree, and changed nested.go/loop.go; 005 spec D6 and its 004-overlap section need updating; P4 adds path-free setup details. Amendment dispatched to the spec agent.
+- HEAD commit SHA: `2db1ce7c663becf166b32754e8f704bf0333ffcd`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Spec re-grounding, then planning review round 1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Jaron answers P5, P6, P7; then rerun Factory
+- Next action: Spec re-grounding, then planning review round 1
