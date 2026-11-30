@@ -20,6 +20,7 @@ func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 func TestPlan_FailurePrecedence(t *testing.T) {
 	const agentTOML = "name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"
 	longPrompt := strings.Repeat("p", 1<<20)
+	neg := -1
 	failConstruct := func(t *testing.T) func(provider.Resolved) (provider.Provider, error) {
 		return func(provider.Resolved) (provider.Provider, error) {
 			t.Fatal("Plan must not construct a provider")
@@ -52,6 +53,28 @@ func TestPlan_FailurePrecedence(t *testing.T) {
 			spec:      Spec{MaxTurns: -1},
 			wantCause: CauseConfig,
 			wantMsg:   "Options.MaxTurns must be non-negative, got -1",
+		},
+		{
+			name:      "negative MaxTokens",
+			agentTOML: agentTOML,
+			spec:      Spec{MaxTokens: &neg},
+			wantCause: CauseConfig,
+			wantMsg:   "Options.MaxTokens must be non-negative, got -1",
+		},
+		{
+			name:      "negative MaxTurns and MaxTokens",
+			agentTOML: agentTOML,
+			spec:      Spec{MaxTurns: -1, MaxTokens: &neg},
+			wantCause: CauseConfig,
+			wantMsg:   "Options.MaxTurns must be non-negative, got -1",
+		},
+		{
+			name:       "unknown agent with negative MaxTokens",
+			agentTOML:  agentTOML,
+			spec:       Spec{AgentName: "missing", MaxTokens: &neg},
+			wantCause:  CauseConfig,
+			wantMsg:    "failed to load agent",
+			wantPrefix: true,
 		},
 		{
 			name:      "empty tool name",

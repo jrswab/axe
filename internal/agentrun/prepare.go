@@ -105,6 +105,9 @@ func prepare(spec Spec, live bool) (*prepared, func(), *Failure) {
 	if spec.MaxTurns < 0 {
 		return nil, nopCleanup, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("Options.MaxTurns must be non-negative, got %d", spec.MaxTurns)}
 	}
+	if spec.MaxTokens != nil && *spec.MaxTokens < 0 {
+		return nil, nopCleanup, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("Options.MaxTokens must be non-negative, got %d", *spec.MaxTokens)}
+	}
 	effectiveTools := cfg.Tools
 	if spec.Tools != nil {
 		effectiveTools = append([]string{}, spec.Tools...)

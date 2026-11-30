@@ -168,13 +168,16 @@ func TestOptionsMapping_Messages(t *testing.T) {
 
 func TestOptionsMapping_MaxTokens(t *testing.T) {
 	zero := 0
+	neg := -1
 	tests := []struct {
-		name      string
-		maxTokens *int
-		wantErr   *BudgetExceededError // nil means success
+		name       string
+		maxTokens  *int
+		wantErr    *BudgetExceededError // nil means success
+		wantConfig string               // non-empty: want this ConfigError and no request
 	}{
 		{name: "nil uses TOML budget", maxTokens: nil, wantErr: &BudgetExceededError{Used: 20, Max: 5}},
 		{name: "explicit zero is unlimited", maxTokens: &zero},
+		{name: "negative is a config error", maxTokens: &neg, wantConfig: "Options.MaxTokens must be non-negative, got -1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,6 +194,18 @@ func TestOptionsMapping_MaxTokens(t *testing.T) {
 				Stdout:    stdout,
 				Stderr:    stderr,
 			})
+			if tt.wantConfig != "" {
+				if !IsConfigError(err) {
+					t.Fatalf("Run() error = %T %v, want *ConfigError", err, err)
+				}
+				if err.Error() != tt.wantConfig {
+					t.Errorf("Run() error = %q, want %q", err.Error(), tt.wantConfig)
+				}
+				if got := mock.RequestCount(); got != 0 {
+					t.Errorf("RequestCount = %d, want 0", got)
+				}
+				return
+			}
 			if tt.wantErr != nil {
 				var be *BudgetExceededError
 				if !errors.As(err, &be) || !IsBudgetExceededError(err) {
