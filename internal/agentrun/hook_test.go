@@ -420,8 +420,8 @@ func TestToolHookCancelDuringDecision(t *testing.T) {
 		t.Error("Run() error = nil, want cancellation RuntimeError")
 	}
 	// The runner error type is adapter-owned; cause and Msg are additions.
-	if o.Cause != CauseRuntime || o.Err == nil || o.Err.Msg != "tool hook: run canceled" {
-		t.Errorf("Outcome = %q %v, want runtime tool hook: run canceled", o.Cause, o.Err)
+	if o.Cause != CauseCancelled || o.Err == nil || o.Err.Msg != "tool hook: run canceled" {
+		t.Errorf("Outcome = %q %v, want cancelled tool hook: run canceled", o.Cause, o.Err)
 	}
 	if !errors.Is(o.Err, context.Canceled) {
 		t.Errorf("Run() error = %v, want errors.Is(context.Canceled)", o.Err)

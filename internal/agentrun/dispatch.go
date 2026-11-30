@@ -134,7 +134,7 @@ func (rs *runState) executeToolCalls(ctx context.Context, toolCalls []provider.T
 			results[i] = toolExecResult{Result: r, Action: decision.Action}
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, &Failure{Cause: CauseRuntime, Msg: "tool hook: run canceled", Err: err}
+			return nil, &Failure{Cause: endedCause(ctx, CauseRuntime), Msg: "tool hook: run canceled", Err: err}
 		}
 	}
 

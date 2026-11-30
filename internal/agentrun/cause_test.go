@@ -3,6 +3,7 @@ package agentrun
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
@@ -378,6 +380,84 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 					t.Errorf("Content = %q\nwant      %q", result.Content, tc.wantText)
 				}
 			})
+		})
+	}
+}
+
+// TestRun_ContextEndCauses pins a top-level run's Outcome cause when its
+// context ends: a passed deadline is ceiling and an explicit cancel is
+// cancelled, with the Failure the runner reports unchanged (R4, D4, D5).
+func TestRun_ContextEndCauses(t *testing.T) {
+	const model = "model = \"anthropic/claude-sonnet-4-20250514\"\n"
+	tests := []struct {
+		name      string
+		toml      string
+		timeout   int
+		mcp       bool // Spec.MCPServers holds a server that stalls on initialize
+		cancelOn  bool // the server cancels the run when the request arrives
+		wantCause Cause
+		wantErr   error
+		wantMsg   string // checked when set; otherwise Err.ProviderCall must be true
+	}{
+		{name: "explicit Spec.Timeout", timeout: 1, wantCause: CauseCeiling, wantErr: context.DeadlineExceeded},
+		{name: "TOML timeout", toml: "timeout = 1\n", wantCause: CauseCeiling, wantErr: context.DeadlineExceeded},
+		{name: "tools", toml: "tools = [\"read_file\"]\n", timeout: 1, wantCause: CauseCeiling, wantErr: context.DeadlineExceeded},
+		{name: "caller cancel", cancelOn: true, wantCause: CauseCancelled, wantErr: context.Canceled},
+		{name: "MCP connect stalls", timeout: 1, mcp: true, wantCause: CauseCeiling, wantErr: context.DeadlineExceeded, wantMsg: `failed to connect MCP server "s"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestEnv(t, nestedRunConfig, "p", "name = \"p\"\n"+model+tc.toml)
+			guard, cancelGuard := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancelGuard()
+			ctx, cancel := context.WithCancel(guard)
+			defer cancel()
+			srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				if tc.cancelOn {
+					cancel()
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(srv.Close)
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+			var servers []agent.MCPServerConfig
+			if tc.mcp {
+				stall := newMCPStallServer(t, "initialize")
+				servers = []agent.MCPServerConfig{{Name: "s", URL: stall.URL, Transport: "streamable-http"}}
+			}
+
+			start := time.Now()
+			o := Run(ctx, Spec{
+				AgentName:  "p",
+				Prompt:     "hello",
+				Stdin:      strings.NewReader(""),
+				Stderr:     io.Discard,
+				Timeout:    tc.timeout,
+				MCPServers: servers,
+				Construct:  realAnthropic,
+			})
+			elapsed := time.Since(start)
+
+			if elapsed >= 5*time.Second {
+				t.Errorf("elapsed = %v, want under 5s", elapsed)
+			}
+			if o.Cause != tc.wantCause {
+				t.Errorf("Cause = %q, want %q (err %v)", o.Cause, tc.wantCause, o.Err)
+			}
+			if o.Err == nil {
+				t.Fatalf("Err = nil, want a Failure")
+			}
+			if !errors.Is(o.Err, tc.wantErr) {
+				t.Errorf("Err = %v, want errors.Is(%v)", o.Err, tc.wantErr)
+			}
+			if tc.wantMsg != "" {
+				if o.Err.Msg != tc.wantMsg {
+					t.Errorf("Err.Msg = %q, want %q", o.Err.Msg, tc.wantMsg)
+				}
+			} else if !o.Err.ProviderCall {
+				t.Errorf("Err.ProviderCall = false, want true (err %v)", o.Err)
+			}
 		})
 	}
 }

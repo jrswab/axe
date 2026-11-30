@@ -505,8 +505,8 @@ func TestToolObserverCancelDuringDecision(t *testing.T) {
 	})
 	// The runner error type and nil Result are adapter-owned; the cause is
 	// asserted here (addition).
-	if o.Cause != CauseRuntime || !errors.Is(o.Err, context.Canceled) {
-		t.Errorf("Run() = %q %v, want runtime cancellation", o.Cause, o.Err)
+	if o.Cause != CauseCancelled || !errors.Is(o.Err, context.Canceled) {
+		t.Errorf("Run() = %q %v, want cancelled cancellation", o.Cause, o.Err)
 	}
 	if len(hookLog) != 1 || hookLog[0] != "tool_1" {
 		t.Errorf("hook log = %v, want [tool_1]", hookLog)

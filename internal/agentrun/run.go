@@ -95,7 +95,9 @@ func Run(ctx context.Context, spec Spec) Outcome {
 
 	mcpRouter, setupErr := connectMCP(ctx, p.effectiveMCP, req, spec.Verbose, stderr)
 	if setupErr != nil {
-		return failed(setupErr.mainFailure())
+		f := setupErr.mainFailure()
+		f.Cause = endedCause(ctx, f.Cause)
+		return failed(f)
 	}
 	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
@@ -173,7 +175,7 @@ func Run(ctx context.Context, spec Spec) Outcome {
 			if spec.Verbose {
 				_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
 			}
-			return failed(&Failure{Cause: CauseRuntime, Err: err, ProviderCall: true})
+			return failed(&Failure{Cause: endedCause(ctx, CauseRuntime), Err: err, ProviderCall: true})
 		}
 		// Append assistant response to message history
 		req.Messages = append(req.Messages, provider.Message{
