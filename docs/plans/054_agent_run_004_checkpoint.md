@@ -40,8 +40,8 @@
 - T7: `checked`
 - T8: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Completion gate and milestone review
-- Last completed phase/task/gate and timestamp: T7 and review nits, 2026-11-30T02:37:31.731854+00:00
+- Next safe action: Final completion gate at the nits HEAD
+- Last completed phase/task/gate and timestamp: milestone review round 1, 2026-11-30T02:46:58.179686+00:00
 
 ## Gate evidence
 
@@ -232,8 +232,60 @@ b53bae8 (T7): six CHANGELOG Fixed entries verbatim; sub-agent-pattern.md Config 
 
 - Next action: Completion gate and milestone review
 
+### milestone review and ledger
+
+- Gate: milestone review and ledger
+- Commands/results:
+R7 assertion ledger (base 657bf35, verified by the 004 milestone tests review):
+Approved rewrites (milestone record rows tagged 004, Jaron 2026-11-29), each per its fact map:
+- T3b internal/agentrun/call_agent_test.go TestExecuteCallAgent_DepthLimitReached: subtest `fixture` keeps the old literal/text/IsError verbatim (+ "remaining depth 0" comment); added subtests `not offered` (only read_file) and `run max_depth 1` (text (1), IsError true, 4 requests).
+- T2b internal/agentrun/nested_result_test.go TestCallAgent_OwnCeilingsIgnored -> TestCallAgent_OwnCeilingsTighten: own-budget row final/2 -> reading/1; fixture, IsError check and own max_depth row unchanged.
+- T5d internal/agentrun/observer_test.go:508-509 and hook_test.go:423-424: CauseRuntime -> CauseCancelled and message text; errors.Is(context.Canceled) and Msg/Err checks kept.
+- T6 pkg/runner/negative_max_tokens_test.go TestRun_NegativeMaxTokensSingleShot -> TestRun_NegativeMaxTokensConfigError: 1 -> 0 requests, hello -> empty stdout, BudgetExceededError -> ConfigError (exact message, nil unwrap, nil Result), budget stderr line -> none; rows single-shot (old fixture), tool-using, dry run.
+Added rows in existing tests: TestOptionsMapping_MaxTokens (-1 row + wantConfig branch; gofmt realignment only), TestPlan_FailurePrecedence (3 rows).
+Comment-only edits: D9 list (spec.go:59,:65,:69-70,:119; run.go:268), TestCallAgent_DeadlineFromTopLevel doc (nested_run_test.go:418-420), extra spec.go:28 MaxTokens comment (T7), loop.go endedCause comment and anchor (4c9e5ed).
+New-in-004 tests later adjusted (not pre-existing assertions): 4fc31a9 context_end_test elapsed <5s; max_tokens_flag_test no 'budget exceeded:'; SequentialCallTimersStartPerCall 2.5s/4s/[5s,10s); TopLevelDeadlineReachesDescendants adds Cause==ceiling and errors.Is DeadlineExceeded.
+Passing unchanged: every other pre-existing test, incl. the 003 characterization suites, Bedrock parity, TestIntegration_Timeout_ContextDeadlineExceeded (exit 3), TestRun_BudgetTomlUsedWhenFlagZero; run in every per-task gate and the completion gates.
+- HEAD commit SHA: `4c9e5ed40696b560846b7854707be327b2ab4f33`
+- Relevant work: `uncommitted` — stash ref `d9203151f01aa29a5a8974bf363396aa6ace7bbd` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_004_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Final completion gate at the nits HEAD
+
+### milestone review round 1
+
+- Gate: milestone review round 1
+- Commands/results:
+Milestone review 657bf35..a6cbf94 round 1 (split): production APPROVED WITH NITS (endedCause anchor and branch comment - applied 4c9e5ed); tests APPROVED WITH NITS (accepted: TopLevelDeadlineReachesDescendants does not assert g was reached; cause_test tool row uses sh/sleep ~4s; positional level literals in hierarchy_test); records APPROVED WITH NITS (structured R7 ledger written in the previous entry; the T7 entry's 'Gate at f17632e' log gate-test-b46d453b7e27 ran at b46d453 = f17632e plus a docs/plans-only commit; agent-config.md timeout comments fixed 4c9e5ed; checklist T4a timing note added). Gate at a6cbf94: gate-test-a6cbf94cd5ae-20261130T023733Z exit 0. spec-lint on the checklist reports 4 stale citations after code moved (expected; base 657bf35). An interrupted shell command (stray stdin read) was stopped; only the ledger entry had been written, and this entry and the commit were rerun.
+- HEAD commit SHA: `4c9e5ed40696b560846b7854707be327b2ab4f33`
+- Relevant work: `uncommitted` — stash ref `be4cb59d75dd1fe888e232ce5d059bcf80fd87f7` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_004_checkpoint.md
+ M docs/plans/054_agent_run_004_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Final completion gate at the nits HEAD
+
 ## Limitations & blockers
 
 - Limitations: 005 spec cites lines of the 004 spec that moved; refresh before 005 starts. mdbook not installed (docs.yml builds token-budget.md in CI). endedCause classifies by context state at classification time, so a provider error arriving just before a deadline/cancel may be labelled ceiling/cancelled (text and wrapped error unchanged).
 - Blockers: none.
-- Next action: Completion gate and milestone review
+- Next action: Final completion gate at the nits HEAD

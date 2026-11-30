@@ -320,7 +320,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
 
         Both rows expect: `Run` returns in under 5 s, and `o.Cause` is not `ok` (the cause is asserted in T5d).
       - `TestRun_SequentialCallTimersStartPerCall` (edge row "Several `call_agent` calls in one batch with `parallel = false`"; D3).
-        - setup: p has `sub_agents = ["a", "b"]` and `[sub_agents_config] parallel = false, timeout = 3`. p's first reply calls a and then b in one turn. An `httptest` server answers a and b, each after a 2 s delay that ends early only if the request context ends, and answers p from a queue. The test runs under a 15 s guard (the stated exception to the 10 s rule) and asserts an elapsed time under 10 s.
+        - (As built in 4fc31a9 after review: replies take 2.5 s under `timeout = 4`, elapsed bounds [5 s, 10 s); the original plan below said 2 s / 3 s / ≥4 s.) - setup: p has `sub_agents = ["a", "b"]` and `[sub_agents_config] parallel = false, timeout = 3`. p's first reply calls a and then b in one turn. An `httptest` server answers a and b, each after a 2 s delay that ends early only if the request context ends, and answers p from a queue. The test runs under a 15 s guard (the stated exception to the 10 s rule) and asserts an elapsed time under 10 s.
         - expected: both tool results (`o.Calls`) are the children's texts with `IsError` false, and the elapsed time is at least 4 s and under 10 s. If one timer covered the whole batch, b would fail at 3 s.
     - No RED. Record the passing run before T4b.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
