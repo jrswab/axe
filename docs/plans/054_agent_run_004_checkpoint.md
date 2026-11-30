@@ -18,13 +18,30 @@
 ## State
 
 - Lane: `full` — changes sub-agent budget, deadline, depth and cancellation semantics (concurrency, external behaviour of call_agent, internal/budget); fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `implement`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `unchecked`
+- T2: `unchecked`
+- T2a: `unchecked`
+- T2b: `unchecked`
+- T3: `unchecked`
+- T3a: `unchecked`
+- T3b: `unchecked`
+- T4: `unchecked`
+- T4a: `unchecked`
+- T4b: `unchecked`
+- T4c: `unchecked`
+- T5a: `unchecked`
+- T5: `unchecked`
+- T5c: `unchecked`
+- T5d: `unchecked`
+- T6: `unchecked`
+- T7: `unchecked`
+- T8: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write 004 implementation checklist
-- Last completed phase/task/gate and timestamp: planning review spec r1, 2026-11-30T01:23:57.609073+00:00
+- Next safe action: Planning review of 004 checklist
+- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-30T01:45:42.909562+00:00
 
 ## Gate evidence
 
@@ -110,8 +127,29 @@ Planning review round 1 (spec, 657bf35): APPROVED WITH NITS (no blockers). Nits 
 
 - Next action: Write 004 implementation checklist
 
+### checklist draft
+
+- Gate: checklist draft
+- Commands/results:
+Checklist written (14 tasks, 18 boxes). spec-lint exit 0 (120 citations). No blockers; four approved rewrites each with an old-to-new fact map (T2b own-budget row, T3b DepthLimitReached, T5d observer/hook causes, T6 negative MaxTokens). Planning review round 1 of the checklist in flight.
+- HEAD commit SHA: `370dfb6ce242aa02b55cde8dd57c5a5b7cdfe161`
+- Relevant work: `uncommitted` — stash ref `a26dfecc7f53c01aede4fee045f7c1cc434e60ae` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+A  docs/plans/054_agent_run_004_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Planning review of 004 checklist
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Write 004 implementation checklist
+- Next action: Planning review of 004 checklist
