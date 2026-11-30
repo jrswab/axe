@@ -415,9 +415,9 @@ func blockingAgentServer(t *testing.T, block string, replies map[string][]testut
 	return srv
 }
 
-// TestCallAgent_DeadlineFromTopLevel pins that the top-level
-// sub_agents_config.timeout bounds a deep nested run, whatever the
-// sub-agent's own timeout (R4).
+// TestCallAgent_DeadlineFromTopLevel pins that a deep nested run is bounded
+// by its direct parent's per-call value or by the time its parent has left,
+// whatever its own larger timeout (R2).
 func TestCallAgent_DeadlineFromTopLevel(t *testing.T) {
 	tests := []struct {
 		name string

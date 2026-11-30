@@ -22,8 +22,9 @@ import (
 // Parent is the input a Nested Run inherits from the run that calls it.
 // Depth is the calling run's depth (0 for a top-level parent), and
 // MaxDepth - Depth is the calling run's remaining depth: MaxDepth is the depth
-// at which the caller can no longer delegate. Timeout is the
-// top-level sub_agents_config.timeout. A nil Stderr prints nothing.
+// at which the caller can no longer delegate. Timeout is the calling run's own
+// sub_agents_config.timeout, applied per call to each of its direct
+// sub-agents; 0 means no per-call limit. A nil Stderr prints nothing.
 // BudgetTracker is the calling run's budget: a Nested Run charges a child of
 // it, and nil means no ancestor limit.
 type Parent struct {
@@ -139,6 +140,16 @@ func nestedMaxDepth(opts Parent, own int) int {
 		remaining = min(remaining, own)
 	}
 	return newDepth + remaining
+}
+
+// ceilingContext bounds ctx to seconds after start when seconds > 0, and
+// otherwise only adds a cancel. The earlier deadline always wins, so it never
+// loosens ctx.
+func ceilingContext(ctx context.Context, start time.Time, seconds int) (context.Context, context.CancelFunc) {
+	if seconds > 0 {
+		return context.WithDeadline(ctx, start.Add(time.Duration(seconds)*time.Second))
+	}
+	return context.WithCancel(ctx)
 }
 
 // nestedFailed is the Outcome of a Nested Run that failed during setup with
@@ -290,15 +301,13 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		defer func() { _ = mcpRouter.Close() }()
 	}
 
-	// Step 13: Create timeout context
-	var callCtx context.Context
-	var cancel context.CancelFunc
-	if opts.Timeout > 0 {
-		callCtx, cancel = context.WithTimeout(ctx, time.Duration(opts.Timeout)*time.Second)
-	} else {
-		callCtx, cancel = context.WithCancel(ctx)
-	}
+	// Step 13: Bound the run by the direct parent's per-call value and its own
+	// timeout, within whatever deadline ctx already carries.
+	start := time.Now()
+	callCtx, cancel := ceilingContext(ctx, start, opts.Timeout)
 	defer cancel()
+	callCtx, cancelOwn := ceilingContext(callCtx, start, cfg.Timeout)
+	defer cancelOwn()
 
 	// Step 14: Run the shared turn loop (nested runs have no single-shot path)
 	parallel := true
@@ -332,7 +341,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		maxTurns:             maxTurns,
 		construct:            opts.Construct,
 		nested:               true,
-		subAgentTimeout:      opts.Timeout,
+		subAgentTimeout:      cfg.SubAgentsConf.Timeout,
 		defaultArtifactWrite: opts.DefaultArtifactWrite,
 	}
 	// Every request goes through the shared turn loop and is never streamed,

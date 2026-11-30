@@ -357,3 +357,155 @@ func TestRun_SequentialCallTimersStartPerCall(t *testing.T) {
 		t.Errorf("elapsed = %v, want at least 4s and under 10s", elapsed)
 	}
 }
+
+// TestCallAgent_OwnTimeoutTightens pins that a sub-agent's own timeout bounds
+// its run when no per-call value applies (R2).
+func TestCallAgent_OwnTimeoutTightens(t *testing.T) {
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"system_prompt = \"ROLE-H\"\ntimeout = 1\n")
+	srv := blockingAgentServer(t, "ROLE-H", nil)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+	guard, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	result := CallAgent(guard, nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		Timeout:       0,
+		GlobalConfig:  &config.GlobalConfig{},
+	})
+	elapsed := time.Since(start)
+
+	if !result.IsError || !strings.HasPrefix(result.Content, "Error: sub-agent ") || !strings.Contains(result.Content, "context deadline exceeded") {
+		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped context deadline exceeded failure", result.IsError, result.Content)
+	}
+	if elapsed >= 5*time.Second {
+		t.Errorf("elapsed = %v, want under 5s", elapsed)
+	}
+}
+
+// TestRun_PerCallOnlyAtDirectParent pins that each agent's
+// sub_agents_config.timeout applies to its own direct sub-agents: a
+// grandchild gets its parent's 1 s, not the top level's 100 s (R2).
+func TestRun_PerCallOnlyAtDirectParent(t *testing.T) {
+	setupNestedRun(t,
+		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"c\"]\n[sub_agents_config]\ntimeout = 100\n",
+		map[string]string{
+			"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"ROLE-C\"\nsub_agents = [\"g\"]\n[sub_agents_config]\ntimeout = 1\n",
+			"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"ROLE-G\"\n",
+		},
+	)
+	replies := map[string][]testutil.MockLLMResponse{
+		"ROLE-P": {delegateTo("c"), testutil.AnthropicResponse("p done")},
+		"ROLE-C": {delegateTo("g"), testutil.AnthropicResponse("c done")},
+	}
+	var mu sync.Mutex
+	bodies := map[string][]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		body := string(raw)
+		marker := ""
+		for _, m := range []string{"ROLE-P", "ROLE-C", "ROLE-G"} {
+			if strings.Contains(body, m) {
+				marker = m
+				break
+			}
+		}
+		if marker == "" {
+			t.Errorf("request matched no agent: %s", body)
+			http.Error(w, "unknown agent", http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		i := len(bodies[marker])
+		bodies[marker] = append(bodies[marker], body)
+		mu.Unlock()
+		if marker == "ROLE-G" {
+			<-r.Context().Done()
+			return
+		}
+		queue := replies[marker]
+		if i >= len(queue) {
+			t.Errorf("unexpected request #%d for %s", i+1, marker)
+			http.Error(w, "unexpected", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(queue[i].StatusCode)
+		_, _ = io.WriteString(w, queue[i].Body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+	guard, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	o := Run(guard, Spec{
+		AgentName: "p",
+		Prompt:    "hello",
+		Stdin:     strings.NewReader(""),
+		Stderr:    io.Discard,
+		Construct: realAnthropic,
+	})
+	elapsed := time.Since(start)
+
+	if elapsed >= 5*time.Second {
+		t.Errorf("elapsed = %v, want under 5s", elapsed)
+	}
+	if o.Cause != CauseOK {
+		t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+	}
+	if len(o.Calls) == 0 {
+		t.Fatalf("Calls is empty, want the call_agent record")
+	}
+	if c := o.Calls[0]; c.IsError || c.Output != "c done" {
+		t.Errorf("Calls[0] = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", c.IsError, c.Output, "c done")
+	}
+	mu.Lock()
+	cBodies := append([]string(nil), bodies["ROLE-C"]...)
+	mu.Unlock()
+	if len(cBodies) != 2 {
+		t.Fatalf("c requests = %d, want 2", len(cBodies))
+	}
+	got := anthropicToolResults(t, cBodies[1])["ca-g"]
+	if !got.IsError || !strings.HasPrefix(got.Content, "Error: sub-agent ") || !strings.Contains(got.Content, "context deadline exceeded") {
+		t.Errorf("c's call_agent result = %+v, want a wrapped context deadline exceeded failure", got)
+	}
+}
+
+// TestCallAgent_RetriesWithinOwnTimeout pins that retry backoff stays within
+// the sub-agent's own timeout (R2).
+func TestCallAgent_RetriesWithinOwnTimeout(t *testing.T) {
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"timeout = 1\n"+
+		"[retry]\nmax_retries = 3\nbackoff = \"fixed\"\ninitial_delay_ms = 5000\nmax_delay_ms = 5000\n")
+	rateLimited := testutil.AnthropicErrorResponse(http.StatusTooManyRequests, "rate_limit_error", "slow down")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(rateLimited.StatusCode)
+		_, _ = io.WriteString(w, rateLimited.Body)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+	guard, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	result := CallAgent(guard, nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		Timeout:       0,
+		GlobalConfig:  &config.GlobalConfig{},
+	})
+	elapsed := time.Since(start)
+
+	if !result.IsError || !strings.HasPrefix(result.Content, "Error: sub-agent ") {
+		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped failure", result.IsError, result.Content)
+	}
+	if elapsed >= 5*time.Second {
+		t.Errorf("elapsed = %v, want under 5s", elapsed)
+	}
+}
