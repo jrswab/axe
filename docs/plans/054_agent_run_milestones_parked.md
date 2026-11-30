@@ -92,3 +92,20 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
   - Likely also `TestRun_NestedBudgetSiblings` (A's memory entry) and any other 003 test asserting a nested memory entry on a non-`ok` cause; a 006 spec would produce the exact list.
 - **Recommendation.** Approve rewriting the assertions that pin today's nested artifact routing, `AXE_ARTIFACT_DIR`, verbose-only nested memory warnings, and memory saved on nested `ceiling`, as one decision, and let the 006 spec list them exactly for confirmation. They were added in 003 to pin today's behaviour until 006.
 - **What the run did instead.** Parked 006 without writing a spec (the stop rule would apply to the spec's output). To resume: approve the category above, then rerun Factory on this document.
+
+## P8 — 005: Eight 004-era assertions pin the text 005 changes (decision; milestone 005 parked again)
+
+- **Milestone:** 005 (parked; spec re-grounded on 004's code at `docs/plans/054_agent_run_005_spec.md`, spec-lint exit 0, not yet planning-reviewed; no code). P6 and P4 are applied in the spec.
+- **Kind:** decision (assertion changes outside the approved table; P6 was a specific list written before 004 added these tests).
+- **Evidence (full detail in the 005 spec, blocker B1).** 004 wrote these to keep `call_agent` text byte-identical until 005:
+  1. `internal/agentrun/cause_test.go` `TestRunNested_ContextEndCauses` "text" subtest, every row (shared suffix and deadline constants :136-137; deadline rows :199, :210, :221, :230, :250 — :250 also gains `Partial result:\nrunning`; cancelled rows :266, :284; runtime :297; config :308; MCP prefixes :321, :335; asserted :370-381).
+  2. `ceiling_budget_test.go:51-52` `TestCallAgent_OmittedBudgetNeverTightens` (three rows → ceiling line + `Partial result:\nt2`).
+  3. `ceiling_budget_test.go` `TestCallAgent_OwnBudgetTightens` (:229-230 partial `c2`; :262-263 partial `Delegating`; verbose line :273-275 → `[sub-agent] "g2" failed (cause: ceiling): budget exceeded before first LLM call`).
+  4. `ceiling_deadline_test.go:157-158` `TestCallAgent_ZeroOwnSettingsNeverTighten` (ceiling + partial `t2`).
+  5. `ceiling_deadline_test.go:576-579` `TestCallAgent_DeadlineCoversSetup` (ceiling prefix and advice).
+  6. `ceiling_depth_test.go` `TestCallAgent_DepthCheckOrder` (:51, :57, :63 → `config` lines; :69, :75 → depth lines N 0 and 5; asserted :89).
+  7. `ceiling_depth_test.go:274` `TestRun_OwnMaxDepthTightens` (depth line, N 2).
+  8. `nested_result_test.go` `TestCallAgent_OwnCeilingsTighten` own-budget row (:688, asserted :708-709: `IsError` true, partial `reading`).
+  - The spec treats 004's `run max_depth 1` subtest of `TestExecuteCallAgent_DepthLimitReached` as covered by the existing approved "004 (text in 005)" row.
+- **Recommendation.** Approve all eight: each pins exactly the text (or the budget-ceiling-as-success result) that 005 changes; no cause, request-count, timing or order check changes, and after the rewrite they serve as 005's acceptance tests.
+- **What the run did instead.** Committed the re-grounded 005 spec and moved on to 006 (needs only 003; P7 approved its assertion category).

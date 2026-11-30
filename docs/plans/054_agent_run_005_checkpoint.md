@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `spec`
+- Current phase: `blocked`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Spec re-grounding, then planning review round 1
-- Last completed phase/task/gate and timestamp: restart after approvals and 004, 2026-11-30T02:49:46.332004+00:00
+- Next safe action: Jaron answers P8; then planning review of the 005 spec
+- Last completed phase/task/gate and timestamp: spec re-grounded; parked, 2026-11-30T02:55:29.286918+00:00
 
 ## Gate evidence
 
@@ -86,8 +86,30 @@ Restart (RESTART.md): Jaron approved P6 (twelve 003-era assertions) and P4 (nest
 
 - Next action: Spec re-grounding, then planning review round 1
 
+### spec re-grounded; parked
+
+- Gate: spec re-grounded; parked
+- Commands/results:
+Spec re-grounded on 004's code (spec-lint exit 0, 144 citations): P6 resolved into requirements, P4 added as D8/R8 (path-free nested setup details), D6 builds on 004's endedCause, 004-overlap section removed. New blocker B1: eight 004-era assertions pin the call_agent text 005 changes and are not in P6's list. Parked as P8. 006 needs only 003 and P7 approved its category, so the run continues with 006.
+- HEAD commit SHA: `3b101ef99a1e265ba01758a565cb02353ae05b2e`
+- Relevant work: `uncommitted` — stash ref `9c464b3d68fe949f8028e05481e8f04015e36c6f` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+M  docs/plans/054_agent_run_005_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Jaron answers P8; then planning review of the 005 spec
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Spec re-grounding, then planning review round 1
+- Next action: Jaron answers P8; then planning review of the 005 spec
