@@ -43,9 +43,9 @@ The depth row's wording: "The fixture is expressed as remaining depth 0. `call_a
 
 No `.mem/` corpus exists, so no project memory record needs updating. Where this document and the source disagree, the source wins.
 
-### Codebase today (verified at HEAD `b2d2659`)
+### Codebase today (verified at HEAD `657bf35`)
 
-HEAD `b2d2659` changes only `docs/plans/` since `5a38798`, the 003 completion commit. 003's last code commit is `cef7b27`. "Today" means this tree.
+HEAD `657bf35` changes only `docs/plans/` since `5a38798`, the 003 completion commit. 003's last code commit is `cef7b27`. "Today" means this tree.
 
 **Inputs a Nested Run gets.** `Parent` (`internal/agentrun/nested.go:22-44`) is built once per batch of tool calls (`internal/agentrun/dispatch.go:76-89`) and carries:
 
@@ -155,7 +155,7 @@ The 003 record lists three follow-ups for 004 (`054_agent_run_003_checkpoint.md:
 
 ### Decisions (Factory, 2026-11-29)
 
-These settle what the record leaves open. D5 and D8 carry Jaron's 2026-11-29 approvals. The others change no product promise.
+These settle what the record leaves open. D5 and D8 carry Jaron's 2026-11-29 approvals. D3 is a user-visible change: a sub-agent's MCP connect is now bounded by the per-call timeout. It is a defensible reading of t4's "applied per call" and gets its own CHANGELOG entry (R6). The others change no product promise.
 
 - **D1 — Zero means omitted.** A sub-agent's `sub_agents_config.max_depth = 0`, `timeout = 0`, `budget.max_tokens = 0` and `sub_agents_config.timeout = 0` count as omitted and never tighten. TOML cannot tell 0 from unset, and validation already gives 0 these meanings (`internal/agent/agent.go:170-181`, `internal/agent/agent.go:218-219`). The top level keeps today's meanings: max depth 0 means 3, timeout 0 means 120, budget 0 means unlimited.
 - **D2 — Depth-limit text until 005.** A forced `call_agent` call from a run with 0 remaining depth is rejected before any load, with today's wording `call_agent error: maximum sub-agent depth (N) reached` and `IsError` true. N is the calling run's depth below the top-level run.
@@ -163,13 +163,18 @@ These settle what the record leaves open. D5 and D8 carry Jaron's 2026-11-29 app
   - Tightening adds new reachable cases. For those, N is the depth at which the limit was reached.
   - The argument, task and allow-list checks still come first.
   - 005 owns the final wording.
-- **D3 — When the nested deadline starts.** A nested run's deadline is fixed when its `call_agent` call is dispatched. It bounds everything the nested run does after that, MCP connect included. Today the per-call timer starts only after MCP connects (`internal/agentrun/nested.go:265-281`). The top level already sets its deadline before the provider opens and MCP connects (`internal/agentrun/run.go:40`, `internal/agentrun/run.go:96`), and t4 calls the per-call timeout "applied per call". This is documented with the other deadline fixes.
-- **D4 — How context end maps to a cause.** A run gets cause `ceiling` or `cancelled` only when a runtime failure occurs after its own context has ended. Those are provider-call failures (retry and backoff included), MCP connect failures and the top-level hook cancellation. The run's context error decides the cause: a passed deadline gives `ceiling`, and a cancel without a passed deadline gives `cancelled`.
+- **D3 — When the nested deadline starts.** A nested run's deadline is fixed when its own `call_agent` call starts executing. That is not when the batch's `Parent` value is built (`internal/agentrun/dispatch.go:76-89`). With `parallel = false`, each call's timer starts when that call starts, after the previous call has returned. It bounds everything the nested run does after that, MCP connect included. Today the per-call timer starts only after MCP connects (`internal/agentrun/nested.go:265-281`). The top level already sets its deadline before the provider opens and MCP connects (`internal/agentrun/run.go:40`, `internal/agentrun/run.go:96`), and t4 calls the per-call timeout "applied per call". This is documented with the other deadline fixes.
+- **D4 — How context end maps to a cause.** A run gets cause `ceiling` or `cancelled` only when a runtime failure occurs after its own context has ended. The list is exhaustive. It covers:
+  - provider-call failures, retry and backoff included;
+  - MCP setup failures at the connect step and at the list-tools step. The list-tools step is runtime today (`internal/agentrun/mcp.go:41-42`), so a list-tools failure after the context has ended becomes `ceiling` or `cancelled` too. The register step is `config` and keeps it;
+  - the top-level hook cancellation.
+
+  Any other runtime failure keeps `runtime`. The run's context error decides the cause: a passed deadline gives `ceiling`, and a cancel without a passed deadline gives `cancelled`.
   - `config` failures and the max-turns failure keep their causes.
   - A run that returns a final response keeps `ok`.
   - The `Failure`'s message and wrapped error stay exactly as today, so `Err.Error()`, the `call_agent` text and every runner error stay unchanged.
   - Budget `ceiling` is unchanged.
-- **D5 — The top-level `Outcome` (approved, `054_agent_run_milestones.md:354`).** D4 applies to every `Outcome`, the top level included. `runner.Run` keeps returning today's error for a deadline or cancel, with the same type, message, wrapped error and exit code, and no stdout or `--json` output. A top-level `--timeout` expiry still exits 3. A deadline `ceiling` must never reach the budget path that writes output and returns `BudgetExceededError` (exit 4). Only a budget `ceiling` takes that path.
+- **D5 — The top-level `Outcome` (approved, `054_agent_run_milestones.md:354`).** D4 applies to every `Outcome`, the top level included. `runner.Run` keeps returning today's error for a deadline or cancel, with the same type, message, wrapped error and exit code. Stdout and `--json` output are unchanged from today. A non-streamed run and a `--json` run write nothing. A streamed run may already have written partial text, as today, and no test asserts empty stdout on a streamed run. A top-level `--timeout` expiry still exits 3. A deadline `ceiling` must never reach the budget path that writes output and returns `BudgetExceededError` (exit 4). Only a budget `ceiling` takes that path.
 - **D6 — Budget reporting.**
   - The top-level `Result`, `--json` token fields and the `Tokens:` verbose line keep counting the top-level run's own calls.
   - `Outcome.Budget`, `budget_used_tokens` and the `budget exceeded: used X of Y tokens` line keep reporting the root tracker, which now receives every descendant's tokens through the child trackers. That is the same number as today.
@@ -181,10 +186,11 @@ These settle what the record leaves open. D5 and D8 carry Jaron's 2026-11-29 app
   - **Message.** The wording mirrors it too: `Options.MaxTokens must be non-negative, got N`, as a config failure with no wrapped error. The `--max-tokens` flag reaches the same check through `Options.MaxTokens`.
   - **Exit code.** `runner.Run` returns a `ConfigError`, and `axe run` exits 2.
   - **Dry run.** `Plan` shares `prepare`, so `--dry-run` with a negative value fails the same way, as a negative `MaxTurns` already does.
+  - **Both negative.** When `MaxTurns` and `MaxTokens` are both negative, the `MaxTurns` check runs first, keeping today's step order, so its error is the one reported.
   - **Zero and omitted.** Explicit 0 stays unlimited, and nil or an omitted flag still uses TOML.
   - **No trackers.** After the check no budget can start negative: TOML already rejects one (`internal/agent/agent.go:218-219`). 004's parent/child trackers therefore never see a negative maximum.
 - **D9 — Fixture translation and comments.** If the shape or meaning of the nested-run inputs changes, existing fixtures are translated to equivalent inputs with every assertion unchanged. Examples are `Parent{… Depth, MaxDepth, Timeout, BudgetTracker …}` literals in `internal/agentrun`, plus the one in the Bedrock parity test (`pkg/runner/bedrock_parity_test.go:140`).
-  - Comment-only edits are allowed where 004 makes a test comment false. Examples are the doc comments of `TestCallAgent_OwnCeilingsIgnored` and `TestCallAgent_DeadlineFromTopLevel`, and the `Parent` field comments. This follows 003's D-AG9 precedent.
+  - Comment-only edits are allowed where 004 makes a test comment false. Examples are the doc comments of `TestCallAgent_OwnCeilingsIgnored` and `TestCallAgent_DeadlineFromTopLevel`, and the `Parent` field comments. Production comments that 004 makes false are updated too, including two in `internal/agentrun/spec.go`. The `CauseCeiling` comment says a run "stopped by its token budget" (`internal/agentrun/spec.go:59`); it now also covers an expired deadline. The `CauseCancelled` comment says it "is not produced yet" (`internal/agentrun/spec.go:65`); it is now produced. This follows 003's D-AG9 precedent.
   - Every translated or comment-edited test is listed in the assertion ledger (R7).
 - **D10 — Docs scope.**
   - `docs/design/sub-agent-pattern.md` gets 004's depth and timeout changes: §Config (`docs/design/sub-agent-pattern.md:68-78`) and §Depth Limiting (`docs/design/sub-agent-pattern.md:80-85`).
@@ -238,7 +244,13 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
       - The sub-agent's own `budget.max_tokens = 1` stops it after its first response and before its tools run.
       - Expected: content `reading`, 1 request, and `IsError` false under today's projection. The row previously expected `final` and 2 requests.
       - The test's doc comment and name may say "tighten" instead of "ignored" (D9).
-    - **Tighten, more cases:** a sub-agent with its own `budget.max_tokens` under an unlimited parent stops at its own limit, and the parent ends `ok`. A child's own limit also stops its grandchild before the grandchild's first call.
+    - **Tighten, more cases:** a sub-agent with its own `budget.max_tokens` under an unlimited parent stops at its own limit, and the parent ends `ok`. A child's own limit also stops a grandchild before that grandchild's first call. The setup is deterministic:
+      - the child has `budget.max_tokens = 45` and `sub_agents_config.parallel = false`;
+      - its first response delegates two grandchild calls in one batch (30 tokens);
+      - the first grandchild's response (20 tokens) brings the child's subtree to 50;
+      - the second grandchild therefore fails with `budget exceeded before first LLM call` and makes no request.
+
+      A gate like the one in `TestRun_NestedBudgetSiblings` is an acceptable alternative.
     - **Omitted never tightens:** a sub-agent with no `[budget]` under a parent with budget B runs until the shared budget B is spent, not earlier.
     - **Explicit larger never loosens:** a sub-agent with an own limit larger than the parent's remaining budget still stops when the parent's budget is spent.
     - **Whole tree at the root:** a parent → child → grandchild run with a top-level budget reports `Outcome.Budget.Used` equal to the sum of all three runs' tokens. Its own token fields count only its own calls. Cover the top-level budget once from an explicit `Spec.MaxTokens` and once from TOML with `MaxTokens` nil (AGENTS.md explicit versus omitted).
@@ -255,6 +267,7 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
 - **Retries.** Retries and backoff consume the deadline. No retry attempt starts after a run's deadline.
 - **Failure.** A Nested Run that fails because its deadline passed reports today's failure text (D4). Its `Outcome` cause is `ceiling` (R4).
 - **Acceptance.** These tests observe the deadline through the context the provider receives, or through elapsed time against a blocking server. Each must finish in seconds.
+  - Any test that uses a blocking server (`blockingAgentServer`, `internal/agentrun/nested_run_test.go:383-391`) runs under an outer guard context of 10 s. Without the fix, the "own timeout tightens" test has no deadline and the per-call test blocks for 100 s. With the guard, the RED run and later regressions fail fast with an elapsed-time failure instead of hanging.
   - **Own timeout tightens:** a sub-agent with `timeout = 1`, under a parent with no deadline and no per-call value, fails in under 5 s against a blocking server. Today it waits.
   - **Per-call only at the direct parent:** top level `sub_agents_config.timeout = 100`, child `sub_agents_config.timeout = 1`, blocking grandchild. The grandchild fails in under 5 s, and the child and the top level still finish `ok`. Today the grandchild gets the top-level 100 s.
   - **No 120s nested default:** with no parent deadline, no per-call value and no own `timeout`, the provider of the Nested Run sees a context without a deadline. With a parent deadline, it sees exactly the parent's deadline.
@@ -274,7 +287,7 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
     - Its fixture is a parent with remaining depth 0 at depth 3. A forced call returns exactly `call_agent error: maximum sub-agent depth (3) reached` with `IsError` true.
     - The test also shows that a run with 0 remaining depth is not offered `call_agent`.
     - A Run-level case runs top level `max_depth = 1` with a child that has `sub_agents` and a built-in tool. The child's request lists no `call_agent`. A forced `call_agent` from the child yields `call_agent error: maximum sub-agent depth (1) reached`, and no grandchild request is made.
-  - **Tighten:** top level `max_depth = 3` and child own `max_depth = 1`. The grandchild's request lists no `call_agent`. Today it is offered.
+  - **Tighten:** top level `max_depth = 3` and child own `max_depth = 1`. The grandchild's request lists no `call_agent`; today it is offered. The grandchild has `sub_agents` and a built-in tool, so its request carries tools. A forced `call_agent` from the grandchild yields `call_agent error: maximum sub-agent depth (2) reached` (D2), and no great-grandchild request is made.
   - **Omitted never tightens:** top level `max_depth = 5` and every descendant without `max_depth`. A depth-4 run is still offered `call_agent`, and a depth-5 run is not.
   - **Explicit larger never loosens:** top level `max_depth = 2` and child own `max_depth = 5`. The grandchild is not offered `call_agent`.
   - Kept unchanged: `TestExecuteCallAgent_DepthLimitNoTools`, `TestIntegration_SubAgent_DepthLimit` (`cmd/run_integration_test.go:330`), and the `own max_depth` row of `TestCallAgent_OwnCeilingsIgnored`.
@@ -288,7 +301,7 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
 - **Deadline wins.** A deadline that passes in an ancestor reaches the Nested Run as an expired deadline (`ceiling`), not as a cancel.
 - **Top-level `Outcome` (approved, D5).**
   - An expired top-level deadline gives `ceiling` with the `Failure` kept, and an explicit cancel gives `cancelled`.
-  - `runner.Run` returns exactly today's error for both. The `--timeout 1` case still exits 3 (`cmd/run_integration_test.go:1035`), the cancelled hook case still returns a `RuntimeError` wrapping `context.Canceled`, and no output reaches stdout or `--json`.
+  - `runner.Run` returns exactly today's error for both. The `--timeout 1` case still exits 3 (`cmd/run_integration_test.go:1035`), and the cancelled hook case still returns a `RuntimeError` wrapping `context.Canceled`. Stdout and `--json` are unchanged from today. Non-streamed and `--json` runs write nothing. No test asserts empty stdout on a streamed run.
   - A budget `ceiling` still writes output and then returns `BudgetExceededError` (exit 4).
 - **Acceptance.**
   - In-package tests assert the Nested Run's `Outcome` cause:
@@ -329,23 +342,7 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
   - a sub-agent's own `max_depth` now limits nesting below it;
   - a negative `--max-tokens` or `Options.MaxTokens` is now rejected as a configuration error (exit 2) before any request. Previously a tool-using run panicked, and a single-shot run made a request and reported the budget exceeded (R8).
 - **Anchors and `TAGS.md`** per D11.
-- **Acceptance.** `docs-lint` on the changed docs reports no findings, and `TAGS.md` lists every anchor surface used.
-
-### R8 — A negative `MaxTokens` is a config error (P3)
-
-- `Spec.MaxTokens` / `Options.MaxTokens` / `--max-tokens` below 0 fail before any provider request, credential lookup, artifact directory or MCP connection (D8):
-  - the `Outcome` has cause `config` and the message `Options.MaxTokens must be non-negative, got N`;
-  - `runner.Run` returns a `ConfigError` with a nil `Result` and writes nothing to stdout;
-  - `axe run` exits 2.
-- **Dry run.** A dry run with a negative value fails the same way.
-- **Unchanged.** nil (omitted flag) uses TOML `budget.max_tokens`. Explicit 0 is unlimited and overrides TOML. Positive values are unchanged.
-- **Acceptance.** Explicit negative, explicit 0 and omitted are tested separately (AGENTS.md):
-  - **The approved rewrite** (`054_agent_run_milestones.md:355`): `TestRun_NegativeMaxTokensSingleShot` (`pkg/runner/negative_max_tokens_test.go:15-47`) expects a `ConfigError` with that message, 0 requests, empty stdout and no `budget exceeded:` stderr line. It no longer expects one request, the text on stdout and a `BudgetExceededError`. The test name and doc comment follow the new behaviour.
-  - **Tool-using run:** a negative `Options.MaxTokens` on an agent with tools returns the same `ConfigError` with 0 requests and no panic.
-  - **`Options` path:** `TestOptionsMapping_MaxTokens` gains a `-1` row expecting the `ConfigError`. Its nil and explicit-zero rows are unchanged.
-  - **Flag path:** `axe run <agent> --max-tokens -1` exits 2 with 0 requests. `--max-tokens 0` with TOML `budget.max_tokens = 5` is unlimited. The omitted flag still uses TOML: `TestRun_BudgetTomlUsedWhenFlagZero` is unchanged.
-  - **`agentrun` / `Plan`:** the `Plan` failure table gains a `negative MaxTokens` row next to `negative MaxTurns` (`internal/agentrun/plan_test.go:50-55`).
-  - **Order:** an unknown agent still reports its load failure first, as with `MaxTurns`.
+- **Acceptance.** `~/.agents/scripts/docs-lint` (not on `PATH`) on the changed docs reports no findings, and `TAGS.md` lists every anchor surface used.
 
 ### R7 — Assertion ledger and gates
 
@@ -373,7 +370,23 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
     - `TestBedrock_AWSRunParity`.
   - **Fixture translations and comment-only edits** (D9) are listed by file and test.
 - If implementation shows any further assertion must change, Factory stops and reports it (human checkpoint).
-- **Gates.** `go test -race ./...`, `golangci-lint run`, `make apidiff` (no `pkg/runner` change), and the `Makefile` checks named in CONTRIBUTING. New tests are written first and fail against `b2d2659` where they discriminate. The tighten tests, the R2 per-call test, the R4 cause tests and the R8 negative-value tests discriminate. The omitted and never-loosen tests are guards and may pass at `b2d2659`.
+- **Gates.** `go test -race ./...`, `golangci-lint run`, `make apidiff` (no `pkg/runner` change), and the `Makefile` checks named in CONTRIBUTING. New tests are written first and fail against `657bf35` where they discriminate. The tighten tests, the R2 per-call test, the R4 cause tests and the R8 negative-value tests discriminate. The omitted and never-loosen tests are guards and may pass at `657bf35`.
+
+### R8 — A negative `MaxTokens` is a config error (P3)
+
+- `Spec.MaxTokens` / `Options.MaxTokens` / `--max-tokens` below 0 fail before any provider request, credential lookup, artifact directory or MCP connection (D8):
+  - the `Outcome` has cause `config` and the message `Options.MaxTokens must be non-negative, got N`;
+  - `runner.Run` returns a `ConfigError` with a nil `Result` and writes nothing to stdout;
+  - `axe run` exits 2.
+- **Dry run.** A dry run with a negative value fails the same way.
+- **Unchanged.** nil (omitted flag) uses TOML `budget.max_tokens`. Explicit 0 is unlimited and overrides TOML. Positive values are unchanged.
+- **Acceptance.** Explicit negative, explicit 0 and omitted are tested separately (AGENTS.md):
+  - **The approved rewrite** (`054_agent_run_milestones.md:355`): `TestRun_NegativeMaxTokensSingleShot` (`pkg/runner/negative_max_tokens_test.go:15-47`) expects a `ConfigError` with that message, 0 requests, empty stdout and no `budget exceeded:` stderr line. It no longer expects one request, the text on stdout and a `BudgetExceededError`. The test name and doc comment follow the new behaviour.
+  - **Tool-using run:** a negative `Options.MaxTokens` on an agent with tools returns the same `ConfigError` with 0 requests and no panic.
+  - **`Options` path:** `TestOptionsMapping_MaxTokens` gains a `-1` row expecting the `ConfigError`. Its nil and explicit-zero rows are unchanged.
+  - **Flag path:** `axe run <agent> --max-tokens -1` exits 2 with 0 requests. `--max-tokens 0` with TOML `budget.max_tokens = 5` is unlimited. The omitted flag still uses TOML: `TestRun_BudgetTomlUsedWhenFlagZero` is unchanged.
+  - **`agentrun` / `Plan`:** the `Plan` failure table gains a `negative MaxTokens` row next to `negative MaxTurns` (`internal/agentrun/plan_test.go:50-55`).
+  - **Order:** an unknown agent still reports its load failure first, as with `MaxTurns`.
 
 ### Edge cases
 
@@ -395,6 +408,7 @@ No other existing assertion changes beyond the four approved rows; R7 lists the 
 | `Parent.BudgetTracker` nil at the nested entry | No ancestor limit. The sub-agent's own `[budget]` still caps its subtree. |
 | Parallel nested runs at every depth | Race-free, with totals exact (R1). Concurrency stays uncapped (D7). |
 | Verbose with nil `Stderr` | Prints nothing, as today. |
+| Several `call_agent` calls in one batch with `parallel = false` | Each call's per-call and own timers start when that call starts, not when the batch's `Parent` is built (D3). |
 
 ### Vertical slices and parallel work
 

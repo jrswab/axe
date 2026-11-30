@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes sub-agent budget, deadline, depth and cancellation semantics (concurrency, external behaviour of call_agent, internal/budget); fast-lane conditions fail.
-- Current phase: `blocked`
+- Current phase: `checklist-pending`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Jaron answers P5 (B2, B1); then planning review of the 004 spec
-- Last completed phase/task/gate and timestamp: spec draft; parked, 2026-11-29T23:08:51.414027+00:00
+- Next safe action: Write 004 implementation checklist
+- Last completed phase/task/gate and timestamp: planning review spec r1, 2026-11-30T01:23:57.609073+00:00
 
 ## Gate evidence
 
@@ -67,8 +67,51 @@ M  docs/plans/054_agent_run_milestones_parked.md
 
 - Next action: Jaron answers P5 (B2, B1); then planning review of the 004 spec
 
+### restart after approvals
+
+- Gate: restart after approvals
+- Commands/results:
+Restart (RESTART.md): Jaron approved P5 B1 and B2 and P3 on 2026-11-29 ('I agree with your recommendations'); rows added to the milestone record's approved table (b2d2659). HEAD b2d2659, git status clean; code unchanged since cef7b27 (last completion gate, exit 0). Spec amendment dispatched to the spec agent (B1, B2 resolved; P3 added: negative MaxTokens -> ConfigError exit 2). Next: planning review round 1 of the 004 spec.
+- HEAD commit SHA: `b2d26591c2b3b45808a843f794a5001bfa95b1d0`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Spec amendments, then planning review round 1
+
+### planning review spec r1
+
+- Gate: planning review spec r1
+- Commands/results:
+Planning review round 1 (spec, 657bf35): APPROVED WITH NITS (no blockers). Nits 1-10 applied by the spec agent (guard contexts for blocking tests; D4 exhaustive incl. MCP list-tools; deterministic grandchild budget case; depth (2) forced-call assertion; streamed stdout unchanged; D3 flagged as user-visible with CHANGELOG; per-call timer start with parallel=false; docs-lint path; spec.go comments; ordering). spec-lint exit 0 (141 citations). Cap snapshot: planning failing rounds 0.
+- HEAD commit SHA: `657bf350c5f84bab34705ea9d1aaf481eb7bf184`
+- Relevant work: `uncommitted` — stash ref `1ceea2df6937239a29b9da374a0b727a4ec77e0c` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_004_checkpoint.md
+ M docs/plans/054_agent_run_004_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Write 004 implementation checklist
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Jaron answers P5 (B2, B1); then planning review of the 004 spec
+- Next action: Write 004 implementation checklist
