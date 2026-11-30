@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes sub-agent budget, deadline, depth and cancellation semantics (concurrency, external behaviour of call_agent, internal/budget); fast-lane conditions fail.
-- Current phase: `implement`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
@@ -40,8 +40,8 @@
 - T7: `unchecked`
 - T8: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Planning review of 004 checklist
-- Last completed phase/task/gate and timestamp: checklist draft, 2026-11-30T01:45:42.909562+00:00
+- Next safe action: Implement T1
+- Last completed phase/task/gate and timestamp: planning review checklist r2, 2026-11-30T01:55:24.748670+00:00
 
 ## Gate evidence
 
@@ -148,8 +148,50 @@ A  docs/plans/054_agent_run_004_implement.md
 
 - Next action: Planning review of 004 checklist
 
+### planning review checklist r1
+
+- Gate: planning review checklist r1
+- Commands/results:
+Planning review round 1 (checklist, 968376d): CHANGES REQUESTED. Blocker: D9 comment list misses spec.go:119, spec.go:69-70, run.go:268. Nits: recording server for T4b, counter wording T2b, hook_test.go:424 message row, run.go:301 reader, 15 s guard exception. Reviewer verified arithmetic, caller counts, exit-code guard, tracker race-freedom. Cap snapshot: planning failing rounds 1 of 3; fix dispatched.
+- HEAD commit SHA: `968376d75ccfb5d21ae5e8ea5628ec8d64ba7b13`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Checklist fixes, then planning review round 2
+
+### planning review checklist r2
+
+- Gate: planning review checklist r2
+- Commands/results:
+Planning review round 2 (checklist, d3cb0ab): APPROVED, no new findings. Cap snapshot: planning failing rounds 1 of 3; unresolved none. Phase 3 begins; Decision D-AG13: reviews batched per slice (as D-AG4/D-AG12); report pending.
+- HEAD commit SHA: `d3cb0aba0e38f0f882d202d3f0490b0c9a9c09f7`
+- Relevant work: `committed` — stash ref `6fcc7d62db572a179c3c62442950b7f6ff4368cd` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_004_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: none.
-- Next action: Planning review of 004 checklist
+- Next action: Implement T1
