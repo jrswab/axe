@@ -90,24 +90,94 @@ func TestExecuteCallAgent_AgentNotAllowed(t *testing.T) {
 }
 
 func TestExecuteCallAgent_DepthLimitReached(t *testing.T) {
-	call := provider.ToolCall{
-		ID:        "test-4",
-		Name:      tool.CallAgentToolName,
-		Arguments: map[string]string{"agent": "helper", "task": "do something"},
-	}
-	opts := Parent{
-		AllowedAgents: []string{"helper"},
-		MaxDepth:      3,
-		Depth:         3,
-	}
-	result := CallAgent(context.Background(), call, opts)
-	if !result.IsError {
-		t.Fatal("expected IsError=true for depth limit")
-	}
-	want := fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", 3)
-	if result.Content != want {
-		t.Errorf("Content = %q, want %q", result.Content, want)
-	}
+	t.Run("fixture", func(t *testing.T) {
+		call := provider.ToolCall{
+			ID:        "test-4",
+			Name:      tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "helper", "task": "do something"},
+		}
+		// Remaining depth 0 (MaxDepth - Depth) at depth 3.
+		opts := Parent{
+			AllowedAgents: []string{"helper"},
+			MaxDepth:      3,
+			Depth:         3,
+		}
+		result := CallAgent(context.Background(), call, opts)
+		if !result.IsError {
+			t.Fatal("expected IsError=true for depth limit")
+		}
+		want := fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", 3)
+		if result.Content != want {
+			t.Errorf("Content = %q, want %q", result.Content, want)
+		}
+	})
+
+	t.Run("not offered", func(t *testing.T) {
+		agentsDir := setupToolTestAgentsDir(t)
+		writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+"sub_agents = [\"x\"]\ntools = [\"read_file\"]\n")
+		mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{testutil.AnthropicResponse("ok")})
+		t.Setenv("ANTHROPIC_API_KEY", "k")
+		t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+		result := CallAgent(context.Background(), nestedCall("h"), Parent{
+			AllowedAgents: []string{"h"},
+			Depth:         2,
+			MaxDepth:      3,
+			GlobalConfig:  &config.GlobalConfig{},
+		})
+
+		if result.IsError || result.Content != "ok" {
+			t.Fatalf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "ok")
+		}
+		if got := mock.RequestCount(); got != 1 {
+			t.Fatalf("LLM requests = %d, want 1", got)
+		}
+		if names := requestToolNames(t, mock.Requests[0].Body); !reflect.DeepEqual(names, []string{"read_file"}) {
+			t.Errorf("tools = %v, want only read_file (remaining depth 0)", names)
+		}
+	})
+
+	t.Run("run max_depth 1", func(t *testing.T) {
+		setupNestedRun(t,
+			"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"c\"]\n[sub_agents_config]\nmax_depth = 1\n",
+			map[string]string{
+				"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"ROLE-C\"\nsub_agents = [\"g\"]\ntools = [\"read_file\"]\n",
+			},
+		)
+		mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+			delegateTo("c"),
+			delegateTo("g"),
+			testutil.AnthropicResponse("c done"),
+			testutil.AnthropicResponse("p done"),
+		})
+		t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+
+		o := Run(context.Background(), Spec{
+			AgentName: "p",
+			Prompt:    "hello",
+			Stdin:     strings.NewReader(""),
+			Stderr:    io.Discard,
+			Construct: realAnthropic,
+		})
+
+		if o.Cause != CauseOK {
+			t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+		}
+		if got := mock.RequestCount(); got != 4 {
+			t.Fatalf("LLM requests = %d, want 4 (no grandchild request)", got)
+		}
+		if !strings.Contains(mock.Requests[1].Body, "ROLE-C") || !strings.Contains(mock.Requests[2].Body, "ROLE-C") {
+			t.Fatalf("requests 1 and 2 are not c's")
+		}
+		if names := requestToolNames(t, mock.Requests[1].Body); !reflect.DeepEqual(names, []string{"read_file"}) {
+			t.Errorf("c tools = %v, want only read_file", names)
+		}
+		got := anthropicToolResults(t, mock.Requests[2].Body)["ca-g"]
+		want := provider.ToolResult{CallID: "ca-g", Content: "call_agent error: maximum sub-agent depth (1) reached", IsError: true}
+		if got != want {
+			t.Errorf("c's call_agent result = %+v, want %+v", got, want)
+		}
+	})
 }
 
 func TestExecuteCallAgent_AgentNotFound(t *testing.T) {

@@ -1,6 +1,7 @@
 package agentrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -223,5 +224,58 @@ func TestCallAgent_CallAgentWithoutToolsCountsAsDone(t *testing.T) {
 	}
 	if _, ok := body["tools"]; ok {
 		t.Errorf("request body has a tools key: %s", mock.Requests[0].Body)
+	}
+}
+
+// TestRun_OwnMaxDepthTightens pins that a sub-agent's own max_depth lowers the
+// depth left below it, while verbose lines keep the absolute depth (R3).
+func TestRun_OwnMaxDepthTightens(t *testing.T) {
+	setupNestedRun(t,
+		"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"c\"]\n[sub_agents_config]\nmax_depth = 3\n",
+		map[string]string{
+			"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"ROLE-C\"\nsub_agents = [\"g\"]\n[sub_agents_config]\nmax_depth = 1\n",
+			"g": "name = \"g\"\n" + nestedResultModel + "system_prompt = \"ROLE-G\"\nsub_agents = [\"x\"]\ntools = [\"read_file\"]\n",
+		},
+	)
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		delegateTo("c"),
+		delegateTo("g"),
+		delegateTo("x"),
+		testutil.AnthropicResponse("g done"),
+		testutil.AnthropicResponse("c done"),
+		testutil.AnthropicResponse("p done"),
+	})
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	// Every call is sequential, so a plain buffer is safe.
+	var buf bytes.Buffer
+
+	o := Run(context.Background(), Spec{
+		AgentName: "p",
+		Prompt:    "hello",
+		Stdin:     strings.NewReader(""),
+		Stderr:    &buf,
+		Verbose:   true,
+		Construct: realAnthropic,
+	})
+
+	if o.Cause != CauseOK {
+		t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+	}
+	if got := mock.RequestCount(); got != 6 {
+		t.Fatalf("LLM requests = %d, want 6 (no great-grandchild request)", got)
+	}
+	if !strings.Contains(mock.Requests[2].Body, "ROLE-G") || !strings.Contains(mock.Requests[3].Body, "ROLE-G") {
+		t.Fatalf("requests 2 and 3 are not g's")
+	}
+	if names := requestToolNames(t, mock.Requests[2].Body); !slices.Equal(names, []string{"read_file"}) {
+		t.Errorf("g tools = %v, want only read_file", names)
+	}
+	got := anthropicToolResults(t, mock.Requests[3].Body)["ca-x"]
+	want := provider.ToolResult{CallID: "ca-x", Content: "call_agent error: maximum sub-agent depth (2) reached", IsError: true}
+	if got != want {
+		t.Errorf("g's call_agent result = %+v, want %+v", got, want)
+	}
+	if line := `[sub-agent] Calling "g" (depth 2)`; !strings.Contains(buf.String(), line) {
+		t.Errorf("stderr = %q, want it to contain %q", buf.String(), line)
 	}
 }

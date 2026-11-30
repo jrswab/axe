@@ -20,7 +20,9 @@ import (
 )
 
 // Parent is the input a Nested Run inherits from the run that calls it.
-// Depth is the calling run's depth (0 for a top-level parent). Timeout is the
+// Depth is the calling run's depth (0 for a top-level parent), and
+// MaxDepth - Depth is the calling run's remaining depth: MaxDepth is the depth
+// at which the caller can no longer delegate. Timeout is the
 // top-level sub_agents_config.timeout. A nil Stderr prints nothing.
 // BudgetTracker is the calling run's budget: a Nested Run charges a child of
 // it, and nil means no ancestor limit.
@@ -92,7 +94,7 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	if opts.Depth >= opts.MaxDepth {
 		return provider.ToolResult{
 			CallID:  call.ID,
-			Content: fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", opts.MaxDepth),
+			Content: fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", opts.Depth),
 			IsError: true,
 		}
 	}
@@ -127,6 +129,18 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 	}
 }
 
+// nestedMaxDepth returns the depth at which a Nested Run started from opts
+// can no longer delegate: its remaining depth is the caller's remaining depth
+// minus one, lowered to own when own > 0 (t4 min rule; D1).
+func nestedMaxDepth(opts Parent, own int) int {
+	newDepth := opts.Depth + 1
+	remaining := opts.MaxDepth - newDepth
+	if own > 0 {
+		remaining = min(remaining, own)
+	}
+	return newDepth + remaining
+}
+
 // nestedFailed is the Outcome of a Nested Run that failed during setup with
 // msg as its whole text.
 func nestedFailed(cause Cause, msg string) (Outcome, *provider.ToolResult) {
@@ -151,6 +165,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 	// Step 6b: Ceilings. The sub-agent inherits what its parent has left; its
 	// own explicit settings only tighten that.
 	tracker := opts.BudgetTracker.Child(cfg.Budget.MaxTokens)
+	maxDepth := nestedMaxDepth(opts, cfg.SubAgentsConf.MaxDepth)
 
 	// Step 7: Validate the sub-agent's model early to keep today's check order
 	// and wording; provider.Open parses it again below.
@@ -248,7 +263,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 
 	// Inject tools if sub-agent has sub_agents and depth allows
 	newDepth := opts.Depth + 1
-	if len(cfg.SubAgents) > 0 && newDepth < opts.MaxDepth {
+	if len(cfg.SubAgents) > 0 && newDepth < maxDepth {
 		req.Tools = []provider.Tool{tool.CallAgentTool(cfg.SubAgents)}
 	}
 
@@ -304,7 +319,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		registry:             registry,
 		mcpRouter:            mcpRouter,
 		depth:                newDepth,
-		maxDepth:             opts.MaxDepth,
+		maxDepth:             maxDepth,
 		parallel:             parallel,
 		verbose:              opts.Verbose,
 		stderr:               opts.Stderr,
