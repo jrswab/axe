@@ -1,6 +1,7 @@
 package agentrun
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -179,5 +180,104 @@ func TestRun_NestedBudgetParallelTotals(t *testing.T) {
 	}
 	if len(counts) != len(want) {
 		t.Errorf("request roles = %v, want exactly %v", counts, want)
+	}
+}
+
+// TestCallAgent_OwnBudgetTightens pins that a sub-agent's own budget limits it
+// and its own sub-agents even when its parent has no budget (R1).
+func TestCallAgent_OwnBudgetTightens(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(t *testing.T)
+	}{
+		{
+			name: "own limit under unlimited parent",
+			run: func(t *testing.T) {
+				setupNestedRun(t,
+					"name = \"p\"\n"+nestedResultModel+"system_prompt = \"ROLE-P\"\nsub_agents = [\"c\"]\n",
+					map[string]string{
+						"c": "name = \"c\"\n" + nestedResultModel + "system_prompt = \"ROLE-C\"\ntools = [\"read_file\"]\n[budget]\nmax_tokens = 40\n",
+					},
+				)
+				readFile := func(text, id string) testutil.MockLLMResponse {
+					return testutil.AnthropicToolUseResponse(text, []testutil.MockToolCall{
+						{ID: id, Name: "read_file", Input: map[string]string{"path": "x.txt"}},
+					})
+				}
+				// c's queue holds exactly two replies, so a third c request
+				// fails the test through the server's unexpected-request check.
+				srv := blockingAgentServer(t, "ROLE-NEVER", map[string][]testutil.MockLLMResponse{
+					"ROLE-P": {delegateTo("c"), testutil.AnthropicResponse("p done")},
+					"ROLE-C": {readFile("c1", "rf1"), readFile("c2", "rf2")},
+				})
+				t.Setenv("AXE_ANTHROPIC_BASE_URL", srv.URL)
+
+				o := Run(context.Background(), Spec{
+					AgentName: "p",
+					Prompt:    "hello",
+					Stdin:     strings.NewReader(""),
+					Stderr:    io.Discard,
+					Construct: realAnthropic,
+				})
+
+				if o.Cause != CauseOK {
+					t.Fatalf("Cause = %q, want ok (err %v)", o.Cause, o.Err)
+				}
+				if len(o.Calls) == 0 {
+					t.Fatalf("Calls is empty, want the call_agent record")
+				}
+				if c := o.Calls[0]; c.IsError || c.Output != "c2" {
+					t.Errorf("call_agent result = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", c.IsError, c.Output, "c2")
+				}
+			},
+		},
+		{
+			name: "child limit stops a grandchild before its first call",
+			run: func(t *testing.T) {
+				agentsDir := setupToolTestAgentsDir(t)
+				writeToolTestAgent(t, agentsDir, "c", "name = \"c\"\n"+nestedResultModel+"system_prompt = \"ROLE-C\"\nsub_agents = [\"g1\", \"g2\"]\n[sub_agents_config]\nparallel = false\n[budget]\nmax_tokens = 45\n")
+				writeToolTestAgent(t, agentsDir, "g1", "name = \"g1\"\n"+nestedResultModel+"system_prompt = \"ROLE-G1\"\n")
+				writeToolTestAgent(t, agentsDir, "g2", "name = \"g2\"\n"+nestedResultModel+"system_prompt = \"ROLE-G2\"\n")
+				mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+					testutil.AnthropicToolUseResponse("Delegating", []testutil.MockToolCall{
+						{ID: "ca-g1", Name: tool.CallAgentToolName, Input: map[string]string{"agent": "g1", "task": "T"}},
+						{ID: "ca-g2", Name: tool.CallAgentToolName, Input: map[string]string{"agent": "g2", "task": "T"}},
+					}),
+					testutil.AnthropicResponseWithTokens("g1 done", 10, 10),
+				})
+				t.Setenv("ANTHROPIC_API_KEY", "k")
+				t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+				// Every call is sequential, so a plain buffer is safe.
+				var buf bytes.Buffer
+
+				result := CallAgent(context.Background(), nestedCall("c"), Parent{
+					AllowedAgents: []string{"c"},
+					MaxDepth:      3,
+					BudgetTracker: nil,
+					Verbose:       true,
+					Stderr:        &buf,
+					GlobalConfig:  &config.GlobalConfig{},
+				})
+
+				if result.IsError || result.Content != "Delegating" {
+					t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "Delegating")
+				}
+				if got := mock.RequestCount(); got != 2 {
+					t.Errorf("LLM requests = %d, want 2", got)
+				}
+				for i, req := range mock.Requests {
+					if strings.Contains(req.Body, "ROLE-G2") {
+						t.Errorf("request %d carries ROLE-G2, want no g2 request", i)
+					}
+				}
+				want := `[sub-agent] "g2" failed: budget exceeded before first LLM call`
+				if !strings.Contains(buf.String(), want) {
+					t.Errorf("stderr = %q, want it to contain %q", buf.String(), want)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, tc.run)
 	}
 }

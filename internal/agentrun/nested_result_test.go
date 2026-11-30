@@ -657,9 +657,9 @@ func TestCallAgent_MemoryWarnings(t *testing.T) {
 	}
 }
 
-// TestCallAgent_OwnCeilingsIgnored pins that a sub-agent's own max_depth and
-// budget do not apply to its nested run (R4).
-func TestCallAgent_OwnCeilingsIgnored(t *testing.T) {
+// TestCallAgent_OwnCeilingsTighten pins that a sub-agent's own max_depth and
+// budget only tighten what its parent has left (R1, R3).
+func TestCallAgent_OwnCeilingsTighten(t *testing.T) {
 	tests := []struct {
 		name         string
 		toml         string
@@ -685,8 +685,8 @@ func TestCallAgent_OwnCeilingsIgnored(t *testing.T) {
 				}),
 				testutil.AnthropicResponse("final"),
 			},
-			wantContent:  "final",
-			wantRequests: 2,
+			wantContent:  "reading",
+			wantRequests: 1,
 		},
 	}
 	for _, tc := range tests {

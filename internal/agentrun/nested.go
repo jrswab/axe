@@ -21,8 +21,9 @@ import (
 
 // Parent is the input a Nested Run inherits from the run that calls it.
 // Depth is the calling run's depth (0 for a top-level parent). Timeout is the
-// top-level sub_agents_config.timeout. A nil Stderr prints nothing, and a nil
-// BudgetTracker means no limit.
+// top-level sub_agents_config.timeout. A nil Stderr prints nothing.
+// BudgetTracker is the calling run's budget: a Nested Run charges a child of
+// it, and nil means no ancestor limit.
 type Parent struct {
 	AllowedAgents        []string
 	Depth                int
@@ -146,6 +147,10 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 	if err != nil {
 		return nestedFailed(CauseConfig, fmt.Sprintf("failed to load agent %q: %s", agentName, err))
 	}
+
+	// Step 6b: Ceilings. The sub-agent inherits what its parent has left; its
+	// own explicit settings only tighten that.
+	tracker := opts.BudgetTracker.Child(cfg.Budget.MaxTokens)
 
 	// Step 7: Validate the sub-agent's model early to keep today's check order
 	// and wording; provider.Open parses it again below.
@@ -307,7 +312,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		allowedHosts:         effectiveAllowedHosts,
 		artifactDir:          opts.ArtifactDir,
 		artifactTracker:      opts.ArtifactTracker,
-		budgetTracker:        opts.BudgetTracker,
+		budgetTracker:        tracker,
 		agentsDirs:           agentsDirs,
 		maxTurns:             maxTurns,
 		construct:            opts.Construct,
