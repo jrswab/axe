@@ -26,7 +26,7 @@ The `call_agent` projection, its texts and every runner error, exit code, stdout
 - **Test-first.**
   - **Characterization tests** pin today's behaviour, landing first and passing at `657bf35`: T2a, T3a, T4a and T5a. They are re-run unchanged after every later switch task, and that re-run is part of each later task's evidence. The guard tests that the spec allows to pass at the base (omitted never tightens, explicit larger never loosens, whole tree) are among them.
   - **New behaviour** gets a behavioural RED: T1, T2b, T3b, T4b, T4c, T5c, T5d and T6. Each RED fails on the behaviour, against the previous task's tree, never on compilation alone. T1 has a new API, so its tests are first observed failing against a stub (see T1). Each RED is made green in the same task, so no commit holds a failing test. Record the failing line in the checkpoint.
-- **Blocking tests are bounded.** Every test that uses a server or provider that blocks until its request context ends runs under an outer guard context of 10 s (spec R2). Its elapsed-time assertion uses a bound well below 10 s, so a regression fails fast instead of hanging. A 10 s guard can never end such a run inside the asserted bound, so it never masks the limit under test. Tests that cancel on an event use a channel or writer signal, never a sleep. Every wait on a signal goes through a `select` with a 10 s timeout that calls `t.Fatal`.
+- **Blocking tests are bounded.** Every test that uses a server or provider that blocks until its request context ends runs under an outer guard context of 10 s (spec R2). Its elapsed-time assertion uses a bound well below 10 s, so a regression fails fast instead of hanging. A 10 s guard can never end such a run inside the asserted bound, so it never masks the limit under test. One exception: `TestRun_SequentialCallTimersStartPerCall` (T4a) uses a 15 s guard, because its server delays each reply 2 s rather than blocking, and the run needs at least 4 s by design; its upper bound is still asserted well below the guard. Tests that cancel on an event use a channel or writer signal, never a sleep. Every wait on a signal goes through a `select` with a 10 s timeout that calls `t.Fatal`.
 - **Concurrency tests** use a Send-only fake that is safe for concurrent use (`funcProvider`, `internal/agentrun/helpers_test.go:287-307`), or real servers. They share no unsynchronized buffer between concurrent verbose runs (D7). Verbose assertions appear only in runs where every nested call is sequential.
 - **Assertion discipline (human checkpoint).** Only the four approved rows change an existing assertion: T2b (`own budget` row), T3b (`TestExecuteCallAgent_DepthLimitReached`), T5d (two cause checks) and T6 (`TestRun_NegativeMaxTokensSingleShot`). Each gets an old-to-new fact map in its task. Two other kinds of edit to existing tests are allowed:
   - table **rows added** to `TestOptionsMapping_MaxTokens` and the `Plan` failure table, with no existing row changed (spec R7, "Added rows");
@@ -113,7 +113,7 @@ Searches ran repository-wide at HEAD `370dfb6` with `rg -n '<pattern>' --glob '*
 
 | Symbol | Change | Callers / readers (file: function, line) | Task |
 |---|---|---|---|
-| `budget.BudgetTracker` (`internal/budget/budget.go:7-11`) | gains `parent` and `Child`; `Add` and `Exceeded` walk ancestors | `budget.New`: `internal/agentrun/run.go:76` (`Run`, root, unchanged); `internal/agentrun/nested_result_test.go:331`, `internal/agentrun/nested_result_test.go:418` (fixtures, unchanged). `Add` and `Exceeded`: `internal/agentrun/run.go:187-189`, `internal/agentrun/run.go:251`, `internal/agentrun/run.go:270`, `internal/agentrun/loop.go:36`, `internal/agentrun/loop.go:71`, `internal/agentrun/loop.go:95` (unchanged calls) | T1; `Child` first used in T2b at `runNested` |
+| `budget.BudgetTracker` (`internal/budget/budget.go:7-11`) | gains `parent` and `Child`; `Add` and `Exceeded` walk ancestors | `budget.New`: `internal/agentrun/run.go:76` (`Run`, root, unchanged); `internal/agentrun/nested_result_test.go:331`, `internal/agentrun/nested_result_test.go:418` (fixtures, unchanged). `Add` and `Exceeded`: `internal/agentrun/run.go:187-189`, `internal/agentrun/run.go:251`, `internal/agentrun/run.go:270`, `internal/agentrun/run.go:301`, `internal/agentrun/loop.go:36`, `internal/agentrun/loop.go:71`, `internal/agentrun/loop.go:95` (unchanged calls) | T1; `Child` first used in T2b at `runNested` |
 | `Parent` (`internal/agentrun/nested.go:26-44`) | same fields; doc comment states the remaining-depth invariant, `Timeout` as the caller's own per-call value, and `BudgetTracker` as the caller's budget | literal at `internal/agentrun/dispatch.go:76-89` (`executeToolCalls`, unchanged code). Test literals: `internal/agentrun/call_agent_test.go` (22), `internal/agentrun/nested_result_test.go` (10), `internal/agentrun/nested_run_test.go` (3), `internal/agentrun/nested_fixes_test.go` (2), `internal/agentrun/call_agent_open_test.go` (2), `pkg/runner/bedrock_parity_test.go:140` (1); every literal is unchanged (D9) | T2b, T3b, T4b (comment) |
 | depth check and offer (`internal/agentrun/nested.go:90-97`, `internal/agentrun/nested.go:244-248`, `internal/agentrun/nested.go:302`) | text N from `opts.Depth`; offer and `runState.maxDepth` from `nestedMaxDepth` | readers of `rs.maxDepth`: `internal/agentrun/dispatch.go:79` (grandchild `Parent`), `internal/agentrun/run.go:92`, `internal/agentrun/run.go:216` (top level, unchanged) | T3b |
 | `runState.subAgentTimeout` (`internal/agentrun/dispatch.go:61`) | nested value becomes `cfg.SubAgentsConf.Timeout` | writer `internal/agentrun/nested.go:315` (changed); `internal/agentrun/run.go:231` (top level, unchanged); reader `internal/agentrun/dispatch.go:80` | T4b |
@@ -221,7 +221,7 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
       - `TestCallAgent_OwnBudgetTightens` (table) in `internal/agentrun/ceiling_budget_test.go`:
         - row `own limit under unlimited parent` (through `Run`, so the parent's cause is observable). p has no budget and `sub_agents = ["c"]`. c has `tools = ["read_file"]` and `[budget] max_tokens = 40`. Requests go through `blockingAgentServer(t, "ROLE-NEVER", …)`:
           - replies: p sends `delegateTo("c")` then `p done`; c sends two `read_file` tool uses, `c1` and `c2` (30 tokens each);
-          - expected: p's cause is `ok`; c's `call_agent` result (`o.Calls[0]`) is `c2` with `IsError` false; and c made exactly 2 requests. With the 40 limit, c stops after its second reply, before tools.
+          - expected: p's cause is `ok`; c's `call_agent` result (`o.Calls[0]`) is `c2` with `IsError` false; and c made exactly 2 requests. `blockingAgentServer` keeps no count: the 2-request check is that its "unexpected request" `t.Errorf` (`internal/agentrun/nested_run_test.go:383-416`) never fires, because c's queue holds exactly two replies. With the 40 limit, c stops after its second reply, before tools.
           - RED: today c sends a third request, which the server reports as unexpected.
         - row `child limit stops a grandchild before its first call` (spec R1 deterministic setup; edge rows "Parent has no budget; child has one" and "Child's own budget spent, parent budget not"). It runs `CallAgent` with `Parent{AllowedAgents: []string{"c"}, MaxDepth: 3, BudgetTracker: nil, Verbose: true, Stderr: &buf, GlobalConfig: &config.GlobalConfig{}}`. Every call in it is sequential, so a `bytes.Buffer` is safe.
           - c has `sub_agents = ["g1", "g2"]`, `[sub_agents_config] parallel = false` and `[budget] max_tokens = 45`.
@@ -320,16 +320,16 @@ T1 enables the S1 wiring, because a Nested Run needs a budget that charges its a
 
         Both rows expect: `Run` returns in under 5 s, and `o.Cause` is not `ok` (the cause is asserted in T5d).
       - `TestRun_SequentialCallTimersStartPerCall` (edge row "Several `call_agent` calls in one batch with `parallel = false`"; D3).
-        - setup: p has `sub_agents = ["a", "b"]` and `[sub_agents_config] parallel = false, timeout = 3`. p's first reply calls a and then b in one turn. An `httptest` server answers a and b, each after a 2 s delay that ends early only if the request context ends, and answers p from a queue. The test runs under a 15 s guard.
-        - expected: both tool results (`o.Calls`) are the children's texts with `IsError` false, and the elapsed time is at least 4 s. If one timer covered the whole batch, b would fail at 3 s.
+        - setup: p has `sub_agents = ["a", "b"]` and `[sub_agents_config] parallel = false, timeout = 3`. p's first reply calls a and then b in one turn. An `httptest` server answers a and b, each after a 2 s delay that ends early only if the request context ends, and answers p from a queue. The test runs under a 15 s guard (the stated exception to the 10 s rule) and asserts an elapsed time under 10 s.
+        - expected: both tool results (`o.Calls`) are the children's texts with `IsError` false, and the elapsed time is at least 4 s and under 10 s. If one timer covered the whole batch, b would fail at 3 s.
     - No RED. Record the passing run before T4b.
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T4b: own `timeout` and the direct parent's per-call value — **R2, D1**. Budget: 30 min. Package: `internal/agentrun`. After T3b and T4a.
     - Test first, in `internal/agentrun/ceiling_deadline_test.go` (every test under a 10 s guard):
       - `TestCallAgent_OwnTimeoutTightens` (R2): the sub-agent has `timeout = 1`, `Parent.Timeout` is 0, and the server is `blockingAgentServer`. Expected: a wrapped failure containing `context deadline exceeded` in under 5 s. RED: today only the 10 s guard ends it (probe 7).
       - `TestRun_PerCallOnlyAtDirectParent` (R2):
-        - setup: p has `sub_agents_config.timeout = 100` and `sub_agents = ["c"]`. c has `sub_agents_config.timeout = 1` and `sub_agents = ["g"]`. g blocks. p delegates to c, and c delegates to g, then answers `c done`; p answers `p done`.
-        - expected: c's tool result for g is a wrapped failure containing `context deadline exceeded`, read with `anthropicToolResults` from c's second request; p's `o.Calls[0]` is `c done` with `IsError` false; the cause is `ok`; elapsed under 5 s.
+        - setup: p has `sub_agents_config.timeout = 100` and `sub_agents = ["c"]`. c has `sub_agents_config.timeout = 1` and `sub_agents = ["g"]`. g blocks. p delegates to c, and c delegates to g, then answers `c done`; p answers `p done`. The server is an inline `httptest` handler in this test, not `blockingAgentServer` (which records no bodies): it routes by the markers `ROLE-P`, `ROLE-C` and `ROLE-G`, appends each request body to a mutex-guarded per-marker slice, answers p and c from queues, and blocks `ROLE-G` requests until `r.Context().Done()`.
+        - expected: c's tool result for g is a wrapped failure containing `context deadline exceeded`, read with `anthropicToolResults` from c's second recorded body; p's `o.Calls[0]` is `c done` with `IsError` false; the cause is `ok`; elapsed under 5 s.
         - RED: today g gets p's 100 s, so the 10 s guard ends the run.
       - `TestCallAgent_RetriesWithinOwnTimeout` (R2 "Retries within deadline"): the sub-agent has `[retry] max_retries = 3, backoff = "fixed", initial_delay_ms = 5000, max_delay_ms = 5000` and its own `timeout = 1`; the server always answers 429 `rate_limit_error`; `Parent.Timeout` is 0. Expected: a wrapped failure in under 5 s. RED: today the backoff runs until the guard.
     - Implement in `internal/agentrun/nested.go`:
@@ -395,13 +395,13 @@ S4 needs S3, because its deadline cases need nested deadlines.
     - Implement:
       - add `endedCause` to `internal/agentrun/loop.go`. Apply it at `internal/agentrun/loop.go:61` (`Cause: endedCause(ctx, CauseRuntime)`) and at `internal/agentrun/nested.go:267` (`endedCause(callCtx, setupErr.mainFailure().Cause)`);
       - the top-level tool path also goes through `turnLoop`, so a top-level tool-path deadline now reports `ceiling` with its `Failure`. T5a's guard keeps every runner error unchanged; T5a's `tools` row is the evidence;
-      - comment only (D9): `internal/agentrun/spec.go:59` says `CauseCeiling` is a run stopped by its token budget or by an expired deadline; `internal/agentrun/spec.go:65` says `CauseCancelled` is a run whose context was cancelled with no passed deadline (the "not produced yet" text goes).
+      - comment only (D9): `internal/agentrun/spec.go:59` says `CauseCeiling` is a run stopped by its token budget or by an expired deadline; `internal/agentrun/spec.go:65` says `CauseCancelled` is a run whose context was cancelled with no passed deadline (the "not produced yet" text goes). Three more comments become false in this task and are updated: the `Failure` doc (`internal/agentrun/spec.go:69-70`) lists ceiling among the causes a `Failure` can carry (a deadline ceiling, and a nested budget ceiling before the first call); the `Outcome.Err` comment (`internal/agentrun/spec.go:119`) says Err is nil for ok and for a budget ceiling once a provider call was made, and non-nil for a deadline ceiling; the comment at `internal/agentrun/run.go:268` says a budget ceiling Outcome carries every output field (a deadline ceiling returns through `failed`).
     - Evidence, unchanged:
       - T5a (`go test -run 'TestOutcomeMapping_Causes|TestToolObserverCancelDuringDecision|TestToolHookCancelDuringDecision' ./pkg/runner` and `go test ./pkg/runner/...`, not touched here, so without `-race`);
       - `go test -race -run 'TestCallAgent_DeadlineFromTopLevel|TestCallAgent_ZeroTimeoutUsesParentContext|TestCallAgent_RetryWithinDeadline|TestExecuteCallAgent_Timeout|TestExecuteCallAgent_APIError|TestRun_CacheUsage' ./internal/agentrun`;
       - `go test -run 'TestBedrock_AWSRunParity' ./pkg/runner` (the `cancellation_after_request` text, `pkg/runner/bedrock_parity_test.go:861`);
       - cmd evidence `go test -run 'TestIntegration_Timeout_ContextDeadlineExceeded|TestIntegration_SubAgent' ./cmd`.
-    - Ledger rows: the `spec.go` comment edits.
+    - Ledger rows: the five comment edits above (`internal/agentrun/spec.go:59`, `internal/agentrun/spec.go:65`, `internal/agentrun/spec.go:69-70`, `internal/agentrun/spec.go:119`, `internal/agentrun/run.go:268`).
     - Verify: `go test -race ./internal/agentrun/...`; `golangci-lint run ./internal/agentrun/...`.
   - [ ] T5d: top-level causes and the approved cancel-cause rewrites — **R4, D5**. Budget: 30 min. Package: `internal/agentrun`. After T5c.
     - Test first:
@@ -414,6 +414,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
         | failure message at the next line | "want runtime cancellation" | "want cancelled cancellation"; message text only |
         | `internal/agentrun/hook_test.go:423` (`TestToolHookCancelDuringDecision`) | `o.Cause != CauseRuntime` | `o.Cause != CauseCancelled` |
         | same line, `o.Err != nil` and `o.Err.Msg == "tool hook: run canceled"` | kept | kept |
+        | failure message at `internal/agentrun/hook_test.go:424` | "want runtime tool hook: run canceled" | "want cancelled tool hook: run canceled"; message text only |
         | `internal/agentrun/hook_test.go:426-428` `errors.Is(o.Err, context.Canceled)`, and every hook-log, observer and file check in both tests | kept | kept |
 
         RED against T5c: both report `runtime`.
@@ -528,7 +529,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
   - Assertion ledger (R7): the checkpoint holds:
     - the four approved rows with their fact maps (T2b, T3b, T5d, T6);
     - the added rows (T6);
-    - the comment-only edits: the `Parent` doc (T2b, T3b, T4b), the `TestCallAgent_DeadlineFromTopLevel` doc (T4b), and the comments at `internal/agentrun/spec.go:59`, `internal/agentrun/spec.go:65` (T5c);
+    - the comment-only edits: the `Parent` doc (T2b, T3b, T4b), the `TestCallAgent_DeadlineFromTopLevel` doc (T4b), and the comments at `internal/agentrun/spec.go:59`, `internal/agentrun/spec.go:65`, `internal/agentrun/spec.go:69-70`, `internal/agentrun/spec.go:119`, `internal/agentrun/run.go:268` (T5c);
     - the passing-unchanged list of spec R7, each with the task whose evidence ran it.
 
     Any other assertion change is a blocker: stop and report.
@@ -578,7 +579,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
 | D6 | T2a (`TestRun_NestedBudgetWholeTree`); evidence `TestRun_NestedPrintsNoTopLevelDiagnostics` in T2b |
 | D7 | design rules (concurrency tests); T2a parallel totals; no cap added |
 | D8 | T6 |
-| D9 | design choices (no translation); comment edits in T2b, T3b, T4b, T5c; T8 ledger and `bedrock_parity_test.go` zero diff |
+| D9 | design choices (no translation); comment edits in T2b, T3b, T4b, T5c (five production comments); T8 ledger and `bedrock_parity_test.go` zero diff |
 | D10 | T7 |
 | D11 | T7 |
 
