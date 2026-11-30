@@ -66,7 +66,7 @@ func run(ctx context.Context, opts Options, construct func(provider.Resolved) (p
 	}
 
 	o := agentrun.Run(ctx, specFromOptions(opts, construct))
-	if o.Cause != agentrun.CauseOK && o.Cause != agentrun.CauseCeiling {
+	if o.Err != nil || (o.Cause != agentrun.CauseOK && o.Cause != agentrun.CauseCeiling) {
 		if o.Err == nil {
 			// Unreachable: a failed Outcome always carries Err; guards against a nil dereference.
 			return nil, &RuntimeError{Msg: "agent run failed"}
