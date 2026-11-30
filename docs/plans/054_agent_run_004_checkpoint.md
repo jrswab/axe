@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes sub-agent budget, deadline, depth and cancellation semantics (concurrency, external behaviour of call_agent, internal/budget); fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `complete`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
@@ -38,10 +38,10 @@
 - T5d: `checked`
 - T6: `checked`
 - T7: `checked`
-- T8: `unchecked`
-- Milestone checkbox: `unchecked`
-- Next safe action: Final completion gate at the nits HEAD
-- Last completed phase/task/gate and timestamp: milestone review round 1, 2026-11-30T02:46:58.179686+00:00
+- T8: `checked`
+- Milestone checkbox: `checked`
+- Next safe action: Push; resume 005 (refresh its 004-spec citations, then planning review)
+- Last completed phase/task/gate and timestamp: completion, 2026-11-30T02:49:24.100148+00:00
 
 ## Gate evidence
 
@@ -284,8 +284,29 @@ Milestone review 657bf35..a6cbf94 round 1 (split): production APPROVED WITH NITS
 
 - Next action: Final completion gate at the nits HEAD
 
+### completion
+
+- Gate: completion
+- Commands/results:
+Completion gate at 1491155: factory-sync --wip exit 0 (ahead 143, behind 0); gate-test-1491155f8b38-20261130T024700Z go test -race ./... exit 0; golangci-lint run 0 issues; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 657bf35 0 findings. Spec comparison: R1-R8 met per the three milestone review slices and slice reviews; Jaron's 004 approvals applied (B1, B2, P3); T8 mechanical audit at 4fc31a9 plus the 4c9e5ed comment/doc nits. Git status clean. Cap snapshot: planning failing rounds 1/3; milestone review round 1 passing (all slices APPROVED WITH NITS).
+- HEAD commit SHA: `1491155f8b3838d28db5d72e641d1ab6f7a3d32c`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Push; resume 005 (refresh its 004-spec citations, then planning review)
+
 ## Limitations & blockers
 
 - Limitations: 005 spec cites lines of the 004 spec that moved; refresh before 005 starts. mdbook not installed (docs.yml builds token-budget.md in CI). endedCause classifies by context state at classification time, so a provider error arriving just before a deadline/cancel may be labelled ceiling/cancelled (text and wrapped error unchanged).
 - Blockers: none.
-- Next action: Final completion gate at the nits HEAD
+- Next action: Push; resume 005 (refresh its 004-spec citations, then planning review)

@@ -498,7 +498,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
 
 ### Final — Integrated audit and milestone gates (R5, R6, R7)
 
-- [ ] T8: mechanical audit and gates — **R5, R6, R7**. Budget: 30 min. Last.
+- [x] T8: mechanical audit and gates — **R5, R6, R7**. Budget: 30 min. Last.
   - Spec mechanical checks:
     - `go build ./...` passes;
     - `rg -n '^var ' internal/agentrun --glob '!*_test.go'` prints nothing;

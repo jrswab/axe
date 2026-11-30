@@ -461,7 +461,7 @@ No UI. The user-visible surfaces are:
     - The `GLOSSARY.md` sentence is added.
     - The no-tools-sent rule is kept.
   - **Acceptance.** The approved 003 rewrites are applied.
-- [ ] 004: Sub-agents inherit Ceilings and may only tighten them
+- [x] 004: Sub-agents inherit Ceilings and may only tighten them
   - needs: 003
   - **Outcome.** Token, deadline, depth and cancellation behave as decided in t4:
     - child budget trackers charge their ancestors;
