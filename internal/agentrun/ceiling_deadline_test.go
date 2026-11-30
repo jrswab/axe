@@ -1,10 +1,13 @@
 package agentrun
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -507,5 +510,70 @@ func TestCallAgent_RetriesWithinOwnTimeout(t *testing.T) {
 	}
 	if elapsed >= 5*time.Second {
 		t.Errorf("elapsed = %v, want under 5s", elapsed)
+	}
+}
+
+// newMCPStallServer proxies to a working MCP test server, except that a
+// JSON-RPC request whose body names method blocks until its context ends or
+// 10 s pass.
+func newMCPStallServer(t *testing.T, method string) *httptest.Server {
+	t.Helper()
+	upstream, _ := newMCPServersTestServer(t, "greet")
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatalf("parse upstream URL: %v", err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.FlushInterval = -1
+	needle := `"method":"` + method + `"`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), needle) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestCallAgent_DeadlineCoversSetup pins that the per-call timer starts at
+// dispatch and covers connecting the sub-agent's MCP servers (R2, D3).
+func TestCallAgent_DeadlineCoversSetup(t *testing.T) {
+	stall := newMCPStallServer(t, "initialize")
+	agentsDir := setupToolTestAgentsDir(t)
+	writeToolTestAgent(t, agentsDir, "h", "name = \"h\"\n"+nestedResultModel+
+		"[[mcp_servers]]\nname = \"s\"\nurl = \""+stall.URL+"\"\ntransport = \"streamable-http\"\n")
+	mock := testutil.NewMockLLMServer(t, nil)
+	t.Setenv("ANTHROPIC_API_KEY", "k")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	guard, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	result := CallAgent(guard, nestedCall("h"), Parent{
+		AllowedAgents: []string{"h"},
+		MaxDepth:      3,
+		Timeout:       1,
+		GlobalConfig:  &config.GlobalConfig{},
+	})
+	elapsed := time.Since(start)
+
+	prefix := `Error: sub-agent "h" failed - failed to connect MCP server "s": `
+	suffix := ". You may retry or proceed without this result."
+	if !result.IsError || !strings.HasPrefix(result.Content, prefix) || !strings.HasSuffix(result.Content, suffix) {
+		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped MCP connect failure", result.IsError, result.Content)
+	}
+	if elapsed >= 5*time.Second {
+		t.Errorf("elapsed = %v, want under 5s", elapsed)
+	}
+	if got := mock.RequestCount(); got != 0 {
+		t.Errorf("LLM requests = %d, want 0", got)
 	}
 }

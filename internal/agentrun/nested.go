@@ -162,6 +162,12 @@ func nestedFailed(cause Cause, msg string) (Outcome, *provider.ToolResult) {
 // returns its Outcome. A non-nil ToolResult is the defensive tool-resolve
 // failure, which CallAgent returns as is, without the wrapper.
 func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcome, *provider.ToolResult) {
+	// The direct parent's per-call timer starts when this call starts, so it
+	// covers setup too (D3).
+	start := time.Now()
+	callCtx, cancel := ceilingContext(ctx, start, opts.Timeout)
+	defer cancel()
+
 	agentName := call.Arguments["agent"]
 	task := call.Arguments["task"]
 	taskContext := call.Arguments["context"]
@@ -175,6 +181,8 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 
 	// Step 6b: Ceilings. The sub-agent inherits what its parent has left; its
 	// own explicit settings only tighten that.
+	callCtx, cancelOwn := ceilingContext(callCtx, start, cfg.Timeout)
+	defer cancelOwn()
 	tracker := opts.BudgetTracker.Child(cfg.Budget.MaxTokens)
 	maxDepth := nestedMaxDepth(opts, cfg.SubAgentsConf.MaxDepth)
 
@@ -293,21 +301,13 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		req.Tools = append(req.Tools, resolvedTools...)
 	}
 
-	mcpRouter, setupErr := connectMCP(ctx, cfg.MCPServers, req, false, nil)
+	mcpRouter, setupErr := connectMCP(callCtx, cfg.MCPServers, req, false, nil)
 	if setupErr != nil {
 		return nestedFailed(setupErr.mainFailure().Cause, setupErr.nestedDetail())
 	}
 	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
 	}
-
-	// Step 13: Bound the run by the direct parent's per-call value and its own
-	// timeout, within whatever deadline ctx already carries.
-	start := time.Now()
-	callCtx, cancel := ceilingContext(ctx, start, opts.Timeout)
-	defer cancel()
-	callCtx, cancelOwn := ceilingContext(callCtx, start, cfg.Timeout)
-	defer cancelOwn()
 
 	// Step 14: Run the shared turn loop (nested runs have no single-shot path)
 	parallel := true
