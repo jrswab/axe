@@ -470,7 +470,7 @@ S4 needs S3, because its deadline cases need nested deadlines.
 
 ### S5 — Docs, CHANGELOG, anchors and ledger (R6, R7, D10, D11)
 
-- [ ] T7: docs, CHANGELOG, anchor and `TAGS.md` — **R6, D10, D11**. Budget: 30 min. After T2b, T3b, T4c, T5d and T6. The docs text may be drafted earlier, but it lands here, so `CHANGELOG.md` and `nested.go` have one writer.
+- [x] T7: docs, CHANGELOG, anchor and `TAGS.md` — **R6, D10, D11**. Budget: 30 min. After T2b, T3b, T4c, T5d and T6. The docs text may be drafted earlier, but it lands here, so `CHANGELOG.md` and `nested.go` have one writer.
   - `docs/design/sub-agent-pattern.md`:
     - §Config (`docs/design/sub-agent-pattern.md:68-78`): the sample's comments say:
       - `max_depth` defaults to 3 for the top-level agent, with a hard maximum of 5;

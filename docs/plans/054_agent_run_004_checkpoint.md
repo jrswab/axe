@@ -37,23 +37,23 @@
 - T5c: `checked`
 - T5d: `checked`
 - T6: `checked`
-- T7: `unchecked`
+- T7: `checked`
 - T8: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8
-- Last completed phase/task/gate and timestamp: groups 1-2 (T1-T6), 2026-11-30T02:28:38.491823+00:00
+- Next safe action: Completion gate and milestone review
+- Last completed phase/task/gate and timestamp: T7 and review nits, 2026-11-30T02:37:31.731854+00:00
 
 ## Gate evidence
 
 ### Decision ledger
 
-Current decisions: none yet.
+Current decisions (report `pending` until the run-end PR body): Jaron approved P5 B1 and B2 and P3 on 2026-11-29 (rows in the milestone record's table); D-AG13 reviews batched per slice. Spec decisions D1-D11 in the spec (D3 user-visible: per-call deadline now covers sub-agent setup incl. MCP connect, with CHANGELOG).
 
 Bootstrap (B004): `none`. Tool mapping as in 001-003.
 
 ### Cap-state summary
 
-Current snapshot: no review gate yet; planning failing rounds `0`; code review none; next: write spec.
+Current snapshot: planning failing rounds `1` of 3 (spec approved r1; checklist r1 CHANGES REQUESTED, r2 APPROVED); unresolved `none`. Code review per slice: group 1 (T1-T6 part) Spec APPROVED, Standards and Design APPROVED WITH NITS (nits applied 4fc31a9); group 2 (T2b-T5d) Spec APPROVED WITH NITS (p->c->g ceiling assertion added 4fc31a9), Standards APPROVED, Design APPROVED WITH NITS (timing margin widened 4fc31a9; endedCause reads context at classification time - accepted under D4). T7/T8 covered by the milestone review. Milestone review: pending.
 
 ### Bootstrap evidence B004
 
@@ -211,8 +211,29 @@ Group 1: 2c6aa2f (T1), 87372a0 (T2a), 737f83f (T3a), 6968b26 (T4a), da963bd (T5a
 
 - Next action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8
 
+### T7 and review nits
+
+- Gate: T7 and review nits
+- Commands/results:
+b53bae8 (T7): six CHANGELOG Fixed entries verbatim; sub-agent-pattern.md Config and Depth Limiting (no '(default: 120)'); token-budget.md D10 sentence; @anchor:agentrun:policy at nested.go:182; TAGS.md 'Ceiling inheritance'; extra comment-only edit spec.go:28 (MaxTokens: negative is a config failure) - ledger row added here. 4fc31a9 (review nits, tests only, no existing assertion changed): context_end_test elapsed <5s and 15s result wait; max_tokens_flag_test asserts no 'budget exceeded:' line; SequentialCallTimersStartPerCall 2.5s replies under 4s timer, bounds [5s,10s) (test new in 004); TopLevelDeadlineReachesDescendants adds Cause==ceiling and errors.Is DeadlineExceeded (mutation at loop.go:63 fails it). Gates per commit ok. Gate at f17632e: gate-test-b46d453b7e27-20261130T022839Z exit 0. T8 non-gate audit at 4fc31a9: endedCause 5 sites; test-name check shows only the two renamed tests; cmd/pkg runner/other package diffs as allowed; existing test files changed only at approved rows, fact-map lines and D9 comments; full pkg/runner apidiff from 657bf35 empty; golangci-lint 0; make apidiff 0; ci-check integrity/vet/build 0; docs-lint --since 657bf35 0 findings.
+- HEAD commit SHA: `4fc31a900560419bb07e58f9598744d2a988e1f8`
+- Relevant work: `committed` — stash ref `b34caa0175dd6e9f5ac9fdc3af33559c3ffb92de` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_004_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Completion gate and milestone review
+
 ## Limitations & blockers
 
-- Limitations: none yet.
+- Limitations: 005 spec cites lines of the 004 spec that moved; refresh before 005 starts. mdbook not installed (docs.yml builds token-budget.md in CI). endedCause classifies by context state at classification time, so a provider error arriving just before a deadline/cancel may be labelled ceiling/cancelled (text and wrapped error unchanged).
 - Blockers: none.
-- Next action: Gate at f17632e; group-2 review; T7 + group-1 nits; T8
+- Next action: Completion gate and milestone review
