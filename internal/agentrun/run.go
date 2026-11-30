@@ -265,7 +265,8 @@ func Run(ctx context.Context, spec Spec) Outcome {
 		}
 	}
 
-	// A ceiling Outcome carries every output field; memory is not saved.
+	// A budget ceiling Outcome carries every output field; memory is not
+	// saved. A deadline ceiling returns through failed.
 	cause := CauseOK
 	if tracker.Exceeded() {
 		cause = CauseCeiling

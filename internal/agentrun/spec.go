@@ -56,20 +56,23 @@ type Cause string
 const (
 	// CauseOK is a successful run.
 	CauseOK Cause = "ok"
-	// CauseCeiling is a run stopped by its token budget.
+	// CauseCeiling is a run stopped by its token budget or by an expired
+	// deadline.
 	CauseCeiling Cause = "ceiling"
 	// CauseConfig is a configuration failure.
 	CauseConfig Cause = "config"
 	// CauseRuntime is a runtime failure.
 	CauseRuntime Cause = "runtime"
-	// CauseCancelled is an explicit cancellation. It is not produced yet.
+	// CauseCancelled is a run whose context was cancelled with no passed
+	// deadline.
 	CauseCancelled Cause = "cancelled"
 )
 
-// Failure is the error of a run that ended with cause config, runtime or
-// cancelled. Msg and Err carry the message and wrapped error the runner
-// reports. ProviderCall marks an unmapped error returned by a provider call;
-// then Msg is empty.
+// Failure is the error of a run that ended with cause config, runtime,
+// cancelled or ceiling (a deadline ceiling, and a nested budget ceiling
+// before the first call). Msg and Err carry the message and wrapped error the
+// runner reports. ProviderCall marks an unmapped error returned by a provider
+// call; then Msg is empty.
 type Failure struct {
 	Cause        Cause
 	Msg          string
@@ -116,7 +119,7 @@ type BudgetState struct {
 type Outcome struct {
 	Text  string
 	Cause Cause
-	Err   *Failure // nil for ok, and for ceiling once a provider call was made
+	Err   *Failure // nil for ok and for a budget ceiling once a provider call was made; non-nil for a deadline ceiling
 
 	Model       string
 	StopReason  string

@@ -2,7 +2,9 @@ package agentrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jrswab/axe/internal/provider"
 )
@@ -58,7 +60,7 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 
 		resp, err := send()
 		if err != nil {
-			lr.failure = &Failure{Cause: CauseRuntime, Err: err, ProviderCall: true}
+			lr.failure = &Failure{Cause: endedCause(ctx, CauseRuntime), Err: err, ProviderCall: true}
 			return lr
 		}
 		lr.resp = resp
@@ -148,4 +150,19 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 		lr.failure = &Failure{Cause: CauseRuntime, Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", rs.maxTurns)}
 	}
 	return lr
+}
+
+// endedCause returns c, except that a runtime failure after ctx ended
+// becomes ceiling when ctx's deadline has passed and cancelled otherwise.
+func endedCause(ctx context.Context, c Cause) Cause {
+	if c != CauseRuntime || ctx.Err() == nil {
+		return c
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return CauseCeiling
+	}
+	if d, ok := ctx.Deadline(); ok && !d.After(time.Now()) {
+		return CauseCeiling
+	}
+	return CauseCancelled
 }

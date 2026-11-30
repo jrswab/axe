@@ -303,7 +303,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 
 	mcpRouter, setupErr := connectMCP(callCtx, cfg.MCPServers, req, false, nil)
 	if setupErr != nil {
-		return nestedFailed(setupErr.mainFailure().Cause, setupErr.nestedDetail())
+		return nestedFailed(endedCause(callCtx, setupErr.mainFailure().Cause), setupErr.nestedDetail())
 	}
 	if mcpRouter != nil {
 		defer func() { _ = mcpRouter.Close() }()
