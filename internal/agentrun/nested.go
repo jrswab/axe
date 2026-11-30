@@ -179,6 +179,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		return nestedFailed(CauseConfig, fmt.Sprintf("failed to load agent %q: %s", agentName, err))
 	}
 
+	// @anchor:agentrun:policy Derive a Nested Run's budget, deadline and remaining depth from what its parent has left; its own explicit settings only tighten them.
 	// Step 6b: Ceilings. The sub-agent inherits what its parent has left; its
 	// own explicit settings only tighten that.
 	callCtx, cancelOwn := ceilingContext(callCtx, start, cfg.Timeout)

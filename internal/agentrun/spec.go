@@ -25,7 +25,7 @@ type Spec struct {
 	Messages []provider.Message // nil or empty means absent
 
 	Timeout   int  // 0 uses TOML, then 120
-	MaxTokens *int // nil uses TOML; non-nil (including 0) is explicit
+	MaxTokens *int // nil uses TOML; non-nil (including 0) is explicit; negative is a config failure
 	MaxTurns  int  // 0 uses TOML, then 50; negative is a config failure
 
 	Tools      []string                // nil uses TOML; non-nil (including empty) replaces it

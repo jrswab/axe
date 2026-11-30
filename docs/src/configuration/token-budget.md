@@ -1,6 +1,7 @@
 # Token Budget
 
 Cap cumulative token usage (input + output, across all turns and sub-agent calls) for a single run.
+A sub-agent's own `[budget] max_tokens` caps the tokens of that sub-agent and its own sub-agents, within what its parent has left; their tokens still count toward every ancestor's budget.
 
 ## Configuration
 

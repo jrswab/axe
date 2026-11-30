@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sub-agents now send their own `params.response_format`. Previously it was ignored for sub-agent runs.
 - Sub-agents now run several tool calls from one turn concurrently, following their own `[sub_agents_config] parallel` setting (default true). Previously they always ran them one at a time.
 - A sub-agent that reaches its turn limit now reports `agent exceeded maximum conversation turns (N)` in the `call_agent` result, the same wording as top-level runs. Previously it read `sub-agent exceeded maximum conversation turns (N)`.
+- A sub-agent's own `[budget] max_tokens` now caps the tokens of that sub-agent and its own sub-agents, within what its parent has left, and their tokens still count toward every ancestor's budget. Previously a sub-agent's own budget was ignored.
+- A sub-agent's own `timeout` now bounds its run, within the time its parent has left. Previously it was ignored.
+- Each agent's `[sub_agents_config] timeout` now applies per call to its own direct sub-agents. Previously every sub-agent, at any depth, got the top-level agent's value.
+- The per-call sub-agent timeout now also covers the sub-agent's setup, including connecting its MCP servers. Previously its timer started after the MCP servers connected.
+- A sub-agent's own `[sub_agents_config] max_depth` now limits nesting below it, within its parent's remaining depth. Previously it was ignored.
+- A negative `--max-tokens` or `Options.MaxTokens` is now rejected as a configuration error (exit 2) before any request. Previously a run with tools panicked, and a run without tools made a request and then reported the budget as exceeded.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.
