@@ -15,13 +15,13 @@ workdir = "/home/user/projects/myapp"
 tools = ["read_file", "list_directory", "run_command"]
 sub_agents = ["test-runner", "lint-checker"]
 allowed_hosts = ["api.example.com", "docs.example.com"]
-timeout = 120       # top-level request timeout in seconds (default: 120)
+timeout = 120       # this agent's run timeout in seconds; top level defaults to 120, a sub-agent only tightens what its parent has left
 stream = false      # enable streaming responses (default: false)
 
 [sub_agents_config]
 max_depth = 3       # maximum nesting depth (hard max: 5)
 parallel = true     # run sub-agents concurrently
-timeout = 120       # per sub-agent timeout in seconds
+timeout = 120       # per-call limit for this agent's direct sub-agents; 0 or omitted means no limit
 
 [memory]
 enabled = true

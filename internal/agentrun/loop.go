@@ -154,6 +154,7 @@ func (rs *runState) turnLoop(ctx context.Context, req *provider.Request, send fu
 
 // endedCause returns c, except that a runtime failure after ctx ended
 // becomes ceiling when ctx's deadline has passed and cancelled otherwise.
+// @anchor:agentrun:policy Classify a runtime failure after the context ended as ceiling or cancelled.
 func endedCause(ctx context.Context, c Cause) Cause {
 	if c != CauseRuntime || ctx.Err() == nil {
 		return c
@@ -161,6 +162,8 @@ func endedCause(ctx context.Context, c Cause) Cause {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return CauseCeiling
 	}
+	// A cancel that races an already-passed deadline still counts as the
+	// deadline (054/004 D4), so the cause does not depend on which fired first.
 	if d, ok := ctx.Deadline(); ok && !d.After(time.Now()) {
 		return CauseCeiling
 	}
