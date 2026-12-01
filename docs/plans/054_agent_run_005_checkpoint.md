@@ -19,12 +19,12 @@
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
 - Current phase: `spec`
-- Current task: 005 spec planning review
+- Current task: 005 spec planning review fixes
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.
-- Last completed phase/task/gate and timestamp: P8 resolution and interactive restart preflight, 2026-12-01T15:03:35.497368+00:00
+- Next safe action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.
+- Last completed phase/task/gate and timestamp: 005 spec planning review round 1, 2026-12-01T15:11:32.669776+00:00
 
 ## Gate evidence
 
@@ -152,8 +152,29 @@ Jaron replied "I approve" on 2026-12-01 to approval of all eight P8 assertion re
 
 - Next action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.
 
+### 005 spec planning review round 1
+
+- Gate: 005 spec planning review round 1
+- Commands/results:
+Planning review at c6ea16ff49483ef624b9fb5f2abb4fc4ad64c578 returned CHANGES REQUESTED, complete. Six blockers: F1 D6/R2/R5 and edge cases overstate context-end reclassification; F2 R9 overstates path privacy; F3 D8/R8 treats skipped directory-walk errors as reachable; F4 D10/R7 does not distinguish a failure diagnostic from a physical stderr line for multiline details; F5 R1 conflicts with R4's JSON acceptance and CLI/library distinction; F6 D1/R4 excludes whitespace-only partial text while t5 says any partial text. P8 stays approved. Planning: shared failing rounds 1; unresolved findings F1–F6; post-cap fixes/check not applicable.
+- HEAD commit SHA: `c6ea16ff49483ef624b9fb5f2abb4fc4ad64c578`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.
+- Next action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.

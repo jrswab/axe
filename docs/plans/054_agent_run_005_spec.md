@@ -144,7 +144,7 @@ These settle what the record leaves open.
   - `<detail>` is the failure's text (R2 table);
   - `<advice>` is the t5 advice for the cause.
 
-  On a `ceiling` with partial text, the content is that line, a newline, `Partial result:`, a newline, then the partial text verbatim. Partial text that is empty or only whitespace adds nothing. No trailing newline is added. Partial text appears only for `ceiling`.
+  On a `ceiling` with partial text, the content is that line, a newline, `Partial result:`, a newline, then the partial text verbatim. Partial text that is nonempty — including whitespace-only text — is rendered verbatim. An empty partial text omits the block. No trailing newline is added. Partial text appears only for `ceiling`.
 - **D2 — Empty agent name.** An empty `agent` argument renders as `""`, with no placeholder and no special case. Example: `Error: sub-agent "" failed (cause: config) - "agent" argument is required. Retrying will not succeed; proceed without this result.`
 - **D3 — Details keep today's wording, except P4 and one new detail.**
   - Each detail is today's text after `call_agent error: ` or `failed - `.
@@ -156,7 +156,7 @@ These settle what the record leaves open.
   - A `ceiling` with no response has no partial text: budget before the first call, depth limit, a deadline during setup or the first call.
 - **D5 — Depth-limit text.** The depth rejection gives `Error: sub-agent "X" failed (cause: ceiling) - maximum sub-agent depth (N) reached. Retrying will not succeed; proceed without this result.` N keeps 004's meaning, the calling run's depth (`internal/agentrun/nested.go:95-98`).
   - The approved row "004 (text in 005)" covers the text of every subtest of `TestExecuteCallAgent_DepthLimitReached`. 004 rewrote that test's fixture and added its `run max_depth 1` subtest under the same row.
-- **D6 — 005 adds no context-end classification.** The `ceiling`/`cancelled` cause of a nested runtime failure is whatever 004's `endedCause` gives. 005 only projects it.
+- **D6 — 005 adds no context-end classification.** The `ceiling`/`cancelled` cause of a nested runtime failure is whatever 004's `endedCause` gives, at the same sites as 004: provider-call and MCP connect or list failures at an ended context. Load, construction and other setup steps keep their causes. 005 only projects the cause.
   - 005's own cause assignments are the three rejections that have none today: bad arguments (`config`), the depth limit (`ceiling`) and the tool-resolve path (`config`).
   - Top-level causes and runner errors are untouched.
 - **D7 — A final reply that overshoots the budget stays `ok`.** This is today's cause (`internal/agentrun/nested.go:379-383`). The text is complete, and the parent's next check stops the parent. `ceiling` applies when the budget stopped the run: before the first call, before tools, or before a later turn. These stay unchanged:
@@ -175,7 +175,7 @@ These settle what the record leaves open.
   | Files | the workdir cannot be resolved | `failed to resolve files for agent "X": workdir could not be resolved` |
   | Files | a pattern's `~` cannot be expanded | `failed to resolve files for agent "X": failed to expand ~: <reason>` (unchanged) |
   | Files | bad glob syntax | `failed to resolve files for agent "X": invalid glob pattern "<pattern as written>": syntax error in pattern` |
-  | Files | directory walk fails | `failed to resolve files for agent "X": failed to walk directory for pattern "<pattern as written>"` |
+  | Files | directory walk fails (defensive; unreachable by the current resolver) | `failed to resolve files for agent "X": failed to walk directory for pattern "<pattern as written>"` |
   | Skill | `~` cannot be expanded | `failed to load skill for agent "X": failed to expand ~: <reason>` (unchanged) |
   | Skill | not found | `failed to load skill for agent "X": skill not found` |
   | Skill | found but unreadable | `failed to load skill for agent "X": skill could not be read` |
@@ -184,7 +184,7 @@ These settle what the record leaves open.
   - The failure kinds are told apart by error type, not by text (D9). The top-level texts for the same failures, including `skill not found: tried <paths>`, are unchanged.
 - **D9 — Classification by type.** Every cause and every D8 detail is chosen from the kind of failure where it is created, never by reading message text. The kinds are: the check that failed, the `provider.Open` error type, the MCP setup step and its typed checks, the loop's budget and turn states, the resolve or load step's error kind, and 004's typed context check. The one exception is the D-AG7 MCP text fallback, which stays: removing it could change a top-level exit code (`COMPATIBILITY.md:15`), and `TestClassifyConnectError` pins it.
 - **D10 — The verbose failure line prints once (D-AG10 settled).**
-  - Under `--verbose` with a non-nil stderr, every non-`ok` `call_agent` result prints exactly one line, `[sub-agent] <name> failed (cause: <cause>): <detail>`. The partial text is not printed.
+  - Under `--verbose` with a non-nil stderr, every non-`ok` `call_agent` result prints one failure diagnostic, `[sub-agent] <name> failed (cause: <cause>): <detail>`. The partial text and any completion diagnostic are not printed. The detail may contain newlines unless an approved source requires physical-line escaping.
   - Bad-argument and depth rejections print it too, without a `Calling` line.
   - The `completed in` line prints only for `ok`.
   - The P6 approval covers the count changes in the 003-era tests (R9).
@@ -247,7 +247,7 @@ Terms: the "line" is the D1 error line. "Ceiling advice" and "config advice" are
 - **`ok`:** the content is the sub-agent's text, byte-identical to today, with `IsError` false.
 - **Every other cause:** `IsError` is true, and the content is the D1 line with the advice for its cause. On `ceiling`, D1's partial text follows. `CallID` is the call's ID in every case.
 - No result uses the `call_agent error:` prefix or the cause-less `failed - ` wrapper any more.
-- A sub-agent failure stays a tool result only. No exit code, top-level error, stdout text or top-level `Outcome` cause changes because of it.
+- A sub-agent failure stays a tool result only. The top-level plain-text handling, the `--json` schema, the top-level error/cause mapping and the exit-code mapping are unchanged. Only the requested tool-result JSON values (`tool_call_details` content) change.
 - **Acceptance.**
   - A table-driven test drives one call per cause through `CallAgent` and asserts the whole content and `IsError`. It covers `ok`, `config`, `runtime`, `ceiling` (with and without partial text) and `cancelled`.
   - The approved Bedrock parity rewrites (R9):
@@ -280,8 +280,8 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 | Max turns | `runtime` | `agent exceeded maximum conversation turns (N)` |
 | Budget spent before the first call | `ceiling` | `budget exceeded before first LLM call` |
 | Budget spent before tools or a later turn | `ceiling` | `budget exceeded`, plus partial text (R4) |
-| Runtime failure after a passed deadline (004 `endedCause`) | `ceiling` | today's error text, plus partial text if any (R5) |
-| Runtime failure after a cancel (004 `endedCause`) | `cancelled` | today's error text (R5) |
+| Runtime failure at an `endedCause` site after a passed deadline (004 D4: provider call, MCP connect or list; deadline wins a race with a cancel) | `ceiling` | today's error text, plus partial text if any (R5) |
+| Runtime failure at an `endedCause` site after a cancel with no passed deadline (004 `endedCause`) | `cancelled` | today's error text (R5) |
 
 - **Check order is unchanged:** agent, task, allow-list, depth, then load, model, workdir, files, config dir, skill, provider, tools, MCP and the loop.
 - **Acceptance.** A table-driven test reaches every row through `CallAgent`, except the defensive tool-resolve row (R6), and asserts the `(cause: …)` text and the advice. Rewritten existing tests may serve. `TestClassifyConnectError` and `TestEndedCause` stay unchanged.
@@ -315,14 +315,14 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
     - the memory check keeps the raw text in its own field (`internal/agentrun/nested_result_test.go:421-427`).
   - The other P6 budget rows: `TestCallAgent_BudgetBeforeFirstCall` and sibling B of `TestRun_NestedBudgetSiblings`.
   - B1 items 2, 3, 4 and 8.
-  - A new test shows that whitespace-only partial text adds no `Partial result:` block.
-  - Through `runner.Run` with `--json`, a sub-agent the budget stops shows `tool_call_details[].is_error` true for that call. The exit code is unchanged: 4 when the top-level budget is also spent, as today.
+  - A new test shows that nonempty partial text — including whitespace-only text — is rendered verbatim, and that an empty partial text omits the `Partial result:` block.
+  - Through `runner.Run` with `--json`, a sub-agent the budget stops shows `tool_call_details[].is_error` true for that call; only the requested tool-result JSON values change. The top-level outcome still maps to the library `BudgetExceededError`, and the CLI exit code is unchanged: 4 when the top-level budget is also spent, as today.
 
 ### R5 — Deadline and cancel causes reach the text
 
-- The `call_agent` result shows the cause 004 already assigns.
+- The `call_agent` result shows the cause 004 already assigns, at the same sites as 004's `endedCause`: provider-call and MCP connect or list failures at an ended context. Load, construction and other setup steps keep their causes. A passed deadline wins a race with a cancel.
   - A runtime failure after a passed deadline gives the `ceiling` line with the ceiling advice and today's detail. D4's partial text follows when the run had received a response.
-  - A runtime failure after a cancel gives the `cancelled` line with the cancelled advice and no partial text.
+  - A runtime failure after a cancel with no passed deadline gives the `cancelled` line with the cancelled advice and no partial text.
 - 005 adds no classification (D6).
 - **Acceptance.**
   - B1 item 1 (`TestRunNested_ContextEndCauses` text rows). Its `deadline passes during a tool` row shows the partial text.
@@ -342,9 +342,10 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 
 ### R7 — The verbose failure line gains the cause and prints once
 
-- Under `--verbose` with a non-nil stderr, each non-`ok` `call_agent` result prints exactly one line: `[sub-agent] <name> failed (cause: <cause>): <detail>` (D10).
-- Rejections print it too, without a `Calling` line.
-- An `ok` result prints today's `completed in` line. A `ceiling` with partial text prints only the failure line.
+- Under `--verbose` with a non-nil stderr, each non-`ok` `call_agent` result prints one failure diagnostic with the cause: `[sub-agent] <name> failed (cause: <cause>): <detail>` (D10).
+- Rejections print it too, without a `Calling` line. Pre-existing unrelated `Calling` lines for non-rejections are preserved.
+- An `ok` result prints today's `completed in` line. A `ceiling` with partial text prints no partial text and no completion diagnostic.
+- The detail may contain newlines unless an approved source requires physical-line escaping.
 - A nil stderr prints nothing and never panics. Other `[sub-agent]` lines are unchanged.
 - **Acceptance.**
   - The P6 rows of `TestCallAgent_BudgetBeforeFirstCall` and `TestCallAgent_VerboseFailureLineCount`: one line where there were two, with the new needle.
@@ -353,14 +354,14 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 
 ### R8 — Path-free nested setup details (P4)
 
-- Every nested setup-failure detail follows D8. No detail shown to the parent contains a resolved filesystem path or OS file-error text.
+- Every nested setup-failure detail follows D8. No setup-failure detail shown to the parent contains a resolved filesystem path or OS file-error text. This is the P4/D8 privacy limit: success and partial text and remote error details are not scrubbed.
 - Top-level errors for the same failures keep today's text and exit code.
 - **Acceptance.**
   - The P4-approved skill rows:
     - `TestCallAgent_SetupFailureText` `skill` (`internal/agentrun/nested_result_test.go:185-190`) expects exactly `Error: sub-agent "h" failed (cause: config) - failed to load skill for agent "h": skill not found. Retrying will not succeed; proceed without this result.`
     - `TestCallAgent_CheckOrder` `skill before provider open` (`internal/agentrun/nested_result_test.go:106-113`) expects the same exact text.
   - The `workdir` and `files` rows keep today's details inside the new line. Their reasons are already path-free.
-  - New table-driven tests, one per D8 row that today embeds a path, with the config dir and workdir under `t.TempDir()`:
+  - New table-driven tests, one per reachable D8 row that today embeds a path, with the config dir and workdir under `t.TempDir()`:
     - an unreadable skill;
     - a skill directory without `SKILL.md`;
     - an unreadable agent TOML;
@@ -368,6 +369,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
     - a `~/[` pattern under a set `HOME`.
 
     Each asserts the exact D8 detail, and that the content contains neither the temp root nor `HOME`.
+  - The D8 directory-walk row is defensive and unreachable by the current resolver: it is not covered by a reachable run test. If its formatter is built, it is covered at the narrow typed-error boundary instead.
   - Existing top-level tests of these failures pass unchanged. One example is the `failed to load skill` row of the artifacts test (`internal/agentrun/artifacts_test.go:27`).
 
 ### R9 — Docs, CHANGELOG, anchors, ledger and gates
@@ -377,7 +379,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
   - the line format, the four causes with their advice, and what each cause covers;
   - `Partial result:` on `ceiling`;
   - that rejected calls use the same line;
-  - that results never include local paths.
+  - that nested setup-failure details carry no Axe-resolved path or OS file-error text (the P4/D8 privacy limit); success text, partial text and remote error details are not scrubbed.
 
   Its examples are real 005 lines, and the `API timeout after 120s` example goes. No other section changes.
 - **`docs/src/configuration/token-budget.md`** gets the D12 sentence.
@@ -443,9 +445,10 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 | Partial text with newlines or leading spaces | Kept verbatim after `Partial result:\n`. |
 | Final reply overshoots the budget | `ok`, text unchanged (D7). |
 | Budget spent before the first call | The `ceiling` line, no partial text, 0 requests. |
-| Deadline passes during setup or MCP | `ceiling`, today's detail, no partial text. |
+| Deadline passes during MCP connect or list | `ceiling`, today's detail, no partial text. |
+| Deadline passes during load or provider construction | Unchanged causes: setup failures keep their causes; no blanket reclassification. |
 | Deadline passes after a response, during a tool or a later call | `ceiling`, today's detail, the last response as partial text (D4). |
-| Parent cancelled while siblings run in parallel | Each sibling whose step fails after the cancel reports `cancelled`. Siblings that finished keep their result. |
+| Parent cancelled while siblings run in parallel | Each sibling whose runtime step fails after the context ends reports `ceiling` if the deadline passed, `cancelled` otherwise. Siblings that finished keep their result. |
 | Provider timeout category while the context is live | `runtime` with the runtime advice (004 `endedCause`). |
 | Load failure under an already-ended context | `config`. |
 | Glob pattern written as `~/…` with bad syntax | Detail shows the pattern as written, never the expanded home path (D8). |
