@@ -18,7 +18,7 @@
 ## State
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
-- Current phase: `execute`
+- Current phase: `blocked`
 - Current task: T1
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
@@ -37,8 +37,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit guard intent then run T1 whole-suite and records gates.
-- Last completed phase/task/gate and timestamp: Restart sync outcome / T1 whole-suite and records gates in flight, 2026-12-01T22:29:57.845697+00:00
+- Next safe action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
+- Last completed phase/task/gate and timestamp: P11 record verified / run-end sync and push in flight, 2026-12-01T22:38:00.442108+00:00
 
 ## Gate evidence
 
@@ -592,8 +592,93 @@ factory-sync --wip exit 0 from d1ad1dcead0635d0e3e0506b9d00009ce6e02e79 on 20261
 
 - Next action: Commit guard intent then run T1 whole-suite and records gates.
 
+### T1 whole-suite and records gates passed / review round 1 in flight
+
+- Gate: T1 whole-suite and records gates passed / review round 1 in flight
+- Commands/results:
+factory-gate run --gate test at clean launch HEAD 5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3 exit 0, poll exit 4 then 0, go test -race ./... exited 0, /tmp/factory-gate-1001/gate-test-5d494b6654da-20261201T223018Z.log. docs-lint --since 95c0a73 exit 0: docs-lint 1; 83 Markdown files, 0 findings, 0 outside --since scope. records-stale-check 95c0a73 exit 0: no removed or renamed names. In flight: review round 1 Standards, Spec, and Design risk across fixed point 95c0a73 to matching gate HEAD 5d494b6. Review only committed range; checkpoint records intent without moving tested HEAD. Planning cap 3/3; task review failing rounds 0 before dispatch.
+- HEAD commit SHA: `5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Review T1 on the tested committed range.
+
+### T1 review round 1 failed / blocker reconciliation in flight
+
+- Gate: T1 review round 1 failed / blocker reconciliation in flight
+- Commands/results:
+T1 review range 95c0a7393c33f507c19336fafa617abf55105365..5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3, matching whole-suite gate exit 0. Separate outcomes: Standards CHANGES REQUESTED (typed operation discriminators, generated tracker and leaf-error coverage, missing incremental RED sequence; dup/middle-man nit); Spec CHANGES REQUESTED (typed operation discriminators, table coverage and leaf-error coverage, unproved RED chronology); Design risk CHANGES REQUESTED (leaf error, collision exhaustion and format coverage; nil diagnostic writer; cleanup root trust/data integrity; typed operation discriminators). Coverage complete, no axes pass. T1 failing round count 1 (all three axes at round 1), planning failing rounds still 3/3. Verify whether any contemporaneous RED evidence remains recoverable, and whether the requested trusted cleanup root is already defined by the approved scope or needs a security/data-loss decision. No code, assertion, or acceptance change is authorized by this reconciliation. Do not start adoption or consume another review round while those blockers are unresolved.
+- HEAD commit SHA: `5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3`
+- Relevant work: `committed` — stash ref `d648be614cef6bee85a111fab6d6ccb87616a6fa` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Reconcile blocking review evidence and cleanup boundary.
+
+### T1 reconciliation outcome / park 006 as P11
+
+- Gate: T1 reconciliation outcome / park 006 as P11
+- Commands/results:
+Read-only reconciliation found no contemporaneous RED chronology for expanded T1 assertions beyond blob 6e914f5 (original explicit-flag case) and blob 5e56c2c9 (new exclusive-leaf regression). The stricter applicable Standards and Spec findings remain blocking under 054_agent_run_006_implement.md:15–17,44–50: later passing tests or fabricated failures do not establish test order. Security/data-loss decision: 054_agent_run_006_spec.md:165–168 defines D4 location, format and non-takeover; neither that requirement, D8 (180–183), nor repository design records specify what cleanup may delete if a cache ancestor is replaced. Preserve the current partial commit without adopting it. Recommend cleanup that proves the original ownership boundary or skips removal if it cannot; require complete behavioral RED before the corresponding scoped implementation on resume. 006 is parked under P11; T1 review failing rounds 1, all three axes pending; planning failing rounds 3/3; no caps reset. No adoption or other tasks started. Milestones 001–004 checked; 005 parked P10; 006 parked P11; no eligible next milestone. In flight: append P11 to docs/plans/054_agent_run_milestones_parked.md without changing historical entries or checkboxes.
+- HEAD commit SHA: `5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3`
+- Relevant work: `committed` — stash ref `fcc39bc3e331071ca716f3f0e9a29a65b4a157d0` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Append P11 to parking file, commit both records, then clean sync and push to existing open draft PR.
+
+### P11 record verified / run-end sync and push in flight
+
+- Gate: P11 record verified / run-end sync and push in flight
+- Commands/results:
+P11 added to docs/plans/054_agent_run_milestones_parked.md; prior entries and checkboxes preserved. HEAD 5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3; git ls-files --stage and git diff --cached inspected, index has no pending changes; only checkpoint and parking record modified. git diff --check exit 0. docs-lint --since 95c0a73 exit 0: docs-lint 1, 83 Markdown files, 0 findings. No eligible milestones: 001–004 complete, 005 parked P10, 006 parked P11. In flight after committing only these records: factory-sync --wip against origin/master, then factory-gh push --require-open-pr to open draft #114, verify remote head and take one CI snapshot. factory-gh --help confirms no authorized pr-body edit; leave existing draft body unchanged and point final report to committed P10/P11. No full completion suite, milestone review or API comparison: T1 review blockers leave 006 incomplete. No preflight warnings.
+- HEAD commit SHA: `5d494b6654da6cbb6b3a5892b51c0e0e60c41ee3`
+- Relevant work: `committed` — stash ref `af8dea90de64b9a5f13ef891a40bb8a82ff9f69e` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Commit guard intent then run T1 whole-suite and records gates.
+- Next action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
