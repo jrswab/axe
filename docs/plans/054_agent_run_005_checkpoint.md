@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.
-- Last completed phase/task/gate and timestamp: 005 spec planning review round 1, 2026-12-01T15:11:32.669776+00:00
+- Next safe action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
+- Last completed phase/task/gate and timestamp: 005 spec planning review round 2, 2026-12-01T15:16:37.345628+00:00
 
 ## Gate evidence
 
@@ -173,8 +173,29 @@ Planning review at c6ea16ff49483ef624b9fb5f2abb4fc4ad64c578 returned CHANGES REQ
 
 - Next action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.
 
+### 005 spec planning review round 2
+
+- Gate: 005 spec planning review round 2
+- Commands/results:
+Planning review at b42ee1321005117b1b28398439d594ea0e6d4051 returned CHANGES REQUESTED, complete. F3 and F6 resolved. F1 edge cases still overstate endedCause sites; F2 exclude MCP pass-through diagnostics from the D8 local path assurance; F4 phrase acceptance per diagnostic, not per physical line; F5 include messages[].tool_results[] projection and separate library/CLI checks. The reviewer also requires preflight evidence for the resume environment. Interactive factory-preflight rerun at this HEAD exited 0 with fetch and both gate commands found. Any 005 implementation restart is interactive only. P9 remains open for the overnight environment and 006 is unchanged. Planning: shared failing rounds 2; unresolved findings F1, F2, F4, F5 plus requirement to state the interactive preflight boundary in the spec; post-cap fixes/check not applicable.
+- HEAD commit SHA: `b42ee1321005117b1b28398439d594ea0e6d4051`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Reconcile review findings with the approved 005 source. Park any change to an approved acceptance criterion that needs a new decision.
+- Next action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
