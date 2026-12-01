@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Run 006 spec planning review round 1.
-- Last completed phase/task/gate and timestamp: 006 spec lint result and planning review round 1 intent, 2026-12-01T21:56:31.241181+00:00
+- Next safe action: Dispatch independent planning review round 2 on the committed 006 spec.
+- Last completed phase/task/gate and timestamp: 006 spec fixes and round 2 intent, 2026-12-01T22:04:07.527182+00:00
 
 ## Gate evidence
 
@@ -199,8 +199,51 @@ Spec skill grounding complete, Q2 recorded in plan and spec, P9 marked historica
 
 - Next action: Run 006 spec planning review round 1.
 
+### 006 spec planning round 1 outcome and fix intent
+
+- Gate: 006 spec planning round 1 outcome and fix intent
+- Commands/results:
+Complete CHANGES REQUESTED at d2803be; shared failing rounds 1 of 3. F1 affected R4 outcomes vs unchanged formatter and dry-run diagnostics; F2 memory-enabled append attempt/success/failure; F3 distinguish library result and stdout JSON and CLI smoke; F4 restrict substituted directory to configured HTTP origin; F5 serialize warnings shared by sibling runs; F6 observe creation and cleanup before result and add runtime/remove-error evidence; F7 order lifecycle and HTTP handoff slices; F8 make apidiff plus exact pre-006 API comparison; N1 fix P7 citation. Decision ledger: Clarify only intended R4 outcome changes; preserve existing dry-run diagnostic text, since t6 changes live Run warnings. Implement the approved Q2 recipient boundary narrowly: only a header carrying a substituted run-local directory is origin-bound; preserve unrelated headers and existing general redirect/credential policy. Keep sibling serialization confined to run-owned diagnostics and do not require a concurrency-safe caller writer. No test assertion or approved acceptance is removed. In flight: address and independently verify reviewed spec fixes; no source changes.
+- HEAD commit SHA: `d2803beaf794e65c9e187a187e6834379ab9a95c`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Fix round 1 spec findings and rerun planning lint.
+
+### 006 spec fixes and round 2 intent
+
+- Gate: 006 spec fixes and round 2 intent
+- Commands/results:
+Round 1 corrections F1–F8 and N1 applied; independent check identified ambiguous append text and compatible API gate naming, then both corrected. Retain make apidiff and compare the full exported API without the incompatible filter against e692bfb. git diff --check exited 0, no unrelated paths staged. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_spec.md exit 0: 187 citations, 0 findings. In flight: commit exact spec and checkpoint paths and dispatch planning review round 2, shared failing rounds 1 of 3.
+- HEAD commit SHA: `d2803beaf794e65c9e187a187e6834379ab9a95c`
+- Relevant work: `uncommitted` — stash ref `582ace18893327bc9eb9311a839744f391a4fa86` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_006_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Dispatch independent planning review round 2 on the committed 006 spec.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Run 006 spec planning review round 1.
+- Next action: Dispatch independent planning review round 2 on the committed 006 spec.
