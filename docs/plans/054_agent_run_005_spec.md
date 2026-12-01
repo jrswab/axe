@@ -202,7 +202,8 @@ These settle what the record leaves open.
 
 ### Blockers
 
-- **B1 — Approve the 005 text for 004-era assertions?** 004 added these assertions after the P6 list was approved. They pin today's `call_agent` text or a budget `ceiling` result as success. The 005 outcome changes each one. P6 names a specific list of twelve, and the approved table names no 004 test other than the depth row. Should Factory rewrite each one to the R1–R7 text?
+- **B1 — Approve the 005 text for 004-era assertions? — APPROVED (2026-12-01).** Jaron replied "I approve" to "Do you approve all eight?" (8 items below). The eight items are approved as one decision, recorded in the approved-rewrite table of `054_agent_run_milestones.md`.
+  - 004 added these assertions after the P6 list was approved. They pin today's `call_agent` text or a budget `ceiling` result as success. The 005 outcome changes each one. P6 names a specific list of twelve, and the approved table names no 004 test other than the depth row. Should Factory rewrite each one to the R1–R7 text?
   - **Assertions that would change:**
     1. `internal/agentrun/cause_test.go`, `TestRunNested_ContextEndCauses`, `text` subtest. Every row's expected text changes:
        - the shared suffix and deadline text (`internal/agentrun/cause_test.go:136-137`);
@@ -227,13 +228,13 @@ These settle what the record leaves open.
        Asserted at `internal/agentrun/ceiling_depth_test.go:89`. The check order and the zero request count are unchanged.
     7. `internal/agentrun/ceiling_depth_test.go:274`, `TestRun_OwnMaxDepthTightens`: grandchild `g`'s forced-call result becomes the D5 line for agent `x` with N 2.
     8. `internal/agentrun/nested_result_test.go`, `TestCallAgent_OwnCeilingsTighten`, row `own budget` (`internal/agentrun/nested_result_test.go:688`, asserted at `internal/agentrun/nested_result_test.go:708-709`): `IsError` true, ceiling line plus `Partial result:\nreading`. The request count (1) is unchanged, and so is the `own max_depth` row.
-  - **Recommendation: approve all eight as one decision.**
+  - **Recommendation — approved by Jaron 2026-12-01.** Approve all eight as one decision.
     - Each one pins exactly the text, or the budget-`ceiling`-as-success result, that 005 is meant to change.
     - 004 wrote them to show the text stayed byte-identical *until* 005. Its R4 required "the `call_agent` text is byte-identical to today's".
     - The new values follow mechanically from t5 and D1–D10. No cause, request count, timing or ordering check changes.
     - After the rewrite they serve as R1–R7 acceptance.
   - **Why the record does not answer it.** These tests postdate both the t7 inventory and the P6 list. The approved table names only the depth test among 004's work.
-  - **If declined:** Factory stops 005 per the human checkpoint. No subset meets the outcome, because each item pins a text or `IsError` value the outcome changes.
+  - **If declined:** (not applicable — approved) Factory would stop 005 per the human checkpoint. No subset meets the outcome, because each item pins a text or `IsError` value the outcome changes.
 
 No other existing assertion changes; R9 lists the analysis.
 
@@ -405,7 +406,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
       11. `TestCallAgent_RetryWithinDeadline`.
       12. `nestedResultSuffix`.
     - P4, the skill rows of `TestCallAgent_SetupFailureText` and `TestCallAgent_CheckOrder` (R8).
-  - **Changed, pending B1:** items 1–8.
+  - **Changed, approved by the record (P8, Jaron 'I approve' 2026-12-01):** items 1–8.
   - **Passing unchanged** (traced against R1–R8):
     - `TestExecuteCallAgent_AgentNotFound` and `TestExecuteCallAgent_LocalDirPropagated` (substring `failed to load agent`);
     - `TestExecuteCallAgent_APIError` (runtime advice);

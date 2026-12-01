@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `blocked`
-- Current task: none
+- Current phase: `spec`
+- Current task: 005 spec planning review
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.
-- Last completed phase/task/gate and timestamp: restart preflight and parking, 2026-11-30T03:02:59.781321+00:00
+- Next safe action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.
+- Last completed phase/task/gate and timestamp: P8 resolution and interactive restart preflight, 2026-12-01T15:03:35.497368+00:00
 
 ## Gate evidence
 
@@ -129,8 +129,31 @@ Restart at 40cc009d8cb07393a6ee937e490136ecbb00447b on 20261126-arch-improve. `r
 
 - Next action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.
 
+### P8 resolution and interactive restart preflight
+
+- Gate: P8 resolution and interactive restart preflight
+- Commands/results:
+Jaron replied "I approve" on 2026-12-01 to approval of all eight P8 assertion rewrites. The approved-rewrite table, P8 parking record, and 005 spec B1 record the decision. No code or tests changed. Reconciled prior checkpoint HEAD 40cc009 with a0914be: df6e102 and a0914be changed records only. Verified historical stash objects; did not apply them. No current stash or untracked work to restore. milestone-entries exited 0 (6 entries). Interactive factory-preflight exited 0 with fetch and both gate commands found. The earlier overnight lint failure was not retested in that environment. 006 remains parked and out of scope. spec-lint timed out in the first Go test listing; retry exited 0 (144 citations, 2 -run patterns, 0 findings). Planning: shared failing rounds 0; unresolved review findings none (round 1 not dispatched); post-cap fixes/check not applicable.
+- HEAD commit SHA: `a0914be29783827c181b8c2701440bc08fca2d8e`
+- Relevant work: `uncommitted` — stash ref `cd5b2b26558702aec0defd33a699ee29bee57ce4` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Keep 005 parked at P8. Before any later resume, resolve P8 and obtain a passing Factory preflight in the Factory execution environment.
+- Next action: Run planning review round 1 of the 005 spec in this interactive worktree. Do not select 006.

@@ -93,7 +93,9 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** Approve rewriting the assertions that pin today's nested artifact routing, `AXE_ARTIFACT_DIR`, verbose-only nested memory warnings, and memory saved on nested `ceiling`, as one decision, and let the 006 spec list them exactly for confirmation. They were added in 003 to pin today's behaviour until 006.
 - **What the run did instead.** Parked 006 without writing a spec (the stop rule would apply to the spec's output). To resume: approve the category above, then rerun Factory on this document.
 
-## P8 — 005: Eight 004-era assertions pin the text 005 changes (decision; milestone 005 parked again)
+## P8 — 005: Eight 004-era assertions pin the text 005 changes (decision) — RESOLVED
+
+**Resolution (2026-12-01).** Jaron replied "I approve" to "Do you approve all eight?". All eight are approved as one decision, recorded in the approved-rewrite table of `054_agent_run_milestones.md` and in blocker B1 of the 005 spec. P9 (failed lint prerequisite) is unchanged and still open.
 
 - **Milestone:** 005 (parked; spec re-grounded on 004's code at `docs/plans/054_agent_run_005_spec.md`, spec-lint exit 0, not yet planning-reviewed; no code). P6 and P4 are applied in the spec.
 - **Kind:** decision (assertion changes outside the approved table; P6 was a specific list written before 004 added these tests).
@@ -108,6 +110,7 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
   8. `nested_result_test.go` `TestCallAgent_OwnCeilingsTighten` own-budget row (:688, asserted :708-709: `IsError` true, partial `reading`).
   - The spec treats 004's `run max_depth 1` subtest of `TestExecuteCallAgent_DepthLimitReached` as covered by the existing approved "004 (text in 005)" row.
 - **Recommendation.** Approve all eight: each pins exactly the text (or the budget-ceiling-as-success result) that 005 changes; no cause, request-count, timing or order check changes, and after the rewrite they serve as 005's acceptance tests.
+- **Evidence of approval.** Jaron's exact reply (2026-12-01): "I approve".
 - **What the run did instead.** Committed the re-grounded 005 spec and moved on to 006 (needs only 003; P7 approved its assertion category).
 
 ## P9 — 005 and 006: Factory preflight lint prerequisite failed (failed gate)
