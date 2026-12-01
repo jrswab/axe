@@ -37,8 +37,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit T1 scope.
-- Last completed phase/task/gate and timestamp: Independent T1 GREEN / commit in flight, 2026-12-01T22:29:37.655259+00:00
+- Next safe action: Sync from default base after committing only this intent.
+- Last completed phase/task/gate and timestamp: T1 commit outcome / restart sync in flight, 2026-12-01T22:29:46.873411+00:00
 
 ## Gate evidence
 
@@ -550,8 +550,29 @@ At 95c0a7393c33f507c19336fafa617abf55105365 independent focused D4 command exit 
 
 - Next action: Commit T1 scope.
 
+### T1 commit outcome / restart sync in flight
+
+- Gate: T1 commit outcome / restart sync in flight
+- Commands/results:
+factory-commit exit 0 at d25d67eeda581d7086060ae955379d4be47a704d, exactly TAGS.md, checkpoint and internal/artifact/lifecycle{,_test}.go, remaining_changes empty. No new task review round yet. In flight: commit only this intent, then factory-sync --wip against default origin/master. This is delayed restart sync now that the prior in-flight task files have been reconciled and preserved. Run a clean HEAD-matched suite before dispatching the three axes.
+- HEAD commit SHA: `d25d67eeda581d7086060ae955379d4be47a704d`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Sync from default base after committing only this intent.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Commit T1 scope.
+- Next action: Sync from default base after committing only this intent.
