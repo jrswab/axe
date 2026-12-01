@@ -37,8 +37,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Sync from default base after committing only this intent.
-- Last completed phase/task/gate and timestamp: T1 commit outcome / restart sync in flight, 2026-12-01T22:29:46.873411+00:00
+- Next safe action: Commit guard intent then run T1 whole-suite and records gates.
+- Last completed phase/task/gate and timestamp: Restart sync outcome / T1 whole-suite and records gates in flight, 2026-12-01T22:29:57.845697+00:00
 
 ## Gate evidence
 
@@ -571,8 +571,29 @@ factory-commit exit 0 at d25d67eeda581d7086060ae955379d4be47a704d, exactly TAGS.
 
 - Next action: Sync from default base after committing only this intent.
 
+### Restart sync outcome / T1 whole-suite and records gates in flight
+
+- Gate: Restart sync outcome / T1 whole-suite and records gates in flight
+- Commands/results:
+factory-sync --wip exit 0 from d1ad1dcead0635d0e3e0506b9d00009ce6e02e79 on 20261126-arch-improve, base origin/master, ahead 161, behind 0, shared_files [], conflicts [], synced true; HEAD unchanged, no WIP/merge. In flight: on the clean bookkeeping commit from this entry, run factory-gate run --gate test, records-stale-check and docs-lint --since against fixed point 95c0a73, then independent Standards, Spec and Design risk review at that HEAD with reviewed evidence. Review dispatch itself will be recorded before it starts. Keep T1 unchecked. Planning cap 3/3, no task review rounds used.
+- HEAD commit SHA: `d1ad1dcead0635d0e3e0506b9d00009ce6e02e79`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Commit guard intent then run T1 whole-suite and records gates.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Sync from default base after committing only this intent.
+- Next action: Commit guard intent then run T1 whole-suite and records gates.
