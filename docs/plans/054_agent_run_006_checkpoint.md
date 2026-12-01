@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
-- Current phase: `blocked`
+- Current phase: `spec`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
-- Last completed phase/task/gate and timestamp: run-end sync result and push intent, 2026-11-30T03:06:57.206675+00:00
+- Next safe action: Run factory-sync --wip after committing the intent.
+- Last completed phase/task/gate and timestamp: takeover and restart sync intent, 2026-12-01T21:55:02.252566+00:00
 
 ## Gate evidence
 
@@ -133,8 +133,29 @@ Run-end records check in flight: `docs-lint --since 40cc009d8cb07393a6ee937e4901
 
 - Next action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
 
+### takeover and restart sync intent
+
+- Gate: takeover and restart sync intent
+- Commands/results:
+User approvals: Q1 “yes take it over” grants this run sole writer for the worktree; Q2 “yes it may” approves replacing the planned stdio environment handoff with expansion of ${AXE_ARTIFACT_DIR} in configured HTTP MCP headers to the current run’s directory, leaving process and shell environments unchanged. No stdio support in this milestone. Full lane: filesystem lifecycle, nested run state, memory, and MCP integration. Restart at b1ddff2, upstream +0/-0, no operation, git status and cached diff empty. The ignored 006 spec is pre-existing local work; preserve it and track it as the canonical approved planning artifact. No 006 planning rounds, no code rounds. 005 P10 post-cap check failed; preserve three failing rounds and its parked state. 006 needs 003, not 005. factory-preflight --fix exited 0: disk 49.7 GB, tmp ext4, origin SSH, two gates, Go, three browsers, sandbox write all pass; no warnings; Go/uv/npm caches pruned and three stale tmp entries removed. P9 historical lint-tool prerequisite did not recur. milestone-entries --handoff /tmp/handoff-054.latest.md exited 0 with PASS six entries and RESOLVED_TARGET_JSON=/home/jaron/dev/axe/20261126-arch-improve/docs/plans/054_agent_run_milestones.md. In flight: commit checkpoint intent only, then factory-sync --wip on the clean launch HEAD.
+- HEAD commit SHA: `b1ddff2836eac3ec9a845291e60cee8c767b67d5`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run factory-sync --wip after committing the intent.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Keep 006 parked at P9. Resume only after Factory preflight can find golangci-lint in the Factory execution environment.
+- Next action: Run factory-sync --wip after committing the intent.
