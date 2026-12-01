@@ -286,7 +286,7 @@ Grandchildren use their own parent's setting. Nested runs get no 120s default. R
 - `--keep-artifacts` applies only at the top level.
 - Each run has its own tracker. Parent `Result.Artifacts` and `--json` no longer include files written by sub-agents.
 - `default_write` comes from each run's own settings.
-- `os.Setenv("AXE_ARTIFACT_DIR")` is removed. Each run passes its directory directly into the environment of the stdio MCP servers it starts. The shell tool still never sees it.
+- `os.Setenv("AXE_ARTIFACT_DIR")` is removed. Each run expands `${AXE_ARTIFACT_DIR}` for the MCP servers it connects so headers see that run's own directory (Q2 substitution, 2026-12-01). No stdio transport exists; the process and shell environments are unchanged.
 - `internal/artifact` takes over the lifecycle in one call used at every depth: resolve, create, remove or keep, and track.
 
 **Memory.**
@@ -493,8 +493,10 @@ No UI. The user-visible surfaces are:
   - **Outcome.**
     - Each run follows its own `[artifacts]` settings and has its own tracker.
     - A nested temporary directory is removed before it returns, and `--keep-artifacts` applies only at the top level.
-    - The `AXE_ARTIFACT_DIR` setenv is replaced by passing the directory to stdio MCP servers.
+    - The `AXE_ARTIFACT_DIR` setenv is replaced by per-run expansion of `${AXE_ARTIFACT_DIR}` in the headers of the MCP servers that run connects (Q2 substitution, 2026-12-01).
     - Memory warnings print at every depth, and memory is saved only on `ok`.
     - `internal/artifact` owns the lifecycle, and `internal/memory` has a session type.
     - The CHANGELOG includes the migration note for sub-agents that wrote into the parent's directory.
   - **Acceptance.** The approved 006 rewrites are applied.
+
+  - **Q2 (approved 2026-12-01, durable).** Jaron approved substituting per-run HTTP MCP header expansion for the outcome's stdio clause, and Q1 ("yes take it over") authorized the sole writer. No stdio transport exists at HEAD (`MCPServerConfig` carries only `name`, `url`, `transport` and `headers`; validation accepts only `sse` and `streamable-http`), so the `AXE_ARTIFACT_DIR` setenv is replaced by per-run expansion of `${AXE_ARTIFACT_DIR}` in the headers of the MCP servers that run connects. The configured variable expands to the connecting run's own directory; the process and shell environments are unchanged (the shell tool never sees the variable); no stdio support is added. This changes the delivery mechanism named in the outcome, not the 006 acceptance; it adds no new acceptance or security decision. The stale stdio examples in docs/README remain a separate issue.

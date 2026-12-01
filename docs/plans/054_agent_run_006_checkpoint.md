@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Run factory-sync --wip after committing the intent.
-- Last completed phase/task/gate and timestamp: takeover and restart sync intent, 2026-12-01T21:55:02.252566+00:00
+- Next safe action: Run 006 spec planning review round 1.
+- Last completed phase/task/gate and timestamp: 006 spec lint result and planning review round 1 intent, 2026-12-01T21:56:31.241181+00:00
 
 ## Gate evidence
 
@@ -154,8 +154,53 @@ User approvals: Q1 “yes take it over” grants this run sole writer for the wo
 
 - Next action: Run factory-sync --wip after committing the intent.
 
+### restart sync outcome and spec grounding intent
+
+- Gate: restart sync outcome and spec grounding intent
+- Commands/results:
+factory-sync --wip exit 0. JSON: {"branch":"20261126-arch-improve","base":"origin/master","head_before":"e692bfbf38189da079f9f94af78bc99cece05fdb","ahead":154,"behind":0,"shared_files":[],"conflicts":[],"synced":true}. HEAD unchanged e692bfb, no merge or WIP. In flight: ground existing 006 spec under spec skill and record Q2/P9/ownership without editing checkboxes or assertions. Only 006 planning docs and parking record; do not reopen 005 P10.
+- HEAD commit SHA: `e692bfbf38189da079f9f94af78bc99cece05fdb`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Ground 006 spec and lint it before planning review round 1.
+
+### 006 spec lint result and planning review round 1 intent
+
+- Gate: 006 spec lint result and planning review round 1 intent
+- Commands/results:
+Spec skill grounding complete, Q2 recorded in plan and spec, P9 marked historical for this environment. git diff --check and git diff --cached --check exited 0; index holds only the 006 spec intent-to-add with empty cached diff. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_spec.md exit 0: 186 citations, 0 findings. docs-lint --since b1ddff2 exit 0: docs-lint 1, 82 Markdown files, 0 findings. In flight: commit these exact four records, then independent 006 spec planning review round 1; failing rounds 0 before review.
+- HEAD commit SHA: `e692bfbf38189da079f9f94af78bc99cece05fdb`
+- Relevant work: `uncommitted` — stash ref `1e7c617f2a41382f4a490b4911a3741f82ac0bea` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ A docs/plans/054_agent_run_006_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run 006 spec planning review round 1.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Run factory-sync --wip after committing the intent.
+- Next action: Run 006 spec planning review round 1.

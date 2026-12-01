@@ -121,6 +121,8 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 - **Recommendation.** The Factory script environment needs to resolve the declared `golangci-lint` binary, and preflight must pass before resuming 006. A subagent's cache binary on another PATH is not a Factory pass.
 - **What the run did instead.** Parked 006 without implementation or completion checks and did not reopen P8.
 
+- **Resolution (2026-12-01, current environment).** Current `factory-preflight --fix` exits 0 with all checks pass and no warnings at HEAD `e692bfbf`; the original P9 result above (exit 1, `lint: golangci-lint not found` at `40cc009`) is historical and remains unchanged. 006 does not depend on 005 and does not need to reopen P8 or P9.
+
 ## P10 — 005: Planning review cap — parked (cap)
 
 - **Milestone:** 005 (parked; spec re-grounded on 004's code at `docs/plans/054_agent_run_005_spec.md`, no code). P6 and P8 rewrites are approved. 005 remains unchecked; 006 is unaffected and remains parked pending P9.
