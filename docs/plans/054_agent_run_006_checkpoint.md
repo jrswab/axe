@@ -18,13 +18,27 @@
 ## State
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `unchecked`
+- T2: `unchecked`
+- T3: `unchecked`
+- T4: `unchecked`
+- T5: `unchecked`
+- T6: `unchecked`
+- T7: `unchecked`
+- T8: `unchecked`
+- T9: `unchecked`
+- T10: `unchecked`
+- T11: `unchecked`
+- T12: `unchecked`
+- T13: `unchecked`
+- T14: `unchecked`
+- T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write and lint the 006 implementation checklist under the post-cap protocol.
-- Last completed phase/task/gate and timestamp: 006 post-cap verification passed and checklist intent, 2026-12-01T22:16:55.779335+00:00
+- Next safe action: Implement T1
+- Last completed phase/task/gate and timestamp: 006 checklist lint passed and T1 RED intent, 2026-12-01T22:22:04.308886+00:00
 
 ## Gate evidence
 
@@ -350,8 +364,51 @@ Independent read-only explore verified all five post-cap corrections against the
 
 - Next action: Write and lint the 006 implementation checklist under the post-cap protocol.
 
+### 006 checklist draft and mechanical lint repair intent
+
+- Gate: 006 checklist draft and mechanical lint repair intent
+- Commands/results:
+Checklist draft exists (ignored) with 15 pending tasks. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_implement.md exit 1, 54 findings: ambiguous run.go at 81, stale Parent at 110 and memory test name at 173, -run selections 97/139/150, and marker at 275 incorrectly treats retained fields as removed strings. Decision ledger: repair references and lint markup locally within 006 without changing gates, tests, assertions, or acceptance. Preserve executable TDD checks and exact existing test paths. Shared failing rounds stay 3 of 3. In flight: repair draft findings only.
+- HEAD commit SHA: `aa2039d1da57f073842e123bd3d562d882fbbcc2`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Resolve checklist lint findings, then rerun lint.
+
+### 006 checklist lint passed and T1 RED intent
+
+- Gate: 006 checklist lint passed and T1 RED intent
+- Commands/results:
+spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_implement.md exit 0, 100 citations, 13 -run patterns, 0 findings. Mechanical corrections only: precise references, baseline vs new test selections, qualified retired fields, explicit prerequisite ordering for serialized cleanup diagnostics. Index verified: 006 checklist intent-to-add only, empty cached diff; sole pending tracked change is checkpoint. Git diff --check and cached check exit 0. Shared planning 3/3 with verified post-cap corrections and checklist lint pass. In flight: commit exact records, dispatch T1 one behavioral RED, no changed existing assertions.
+- HEAD commit SHA: `aa2039d1da57f073842e123bd3d562d882fbbcc2`
+- Relevant work: `uncommitted` — stash ref `635c33583380f14053900685add282c8dc34b413` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ A docs/plans/054_agent_run_006_implement.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Write and lint the 006 implementation checklist under the post-cap protocol.
+- Next action: Implement T1
