@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
-- Current phase: `spec`
+- Current phase: `checklist-pending`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Dispatch independent spec review round 3 on the committed 006 spec.
-- Last completed phase/task/gate and timestamp: 006 spec fixes and round 3 intent, 2026-12-01T22:10:28.568942+00:00
+- Next safe action: Write and lint the 006 implementation checklist under the post-cap protocol.
+- Last completed phase/task/gate and timestamp: 006 post-cap verification passed and checklist intent, 2026-12-01T22:16:55.779335+00:00
 
 ## Gate evidence
 
@@ -285,8 +285,73 @@ Round 2 F1–F8 corrections applied and independently inspected. git diff --chec
 
 - Next action: Dispatch independent spec review round 3 on the committed 006 spec.
 
+### 006 planning cap and post-cap correction intent
+
+- Gate: 006 planning cap and post-cap correction intent
+- Commands/results:
+Complete CHANGES REQUESTED at 3a68c05. Shared planning failing rounds 3 of 3: no further planning reviews, no reset. Unresolved: (1) Scope and edge-case row still overstate unchanged results. (2) Save-path error uses save warning, not load warning; add actual CauseOK/no run error observations for path and append failures at each depth. (3) Both library fixtures must assert active parent tracking as applicable, exact Result and JSON independently, with writes observed. (4) Assert the new substituted header's origin boundary separately for redirects and SSE session POSTs; do not characterize this as a separate user-approved security policy. (5) Parallel nonverbose siblings must produce both exact warning lines once each in either order. Prior cleanup, slice ordering, and Plan/live count warnings resolved. Decision ledger: apply only required post-cap document corrections, keep acceptance and old assertions intact, run spec-lint and one independent explore check on every correction. If both pass, prepare checklist without another planning review and use strict per-task TDD. In flight: post-cap document corrections to 006 spec only.
+- HEAD commit SHA: `3a68c051ee493955459560d0b24c418191a387a4`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Correct five remaining findings and verify every correction under the cap protocol.
+
+### 006 post-cap independent check intent
+
+- Gate: 006 post-cap independent check intent
+- Commands/results:
+The five required post-cap document corrections are applied. git diff --check and cached check exit 0. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_spec.md exit 0, 187 citations, zero findings. In flight: one read-only explore verifies each correction against cited source and milestone. This is the post-cap verification, not a fourth planning review. Shared failing rounds remain 3 of 3.
+- HEAD commit SHA: `3a68c051ee493955459560d0b24c418191a387a4`
+- Relevant work: `uncommitted` — stash ref `18c6f36622a5242a39b222ec5c421f0229b53b76` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_006_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Independently verify each of the five post-cap corrections.
+
+### 006 post-cap verification passed and checklist intent
+
+- Gate: 006 post-cap verification passed and checklist intent
+- Commands/results:
+Independent read-only explore verified all five post-cap corrections against the spec and code, PASS for F1–F5; spec-lint exit 0 (187 citations). Shared planning failing rounds remain 3 of 3. Decision ledger: no fourth planning review and no cap reset. Use the Factory post-cap path: checklist with strict per-task TDD, verification of precise assertion rewrites before code, and all execution review axes/gates intact. In flight: read implement skill and draft the 006 checklist using the verified specification. Commit exact spec/checkpoint paths first.
+- HEAD commit SHA: `3a68c051ee493955459560d0b24c418191a387a4`
+- Relevant work: `uncommitted` — stash ref `f2263f5e6c9e6c7f4bdab8a4ae3c59bf5b700ce2` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_006_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Write and lint the 006 implementation checklist under the post-cap protocol.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Dispatch independent spec review round 3 on the committed 006 spec.
+- Next action: Write and lint the 006 implementation checklist under the post-cap protocol.
