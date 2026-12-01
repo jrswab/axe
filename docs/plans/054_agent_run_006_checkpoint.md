@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
 - Current phase: `execute`
-- Current task: none
+- Current task: T1
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
 - T2: `unchecked`
@@ -37,8 +37,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Implement T1
-- Last completed phase/task/gate and timestamp: 006 checklist lint passed and T1 RED intent, 2026-12-01T22:22:04.308886+00:00
+- Next safe action: Commit T1 scope.
+- Last completed phase/task/gate and timestamp: Independent T1 GREEN / commit in flight, 2026-12-01T22:29:37.655259+00:00
 
 ## Gate evidence
 
@@ -407,8 +407,151 @@ spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_
 
 - Next action: Implement T1
 
+### T1 first RED and lifecycle implementation intent
+
+- Gate: T1 first RED and lifecycle implementation intent
+- Commands/results:
+At 95c0a73, test agent ran go test ./internal/artifact -run '^TestArtifactLifecycle_ResolutionTable$' -v; exit 1. The test ran and setup returned failure (lifecycle entry not implemented) for explicit flag over config, relative workdir, and explicit-dir kept. The test-only temporary adapter has no production behavior and must be replaced by the production entry. Keep that first test and all its assertions unchanged. In flight: implement T1 only, extending the table in strict RED→GREEN cycles for every remaining T1 branch before each corresponding production edit. No caller integration or assertion rewrite. Planning cap remains 3/3.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+6e914f5fcf73f58743d9fce785a8f524c363dedd  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Implement T1 only, then independently verify the same test and all T1 cases.
+
+### Restart reconciliation / T1 evidence recovery in flight
+
+- Gate: Restart reconciliation / T1 evidence recovery in flight
+- Commands/results:
+Preflight --fix exit 0: disk, tmp, origin, gates, Go, browsers, sandbox pass; no warnings. milestone-entries --handoff /tmp/handoff-054.latest.md exit 0: six entries, resolved /home/jaron/dev/axe/20261126-arch-improve/docs/plans/054_agent_run_milestones.md. RESTART read-only inspections: HEAD 95c0a7393c33f507c19336fafa617abf55105365, branch 20261126-arch-improve, index empty (git diff --cached --name-only), tracked checkpoint modified and lifecycle.go/lifecycle_test.go untracked, both same-task progress, no unrelated changes. 001–004 checked, 005 remains parked, 006 needs only 003. Full lane, planning failing rounds 3/3 (post-cap verification passed), task reviews not started, T1–T15 unchecked. Prior T1 implementation dispatch left source and expanded tests but no verified whole-task test chronology or whole-suite review evidence. First recorded RED command exited 1 using test blob 6e914f5fcf73f58743d9fce785a8f524c363dedd; independently verify that blob and unchanged related assertions against current files and rerun local checks, without claiming historical ordering not in evidence. Decision ledger: permit read-only recovery and verified replay from recorded object in temporary isolation if present; keeps all assertions, scopes work to T1, resets no cap and bypasses no gate or review. D4 expressly requires non-takeover for parallel siblings; pending stat-then-create is a candidate defect. D8 calls for both depths to use the same entry; Go internal package API must be callable by agentrun without changing exported public API. Do not retry planning or prior writer dispatch. Open draft PR #114 confirmed at b1ddff2836eac3ec9a845291e60cee8c767b67d5. Sync deferred until this same-task state is reconciled and tracked bookkeeping is clean.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `71940a6095b2c18777df6066fd6e36156292214b` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+?? internal/artifact/lifecycle.go
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+7b6a4e8f37bc415330e2735352e40debb2ee566b  "internal/artifact/lifecycle.go"
+a96f95aa98a82d55775a86af2e7452c8f0b85cfe  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Recover T1 evidence.
+
+### T1 evidence recovery outcome / D4 behavioral RED in flight
+
+- Gate: T1 evidence recovery outcome / D4 behavioral RED in flight
+- Commands/results:
+Actual test-agent recovery: git archive of 95c0a7393c33f507c19336fafa617abf55105365 plus original test blob 6e914f5fcf73f58743d9fce785a8f524c363dedd in isolation. go test ./internal/artifact -run '^TestArtifactLifecycle_ResolutionTable$' -v exit 1, explicit flag/relative workdir/keep case: lifecycle_test.go:84 setup returned failure (cause 0, msg "test shim: lifecycle entry not implemented"). Assertion block survives unchanged. Same HEAD in checkout: go test ./internal/artifact -run '^TestArtifactLifecycle' -v exit 0 (8 tests); go test -race ./internal/artifact exit 0 (1.036s); gofmt -l for both source files empty. Missing chronology remains explicitly unverified for expanded tests. Fixed point 95c0a73. D4 spec lines 165–168 prohibit generated-leaf takeover including simultaneous siblings; lifecycle.go:140–152 uses Stat then MkdirAll; current sequential collision test does not cover the simultaneous claim. Decision ledger: classify T1 design-bearing because D4 concerns concurrent ownership and cleanup; retain all existing assertions and add a real independent pre-fix RED simulating another run claiming the same leaf. This is inside T1/D4 with no acceptance changes or waived review. No scope, cap, or gate changes.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `2bf07957f8d5e1a0dd939382a42f1936b1d1b5df` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+?? internal/artifact/lifecycle.go
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+7b6a4e8f37bc415330e2735352e40debb2ee566b  "internal/artifact/lifecycle.go"
+a96f95aa98a82d55775a86af2e7452c8f0b85cfe  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Establish deterministic D4 RED with independent test agent.
+
+### T1 D4 behavioral RED confirmed / fix in flight
+
+- Gate: T1 D4 behavioral RED confirmed / fix in flight
+- Commands/results:
+Independent test agent appended TestArtifactLifecycle_GeneratedLeafClaimIsExclusive, no original assertion edits. At HEAD 95c0a73 `go test ./internal/artifact -run '^TestArtifactLifecycle_GeneratedLeafClaimIsExclusive$' -v` exit 1: setup claimed a leaf another run claimed in between; its sentinel was removed. gofmt clean. Decision ledger, fact map if needed (006 spec D4, lines 165–168, T1 checklist): keep the identical behavior assertions (returned directory is not the competing leaf; competing leaf sentinel still exists after cleanup) on the new exclusive leaf operation; only the deterministic injection point moves from MkdirAll to Mkdir if it must. No case or assertion value removed or weakened. Existing test fixtures can wire the new filesystem operation, with all original facts intact. Expose only the minimum needed entry/types inside internal/artifact for intended T2 reuse if verified under D8, without touching callers in T1. Register introduced anchor only if repository rules require this commit, not broader T14 docs. No planning retry or cap reset. All T1 axes remain required.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `8efe304ddc9ecd88e1df3e32be421528ad65b441` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+?? internal/artifact/lifecycle.go
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+7b6a4e8f37bc415330e2735352e40debb2ee566b  "internal/artifact/lifecycle.go"
+5e56c2c988b3197ad75534b57da9665edb09fb0c  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Fix T1 exclusive leaf claim and internal adoption surface.
+
+### T1 fix outcome / independent GREEN in flight
+
+- Gate: T1 fix outcome / independent GREEN in flight
+- Commands/results:
+Code agent reports T1 atomic Mkdir leaf, retry on existing leaf only, internal cross-package entry exposed, existing test assertions retained with fixture wiring only, required artifact anchor registered in TAGS.md. At 95c0a73, focused TestArtifactLifecycle run passes, race only ./internal/artifact passes (1.032s), golangci-lint run ./internal/artifact/... reports 0 issues, and gofmt -l internal/artifact/ empty. Independent verification before commit remains in flight. Planning cap retained at 3/3, task review rounds none.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `0d8f46876415f123c7bbcece787265b3cc9b0f58` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M TAGS.md
+ M docs/plans/054_agent_run_006_checkpoint.md
+?? internal/artifact/lifecycle.go
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+9a57cd9a3d96a6da482ecc0da97f8d85e984b040  "internal/artifact/lifecycle.go"
+683f994ad8486ab349a618cced27a865cb77fe4d  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Independently verify T1 GREEN and commit scope.
+
+### Independent T1 GREEN / commit in flight
+
+- Gate: Independent T1 GREEN / commit in flight
+- Commands/results:
+At 95c0a7393c33f507c19336fafa617abf55105365 independent focused D4 command exit 0, go test -race ./internal/artifact exit 0 (cached), gofmt -l internal/artifact/ empty, and golangci-lint run ./internal/artifact/... exit 0 (0 issues). Compared pre-fix D4 RED blob 5e56c2c9 and current; no assertion removed or weakened, only names/wiring. Existing failure fixture exercises parent creation, not the separate non-collision leaf error branch. Index empty; pending paths are T1 lifecycle source/test, TAGS registration, and this checkpoint. Commit these paths; then write ahead for clean restart sync and HEAD-matched whole-suite gate and reviews. No task checked.
+- HEAD commit SHA: `95c0a7393c33f507c19336fafa617abf55105365`
+- Relevant work: `uncommitted` — stash ref `4c0f4bd9be2862e26e65c99c07575005afd49e8d` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M TAGS.md
+ M docs/plans/054_agent_run_006_checkpoint.md
+?? internal/artifact/lifecycle.go
+?? internal/artifact/lifecycle_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+9a57cd9a3d96a6da482ecc0da97f8d85e984b040  "internal/artifact/lifecycle.go"
+683f994ad8486ab349a618cced27a865cb77fe4d  "internal/artifact/lifecycle_test.go"
+```
+
+- Next action: Commit T1 scope.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Implement T1
+- Next action: Commit T1 scope.
