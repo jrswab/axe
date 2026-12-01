@@ -86,7 +86,7 @@ Further rules 004 put in place:
   - The workdir step itself fails only on `~` expansion, with a path-free reason (`internal/resolve/resolve.go:16-38`, `internal/resolve/resolve.go:45-61`).
   - Config-dir errors are path-free.
   - Provider-construct errors are already path-free through `SafeMessage` (`internal/provider/open.go:140-146`).
-  - MCP texts carry the server name and URL from the agent TOML, not local paths.
+  - MCP texts carry the server name and URL from the agent TOML; underlying MCP error strings may contain local paths and sit outside D8.
 
 **Who sees the result.**
 - The parent LLM reads the tool result.
@@ -316,7 +316,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
   - The other P6 budget rows: `TestCallAgent_BudgetBeforeFirstCall` and sibling B of `TestRun_NestedBudgetSiblings`.
   - B1 items 2, 3, 4 and 8.
   - A new test shows that nonempty partial text — including whitespace-only text — is rendered verbatim, and that an empty partial text omits the `Partial result:` block.
-  - Through `runner.Run` with `--json`, a sub-agent the budget stops shows `tool_call_details[].is_error` true (and `messages[].tool_results[].is_error` true when prebuilt history is passed) for that call; assert this by decoding the exact emitted JSON, separately from the library outcome. Only the requested tool-result JSON values change. The top-level outcome still maps to the library `BudgetExceededError`, and the CLI exit code is unchanged: 4 only when the top-level budget is also spent, as today.
+  - Through `runner.Run` with `Options.JSON` and prebuilt `Options.Messages`, a sub-agent the budget stops emits both projections in one run: decode the exact emitted stdout and require the full expected ceiling line in `tool_call_details[]` with nonempty `output` and `is_error` true, and the same partial text and `is_error` true in `messages[].tool_results[]` where the fixture emits both (`pkg/runner/run.go:79-98`, `run.go:255-270`, `pkg/runner/result.go:107`, `pkg/runner/messages.go:33,58,70`). Assert this separately from the library outcome. Separate from nested-only runs, under the nested path the call failure produces no runner error and no CLI budget-exit path; a top-level budget spent yields the library `BudgetExceededError` (`pkg/runner/run.go:92-95`) and CLI exit 4 (`cmd/run.go:223-229`). Only the requested tool-result JSON values change.
 
 ### R5 — Deadline and cancel causes reach the text
 
@@ -328,7 +328,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
   - B1 item 1 (`TestRunNested_ContextEndCauses` text rows). Its `deadline passes during a tool` row shows the partial text.
   - B1 item 5 and the P6 item `TestCallAgent_RetryWithinDeadline`.
   - The approved parity cancellation row.
-  - A new test: a deadline that passes on the second turn yields `Partial result:` with the first response's text.
+  - A new test: a deadline that passes on the second turn, with the provider call of the second turn explicitly failing under the expired context (the turn loop's `endedCause` site), yields `Partial result:` with the first response's text.
   - These pass unchanged:
     - `TestCallAgent_DeadlineFromTopLevel`, `TestCallAgent_ZeroTimeoutUsesParentContext`, `TestExecuteCallAgent_Timeout` and `TestExecuteCallAgent_APIError`;
     - `TestCallAgent_ExplicitLargerTimeoutNeverLoosens`, `TestCallAgent_OwnTimeoutTightens`, `TestRun_PerCallOnlyAtDirectParent` and `TestCallAgent_RetriesWithinOwnTimeout`;
@@ -348,7 +348,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 - The detail may contain newlines unless an approved source requires physical-line escaping. One failure diagnostic per failed call; the partial text and any completion diagnostic are not printed.
 - A nil stderr prints nothing and never panics. Other `[sub-agent]` lines are unchanged.
 - **Acceptance.**
-  - The P6 rows of `TestCallAgent_BudgetBeforeFirstCall` and `TestCallAgent_VerboseFailureLineCount`: one line where there were two, with the new needle.
+  - The P6 rows of `TestCallAgent_BudgetBeforeFirstCall` and `TestCallAgent_VerboseFailureLineCount`: one matching failure diagnostic where there were two, with the new needle.
   - B1 item 3's verbose line.
   - A new table-driven test prints one failure diagnostic per failed call, including a bad-argument row and the empty-name row (`[sub-agent] "" failed (cause: config): "agent" argument is required`).
   - A multiline provider error detail produces exactly one failure diagnostic, preserves the detail's newlines, and preserves the prior `Calling` diagnostic when one was already emitted for the call. Not a physical-line count.
@@ -447,7 +447,7 @@ Each failure gets the cause below, chosen as D9 describes. Its detail is today's
 | Partial text with newlines or leading spaces | Kept verbatim after `Partial result:\n`. |
 | Final reply overshoots the budget | `ok`, text unchanged (D7). |
 | Budget spent before the first call | The `ceiling` line, no partial text, 0 requests. |
-| Deadline passes during MCP connect or list | `ceiling`, today's detail, no partial text. |
+| Deadline passes during MCP connect or list | `ceiling`, today's detail, no partial text. Specifically: a runtime connect/list failure occurring under an already-ended context after the deadline passes, classified by the existing `endedCause` site (`internal/agentrun/nested.go:305-308`, `internal/agentrun/loop.go:155-171`); a successful setup or a config/setup-classification error does not become `ceiling`. |
 | Deadline passes during load or provider construction | Unchanged causes: setup failures keep their causes; no blanket reclassification. |
 | A runtime failure at an `endedCause` site (the provider call in the turn loop, or the nested MCP connect/list step) occurs after a passed deadline, e.g. a deadline passed while a tool ran and the next provider call fails under the elapsed context | `ceiling`, today's detail, the last response as partial text (D4). |
 | Parent cancelled while siblings run in parallel | Each sibling whose provider-call or MCP connect/list runtime failure occurs at an ended context reports `ceiling` if the deadline passed, `cancelled` otherwise. Siblings that finished keep their result. |

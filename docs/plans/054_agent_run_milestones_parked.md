@@ -115,8 +115,19 @@ Factory run on branch `20261126-arch-improve`, started 2026-11-29. Each item nee
 
 ## P9 — 005 and 006: Factory preflight lint prerequisite failed (failed gate)
 
-- **Milestones:** 005 and 006 remain unchecked. 005 separately remains parked at P8; 006 needs only completed 003 and does not depend on 005.
+- **Milestones (superseding status):** 005 is parked by P10 (planning-cap parking) — P8 is resolved (all eight P8 rewrites approved by Jaron) and the interactive 005 preflight passed, but 005's spec reached the planning review cap (round 3 CHANGES REQUESTED, post-cap explore check failed) and is parked at `docs/plans/054_agent_run_milestones_parked.md` P10; 005 remains unchecked and 006 remains parked pending P9 in the overnight environment; 006 needs only completed 003 and does not depend on 005. The historical P9 result below (failed gate) is unchanged.
 - **Kind:** failed gate.
 - **Evidence.** At startup HEAD `40cc009d8cb07393a6ee937e490136ecbb00447b`, the allowlisted Factory `factory-preflight --fix` and `factory-preflight` each exited 1 with `lint: golangci-lint not found`. Shared milestone verification requires lint (`docs/plans/054_agent_run_milestones.md:384`).
 - **Recommendation.** The Factory script environment needs to resolve the declared `golangci-lint` binary, and preflight must pass before resuming 006. A subagent's cache binary on another PATH is not a Factory pass.
 - **What the run did instead.** Parked 006 without implementation or completion checks and did not reopen P8.
+
+## P10 — 005: Planning review cap — parked (cap)
+
+- **Milestone:** 005 (parked; spec re-grounded on 004's code at `docs/plans/054_agent_run_005_spec.md`, no code). P6 and P8 rewrites are approved. 005 remains unchecked; 006 is unaffected and remains parked pending P9.
+- **Kind:** cap (planning review cap reached; the record says stop reviewing and park when the post-cap check fails).
+- **Cap state.** Round 3 returned complete CHANGES REQUESTED. Per the Factory skill, round 3 is the stop point: no fourth review and no cap reset. The single post-cap explore was run to check the fixes and failed.
+- **Evidence.**
+  - `docs/plans/054_agent_run_005_spec.md:319` (R4 acceptance) does not require both the complete ceiling line plus the exact partial text in each of `tool_call_details[].output` and `messages[].tool_results[].content` (both with `is_error` true).
+  - `docs/plans/054_agent_run_005_spec.md:319` — spec-lint exited 1: ambiguous file citation `run.go:255-270` (should be `pkg/runner/run.go:255-270`).
+- **Recommendation.** On a later resume, correct both issues in R4: (1) require the full expected ceiling line plus the exact partial text in each of `tool_call_details[].output` and `messages[].tool_results[].content` (both with `is_error` true); (2) fix the ambiguous citation `run.go:255-270` → `pkg/runner/run.go:255-270`. Then rerun spec-lint and require exit 0 before planning review resumes. Do not run a fourth review or reset the cap; the recorded cap state stands.
+- **What the run did instead.** Recorded this parking, corrected the P9 superseding-status line (P9's historical failed-gate evidence unchanged), and left the 005 checkpoint and spec edits intact. No fourth review, no cap reset.

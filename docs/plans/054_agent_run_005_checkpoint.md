@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `spec`
-- Current task: 005 spec planning review fixes
+- Current phase: `blocked`
+- Current task: 005 planning-cap stop at P10
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
-- Last completed phase/task/gate and timestamp: 005 spec planning review round 2, 2026-12-01T15:16:37.345628+00:00
+- Next safe action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
+- Last completed phase/task/gate and timestamp: 005 post-cap fix check and parking, 2026-12-01T15:25:28.399755+00:00
 
 ## Gate evidence
 
@@ -194,8 +194,52 @@ Planning review at b42ee1321005117b1b28398439d594ea0e6d4051 returned CHANGES REQ
 
 - Next action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
 
+### 005 spec planning review round 3
+
+- Gate: 005 spec planning review round 3
+- Commands/results:
+Complete CHANGES REQUESTED at ab18f00c4496f037f8b9a82e5a6791cfeb9716ae. F1: require an actual runtime failure under the expired context at an existing provider or MCP endedCause site. F5: assert exact result text and error flag in both emitted JSON projections and test nested-only and top-level library/CLI outcomes separately. Nits: qualify MCP baseline path wording, count failure diagnostics rather than physical lines, and supersede stale P8 status summaries. P8 is resolved (c6ea16f); 005 interactive preflight passed and P9 remains open for overnight. 006 is out of scope. Planning: shared failing rounds 3; unresolved findings F1, F5 and listed nits; post-cap fixes/check pending. No fourth planning review. Apply the named fixes, require spec-lint exit 0, and verify every fix in one read-only explore. Park if any fix cannot be verified.
+- HEAD commit SHA: `ab18f00c4496f037f8b9a82e5a6791cfeb9716ae`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Apply the round 3 draft fixes only, then run spec-lint and one read-only post-cap check.
+
+### 005 post-cap fix check and parking
+
+- Gate: 005 post-cap fix check and parking
+- Commands/results:
+The single required read-only post-cap check returned FAIL. It verified the deadline examples and the scoped privacy, logging, and status corrections. It could not verify F5: R4 still does not require the complete ceiling line and exact partial text in each emitted JSON projection with is_error true. spec-lint exited 1 at docs/plans/054_agent_run_005_spec.md:319: ambiguous file citation run.go:255-270. Record both in parking item P10. P8 was resolved by Jaron's approval, recorded at c6ea16f. Interactive preflight passed. Overnight P9 was not revalidated and 006 remains parked. This current status supersedes earlier unresolved P8 summaries without altering historical evidence. Planning: shared failing rounds 3; unresolved findings F5 and the R4 citation; post-cap fixes/check failed; no fourth review or cap reset.
+- HEAD commit SHA: `ab18f00c4496f037f8b9a82e5a6791cfeb9716ae`
+- Relevant work: `uncommitted` — stash ref `fdd4c5343470e4bc7c765b1c7546c99af849ca30` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_005_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Correct the remaining four draft findings and record the verified interactive preflight scope in the spec. Run spec lint and planning review round 3.
+- Next action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
