@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Dispatch independent planning review round 2 on the committed 006 spec.
-- Last completed phase/task/gate and timestamp: 006 spec fixes and round 2 intent, 2026-12-01T22:04:07.527182+00:00
+- Next safe action: Dispatch independent spec review round 3 on the committed 006 spec.
+- Last completed phase/task/gate and timestamp: 006 spec fixes and round 3 intent, 2026-12-01T22:10:28.568942+00:00
 
 ## Gate evidence
 
@@ -242,8 +242,51 @@ Round 1 corrections F1–F8 and N1 applied; independent check identified ambiguo
 
 - Next action: Dispatch independent planning review round 2 on the committed 006 spec.
 
+### 006 spec planning round 2 outcome and fix intent
+
+- Gate: 006 spec planning round 2 outcome and fix intent
+- Commands/results:
+Complete CHANGES REQUESTED at 4dda6fc; shared failing rounds 2 of 3. Findings: scope/R7 needs outcome exceptions for routing/setup/env while preserving templates; D7 and R6 must distinguish save attempt from append and assert actual CauseOK; both library cases must observe writes and check Result and stdout independently; origin binding must apply per request including SSE endpoint and redirects; split cleanup success cases and removal failure; preserve top-level stderr default vs direct nested nil; serialize before either quiet warning slice; paired Plan/live count warning fixture. No requests to broaden Q2: enforce its configured-recipient boundary per outgoing request, keep unrelated headers and redirect behavior. In flight: correct these exact findings only, independently inspect the edits, run spec-lint, then round 3. No acceptance or assertion weakened.
+- HEAD commit SHA: `4dda6fcf60f63daa2df24581e2e3601cd2d2aae7`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Apply and inspect round 2 spec corrections.
+
+### 006 spec fixes and round 3 intent
+
+- Gate: 006 spec fixes and round 3 intent
+- Commands/results:
+Round 2 F1–F8 corrections applied and independently inspected. git diff --check and cached diff check exit 0; no unrelated staged paths. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_006_spec.md exit 0, 187 citations and 0 findings. In flight: commit the exact spec/checkpoint, then round 3 independent spec planning review. Shared failing rounds remain 2 of 3.
+- HEAD commit SHA: `4dda6fcf60f63daa2df24581e2e3601cd2d2aae7`
+- Relevant work: `uncommitted` — stash ref `9607a64e39ecbed5f5a287893609c984a827f166` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_006_checkpoint.md
+ M docs/plans/054_agent_run_006_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Dispatch independent spec review round 3 on the committed 006 spec.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Dispatch independent planning review round 2 on the committed 006 spec.
+- Next action: Dispatch independent spec review round 3 on the committed 006 spec.

@@ -24,7 +24,7 @@ This spec covers milestone 006 of [the milestone record](054_agent_run_milestone
 
 **Human checkpoint (settled).** If any other assertion that pins current behaviour would have to change, Factory stops the milestone and reports it instead of rewriting (`054_agent_run_milestones.md:338`). R9 classifies every affected assertion. None falls outside the approved rows and P7.
 
-**What 006 changes.** Where a run's artifact directory comes from, who tracks its files, when a generated directory is removed, how the directory reaches MCP servers, and when memory warns and saves. It does not change the `call_agent` result text for any existing failure, exit codes, the `pkg/runner` API, TOML keys or `--json` field names.
+**What 006 changes.** Where a run's artifact directory comes from, who tracks its files, when a generated directory is removed, how the directory reaches MCP servers, and when memory warns and saves. Formatters, templates and exact unaffected `call_agent` outcomes are unchanged; the only result-text effects are those of R2/R3/R4 routing, the new D3 setup outcomes and the removed process-wide variable. 005 is not included. Exit codes, the `pkg/runner` API, TOML keys and `--json` field names are unchanged.
 
 **Out of scope.** Preserve today's behaviour at these boundaries:
 
@@ -141,7 +141,7 @@ These settle what the record leaves open.
   - The one MCP channel that reads `AXE_ARTIFACT_DIR` today is `${…}` header expansion. 006 keeps that channel working per run: when a run has an artifact directory, `${AXE_ARTIFACT_DIR}` in a header of an MCP server *that run* connects expands to *that run's* directory. Otherwise it falls back to the process environment as today, and unset or empty is still a `ConfigError`.
   - No run reads or writes the process environment variable for its own directory any more.
   - Other `$VAR` expansion (`resolve.ExpandPath` for workdir, files, skill, `memory.path` and `artifacts.dir`) reads only the process environment. It no longer sees a directory axe set.
-  - Exact Q2 scope: the substituted header value is delivered only to the configured HTTP origin of the MCP server that run connects, at any depth. The header value is never sent to any other origin or redirect target; the general MCP redirect/credential policy is unchanged. No stdio changes.
+  - Exact Q2 scope: the substituted header value is delivered only to the configured HTTP origin of the MCP server that run connects, at any depth. Per outgoing request, the substituted header is retained on same-origin requests to the configured HTTP origin of the MCP server that run connects, and omitted on every other origin (including redirect targets); the general MCP redirect/credential policy is unchanged. No stdio changes.
   - If a stdio transport is added later, it must pass the run's directory in the child's environment (recorded in the CHANGELOG entry and the anchor context).
   - **Why.** Q2 approves the closest reading of the record's "each run passes its directory directly into the environment of the MCP servers it starts": the substitution is per-run HTTP header expansion, with no stdio support and the process and shell environments unchanged. It keeps today's top-level header behaviour (a documented-bug-fix-only policy, `COMPATIBILITY.md:27-29`) and changes no existing assertion. The record's premise is recorded as a finding here, not a blocker: no test pins header expansion of this variable, and dropping the header overlay instead would only shrink R4.
 - **D2 — Sub-agent resolution details.**
@@ -176,7 +176,7 @@ These settle what the record leaves open.
   - `Warning: failed to save memory for %q: %v`.
 
   The top-level live count failure changes from the load wording to the count wording (stderr only; no test pins it); `Plan` keeps today's load wording. Each nested warning keeps its exact text, so the verbose-on rows of `TestCallAgent_MemoryWarnings` are unchanged. The verbose `Memory:` summary line stays top-level only.
-- **D7 — `ok` means the `Outcome` cause.** Memory is saved exactly when the run's `Outcome` cause is `ok`, as each depth computes it today. 006 does not reclassify causes. A nested final reply that overshoots the budget stays `ok` and saves; the top level's own overshoot stays `ceiling` and does not.
+- **D7 — `ok` means the `Outcome` cause.** A save attempt is made exactly once iff memory is enabled and the run's `Outcome` cause is `ok`, as each depth computes it today (one append iff the path resolves, tested against the actual `ok` cause and the exact path/append failure warnings). 006 does not reclassify causes. A nested final reply that overshoots the budget stays `ok` and saves; the top level's own overshoot stays `ceiling` and does not.
 - **D8 — Package boundaries.**
   - `internal/artifact` owns the whole lifecycle in one entry used by both depths: resolve, create, remove or keep, and track. It reports failures as typed kinds, which `agentrun` maps to causes and messages. The tracker type stays.
   - `internal/memory` gains a session type used by both depths for load, the over-limit warning and save-on-`ok`. It takes the warning prefix and writer explicitly. The free functions stay for `axe gc`.
@@ -224,7 +224,7 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
   - Table-driven `internal/artifact` tests cover each resolution step.
   - The explicit flag value and the omitted flag are tested separately: explicit wins over `artifacts.dir`, and omitted falls through to it.
   - They also cover a relative and an absolute path against a workdir, `~` expansion, generated-directory creation and removal, keep, two generated directories never colliding (D4), and each failure kind.
-  - `TestRun_ArtifactLifecycle` (`internal/agentrun/artifacts_test.go:17`), `TestRun_ArtifactDirWorkdirResolution` (`cmd/run_test.go:2940`), `TestRun_ArtifactEnvVar` (`cmd/run_test.go:2859`), `TestRun_ArtifactsJSON` (`cmd/run_test.go:3102`), the `TestIntegration_Artifacts_*` and `TestIntegration_DefaultArtifactWrite*` tests (`cmd/run_integration_test.go:2194-2450`), `TestOutcomeMapping_ArtifactsNilVersusEmpty` (`pkg/runner/outcome_mapping_test.go:361`) and the `Plan` no-directory check (`internal/agentrun/plan_test.go:236-242`) and the dry-run memory warnings pass unchanged, with the count-failure line in its today-format load wording.
+  - `TestRun_ArtifactLifecycle` (`internal/agentrun/artifacts_test.go:17`), `TestRun_ArtifactDirWorkdirResolution` (`cmd/run_test.go:2940`), `TestRun_ArtifactEnvVar` (`cmd/run_test.go:2859`), `TestRun_ArtifactsJSON` (`cmd/run_test.go:3102`), the `TestIntegration_Artifacts_*` and `TestIntegration_DefaultArtifactWrite*` tests (`cmd/run_integration_test.go:2194-2450`), `TestOutcomeMapping_ArtifactsNilVersusEmpty` (`pkg/runner/outcome_mapping_test.go:361`), the `Plan` no-directory check (`internal/agentrun/plan_test.go:236-242`), and paired Plan/live count-failure observations: Plan in today's load wording (no directory created), live in the D6 count wording.
 
 ### R2 — Sub-agents follow their own `[artifacts]` settings and tracker
 
@@ -237,8 +237,8 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
   - A child without `[artifacts]` under a parent with a directory gets the not-configured result.
   - A grandchild with its own settings gets its own directory. The record's "no artifact directory two levels down" no longer holds.
   - `default_write`: a child with `default_write = true` and its own directory writes there without an `artifact` argument. A child with `default_write` omitted, under a parent with `default_write = true`, writes to its own workdir.
-  - Through `runner.Run`, a parent and a sub-agent that both wrote a file yield a `Result.Artifacts` naming only the parent's file, exactly.
-  - Through `runner.Run` with `Options.JSON`, the decoded `artifacts` list names only the parent's file when both wrote, and is absent when the parent wrote none (nested-only write).
+  - Through `runner.Run`, with observable writes by a parent and a sub-agent, the returned `Result.Artifacts` names only the parent's file, exactly.
+  - The same observable writes through `runner.Run` with `Options.JSON`, checked separately from the returned value: the decoded stdout `artifacts` list names only the parent's file when both wrote, and is absent when the parent wrote none (nested-only write); in that nested-only case, when parent tracking is active, the returned `Result.Artifacts` is asserted non-nil and empty.
   - Separate CLI smoke: a `--json` run whose parent wrote nothing and whose sub-agent wrote a file shows no `artifacts` key in the decoded stdout.
   - Each D3 failure kind gives its exact detail, with no path in the text.
   - The P7 rewrites of `TestRun_NestedArtifactRouting` (R9).
@@ -249,7 +249,7 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
 - `Spec.KeepArtifacts` and `--keep-artifacts` keep only the top level's generated directory and print one `artifacts preserved: <dir>` line, for that directory only.
 - **Acceptance.**
   - A child with `enabled = true` and no `dir` writes an artifact, and its directory existed during its run; a tool fake or MCP fake observes it. No run directory remains under `<XDG cache>/axe/artifacts/` after the call.
-  - The same holds for a child that ends in `ceiling`, one that ends `cancelled` and one whose setup fails after the directory exists (runtime and pre-tool setup, via a narrow seam, such as a missing skill): a tool fake or MCP fake observes the leaf directory during the run, the directory is gone immediately after `CallAgent` returns, a remove-error warning prints on stderr, and the result text is unchanged.
+  - Separate cases — success, `ceiling`, `cancelled`, loop runtime failure and pre-tool setup failure (via a narrow seam, such as a missing skill) — each observe the exact generated leaf directory after creation through a case-specific fixture and the lifecycle seam, and the directory is gone immediately after `CallAgent` returns. A separately injected remove-error prints the exact `[sub-agent] Warning: failed to clean up artifact directory %q: %v` line without `--verbose`, leaves the result text unchanged and makes no absence promise.
   - With `KeepArtifacts`, the top level's generated directory remains, the child's is gone, and stderr has exactly one `artifacts preserved:` line naming the top level's directory.
   - Explicit `KeepArtifacts` true and omitted are tested separately.
   - Two parallel siblings of the same agent with `enabled = true` get distinct directories, and both are removed.
@@ -268,14 +268,14 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
     - a top-level run with a directory sends its own path;
     - a sub-agent with its own directory sends its own path, not the parent's;
     - a sub-agent with no directory and the variable unset fails MCP setup with today's unset-variable config failure.
-  - The substituted header value is sent only to the configured HTTP origin; an MCP test server whose response redirects to a loopback target receives no substituted header (defensive regression).
+  - The substituted header value is sent only to the configured HTTP origin, per outgoing request: defensive loopback checks cover a same-origin request retaining the header, a reached cross-origin target receiving no substituted header, unrelated headers being preserved, and both a redirect response and the SSE session endpoint.
   - A `run_command` call that prints its environment shows no `AXE_ARTIFACT_DIR`, as today.
   - The P7 rewrite of `TestRun_NestedLeavesArtifactEnv` and the approved cmd rows (R9).
 
 ### R5 — One memory session; warnings at every depth
 
 - The `internal/memory` session type (D8) loads `last_n` entries into the system prompt and counts entries. It prints the D6 warnings, and saves on `ok`. Both depths use it.
-- A Nested Run prints its memory warnings, prefixed `[sub-agent] `, on the top-level run's single serialized stderr (the same writer the cleanup warning uses) without `--verbose`. The top-level run owns one serialized stderr for itself and all its descendants, so overlapping sibling runs never interleave a line in it. A nil stderr prints nothing, as today.
+- A Nested Run prints its memory warnings, prefixed `[sub-agent] `, on the top-level run's single serialized stderr (the same writer the cleanup warning uses) without `--verbose`. The top-level run owns one serialized stderr for itself and all its descendants, so overlapping sibling runs never interleave a line in it. Top-level nil stderr defaults to `os.Stderr` before the wrapper. A direct `CallAgent` with nil `Parent.Stderr` prints nothing. An ordinary capture buffer overlapping both prints both lines.
 - Load order, the `## Memory` block, `last_n` and `max_entries` semantics, file paths and entry formats are unchanged (`internal/memory/memory.go:22-250`).
 - **Acceptance.**
   - Table-driven `internal/memory` session tests cover load (absent file, `last_n` 0 and N), each warning (path, load and count failure, `max_entries` reached and not reached), save success and save failure. Each runs with and without a prefix.
@@ -287,7 +287,7 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
 
 ### R6 — Memory is saved only on `ok`, at every depth
 
-- A run makes exactly one append attempt iff memory is enabled and its `Outcome` cause is `ok` (D7). On success it adds exactly one new entry; on a save error it warns `Warning: failed to save memory for %q: %v` and leaves the run `ok`. No append attempt is made when memory is disabled or the cause is `ceiling`, `config`, `runtime` or `cancelled`. Partial text is never saved.
+- A run makes one save attempt iff memory is enabled and its `Outcome` cause is `ok` (tested against the actual `ok` cause), and exactly one append happens iff the resolved path resolves. On success it adds exactly one new entry; on a path-resolution failure it warns the exact load warning, and on an append failure it warns `Warning: failed to save memory for %q: %v` and leaves the run `ok`. No append attempt is made when memory is disabled or the cause is `ceiling`, `config`, `runtime` or `cancelled`. Partial text is never saved. The disabled case test is retained.
 - Formats are unchanged: the nested task is `Task: …` with `\n\nContext:\n…` when given, and the top-level task is its user message or first pre-built user message (`internal/agentrun/run.go:348-365`).
 - **Acceptance.**
   - A nested run stopped by the budget before tools, and one stopped before a later turn, write no entry.
@@ -298,9 +298,9 @@ Each requirement is test-first (tdd skill), through `agentrun` with scripted fak
 
 ### R7 — Nothing else changes
 
-- Every existing `call_agent` result text — with the same formatter — and verbose failure line is byte-identical for every case 006 does not change, and unaffected cases keep their `IsError` value; only the R4 setup outcomes may change. The only additions are the D3 texts and the D5 and D6 warnings.
+- Every existing `call_agent` result text — with the same formatter — and verbose failure line is byte-identical for every case 006 does not change, and unaffected cases keep their `IsError` value; only the R2/R3/R4 routing/new setup/removed-env outcomes may change (formatters, templates and exact unaffected outcomes unchanged; 005 is not included). The only additions are the D3 texts and the D5 and D6 warnings.
 - Exit codes, `runner.Run` errors, `Result` fields and `--json` field names are unchanged. `make apidiff` reports no change, and a separate full exported-API comparison against the pinned pre-006 baseline `e692bfbf38189da079f9f94af78bc99cece05fdb` (no `pkg/runner` changes since) reports no change.
-- `Plan` creates no directory and prints today's memory warnings, including the count-failure warning in its today-format load wording (not the D6 count wording); dry-run memory text never changes.
+- `Plan` creates no directory and prints today's memory warnings, including the count-failure warning in its today-format load wording (not the D6 count wording); the live count-failure line uses the D6 count wording; dry-run memory text never changes.
 - Nested runs still never stream and still print no top-level diagnostics (`TestRun_NestedPrintsNoTopLevelDiagnostics`, `internal/agentrun/nested_run_test.go:209`).
 
 ### R8 — Docs, CHANGELOG and anchors
@@ -385,13 +385,13 @@ Each slice is test-first (tdd skill).
 2. **S2 — No process-wide variable; per-run MCP headers (R4).** Needs S1.
    - Enabling work: header expansion accepts a run-supplied value for `AXE_ARTIFACT_DIR`. Without it, removing the setenv would break today's top-level header behaviour.
    - Applies approved rows 1–2 and ledger row 3.
-3. **S3 — Nested artifacts (R2, R3).** Needs S1. Own settings, tracker and `default_write`, the D3 step, and removal. Applies ledger rows 4–7.
+3. **S3 — Nested artifacts (R2, R3).** Needs S2 and S1. Own settings, tracker and `default_write`, the D3 step, removal, and ownership of the serialization and the nested wire tests. Applies ledger rows 4–7.
 4. **S4 — Memory session in `internal/memory` (R5).** Enabling work for S5: one session both depths call. The top level adopts it, including the D6 count wording.
-5. **S5 — Nested memory (R5, R6).** Needs S4. Warnings without verbose and save only on `ok`. Applies ledger rows 8–9.
+5. **S5 — Nested memory (R5, R6).** Needs S3 and S4. Warnings without verbose and save only on `ok`. Applies ledger rows 8–9.
 6. **S6 — Docs, CHANGELOG, anchors, ledger (R8, R9).** Last.
 
 **Ordering.** Slices run one at a time.
 - S1 and S4 both edit `prepare`, so they run one after another, in either order.
-- S2 and S3 both edit `prepare` and the Nested Run setup, so they run in order with S2 first and S3 after it. S3 owns the nested wire acceptance (the sub-agent's directory reaching its MCP header). Ledger row 3 belongs to S2 and row 4 to S3, though both are in `TestRun_NestedLeavesArtifactEnv`.
-- S5 edits the same Nested Run setup as S3, so it runs after S3 or before it, not concurrently.
+- S2 and S3 both edit `prepare` and the Nested Run setup, so they run in order with S2 first and S3 after it. S3 owns the serialization and the nested wire tests (the sub-agent's directory reaching its MCP header). Ledger row 3 belongs to S2 and row 4 to S3, though both are in `TestRun_NestedLeavesArtifactEnv`.
+- S5 edits the same Nested Run setup as S3, so it runs after S3, not concurrently.
 - S6's docs can be drafted once D1–D7 are settled, and land last.
