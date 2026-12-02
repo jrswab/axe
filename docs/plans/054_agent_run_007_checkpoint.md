@@ -19,12 +19,12 @@
 
 - Lane: `full` — serializes shared stderr writes across overlapping parallel sibling runs (concurrency, external diagnostics on a caller-owned writer); fast-lane conditions fail.
 - Current phase: `spec`
-- Current task: none
+- Current task: 007 planning review fixes
 - Task states — checklist checkboxes render from this list:
-- none
+none
 - Milestone checkbox: `unchecked`
-- Last completed phase/task/gate and timestamp: spec drafted 2026-12-02; no gate passed yet
-- Next safe action: run spec-lint on the new spec and record the result; then planning review
+- Next safe action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
+- Last completed phase/task/gate and timestamp: 007 specification planning review round 1, 2026-12-02T19:44:55.051349+00:00
 
 ## Gate evidence
 
@@ -73,8 +73,29 @@ The two new `docs/plans/054_agent_run_007_*.md` files are ignored by `.gitignore
 ```text
 ```
 
+### 007 specification planning review round 1
+
+- Gate: 007 specification planning review round 1
+- Commands/results:
+Complete CHANGES REQUESTED at 03d916265e633bf733a66efc9bdad5a450a47d87. F1: specify a usable sibling rendezvous before rejection writes and require race evidence at the unwrapped buffer. F2: pin exact quoted, newline-terminated records and account separately for top-level output. F3: use live prepare cleanup only. F4: preserve each emitter's order, not sibling order. Nit: distinguish make apidiff from checking exported declarations. Planning: shared failing rounds 1; unresolved findings F1–F4 and API gate nit; post-cap fixes/check not applicable.
+- HEAD commit SHA: `03d916265e633bf733a66efc9bdad5a450a47d87`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: spec-lint the new spec, then planning review.
+- Next action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
