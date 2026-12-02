@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — serializes shared stderr writes across overlapping parallel sibling runs (concurrency, external diagnostics on a caller-owned writer); fast-lane conditions fail.
-- Current phase: `spec`
+- Current phase: `blocked`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Complete independent spec planning review round 3.
-- Last completed phase/task/gate and timestamp: spec planning review round 3 in flight, 2026-12-02T19:57:16.738994+00:00
+- Next safe action: Keep 007 parked under P13 until the acceptance proof path is decided.
+- Last completed phase/task/gate and timestamp: parked under P13 after three failing planning rounds, 2026-12-02T20:03:43.197367+00:00
 
 ## Gate evidence
 
@@ -160,8 +160,101 @@ Scoped docs commit 626f84762a502797527d9b8752db1f844f4cfe0e left no changes. fac
 
 - Next action: Complete independent spec planning review round 3.
 
+### spec planning round 3 failed; cap handling in flight
+
+- Gate: spec planning round 3 failed; cap handling in flight
+- Commands/results:
+Spec planning round 3 returned complete CHANGES REQUESTED on 3e94c75d99048968cb24de97d6707d0973f4b9f1. Cap-state: 3 of 3 failing planning rounds, shared across spec/checklist; no further planning review. Round 3: (F1) spec:15,70, milestone:509 and P12:182 substitute provider-call failures for early rejections (nested.go:61–84 vs :104–105) without a recorded acceptance decision; the approval at milestone:511 does not resolve this substitution. Record the missing early-path rendezvous and park the proposed substitute for a decision. (F2) spec:80–81 has no independent abort for missed arrivals; fake Send ignores context and dispatch waits for results. Define abort for every fake wait, early Run return, and coordinator join, with a focused process timeout. (F3) spec:13,69 and milestone:509/P12:182 conflate RED race evidence with GREEN complete byte comparison; separate both gates. Ordering and API findings are resolved. No checklist, code, or tests have been started. In-flight bounded documentation fixes: record the unresolved proof decision, keep it out of operative acceptance, split RED and GREEN, and define a bounded teardown for the proposed test only. Then run spec-lint and one read-only cap verification; no fourth review. No push and no changes to parked scopes 005/006.
+- HEAD commit SHA: `3e94c75d99048968cb24de97d6707d0973f4b9f1`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Record the unresolved proof-path decision and apply the fact-preserving documentation fixes from round 3.
+
+### single post-cap factual verification in flight
+
+- Gate: single post-cap factual verification in flight
+- Commands/results:
+Documentation fixes applied to the 007 spec, 007 milestone entry, and P12/P13 parking record. git diff --check exit 0; index empty, only these three files and the checkpoint modified. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_007_spec.md exit 0: 43 citations, 0 findings. Decision ledger: the provider-failure fixture is a proposed acceptance substitute only. The last recorded early-rejection path stays operative; no assertion, acceptance, or production change. RED failure-write stacks and GREEN exact bytes are separate gates. Cap remains 3 of 3. One read-only explore will verify the three fixes against code and the spec; this is not a fourth planning review. P13 records the unresolved decision; do not start a checklist or Go work.
+- HEAD commit SHA: `3e94c75d99048968cb24de97d6707d0973f4b9f1`
+- Relevant work: `uncommitted` — stash ref `40dea12b0eca2fb85aabf63ef5dc3b21c5424532` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Verify the three post-cap documentation fixes and parking entry against the cited code and prior acceptance.
+
+### post-cap verification outcome and citation correction intent
+
+- Gate: post-cap verification outcome and citation correction intent
+- Commands/results:
+One read-only explore verified the substance of F1 (operative early-rejection branch restored; substitute proposed only; P12 and 006 unchanged), F2 (independent abort, coordinator join, and focused process timeout for proposed fixture) and F3 (distinct RED and GREEN gates). It identified two citation defects: spec:15 pointed to the old spec, and P13:188 attributed an inexact combined quote to 2f0a70b. Actual source at 2f0a70b is milestone:509 and P12:182. Decision ledger, citation-only procedure exception in flight: use these two verified sources and quote only their matching literal words. This local reversible two-document citation repair stays within 007/P13, does not change acceptance or assertions, bypasses no gate or independent review, and leaves the shared cap at 3/3. Verify the literals mechanically and rerun spec-lint. No further independent planning review. The P13 decision remains unresolved and 007 will stay unchecked.
+- HEAD commit SHA: `3e94c75d99048968cb24de97d6707d0973f4b9f1`
+- Relevant work: `uncommitted` — stash ref `e6c8289abe61e688c770b4f11961e50e046cf77f` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Correct the two historical source references, verify the exact cited words, and park 007 under P13.
+
+### parked under P13 after three failing planning rounds
+
+- Gate: parked under P13 after three failing planning rounds
+- Commands/results:
+Terminal for this 007-only handoff: parked, unchecked, full lane. Shared planning cap: 3/3 failed; no checklist and no fourth review. Post-cap read-only check verified F1–F3 and the unchanged 005/006 constraints. Citation-only correction verified by git grep -n -F at 2f0a70b (milestone:509 and parked:182), with no false exact quote remaining. git diff --check exit 0 and index empty. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_007_spec.md exit 0 (45 citations, 0 findings). docs-lint --since 95871e2f7ed1fc8c6f57a890fa896e9b9ccd5bbd exit 0, docs-lint 1, 86 Markdown files, 0 findings. P13: no usable pre-write sibling rendezvous found for the required existing 005 verbose-rejection path; accept the same-formatter provider-call-failure fixture only by explicit acceptance decision. Recommendation: keep the existing acceptance operative until decided. No Go test was run, no RED or GREEN, no completion gate, no implementation, no change to existing assertions, and 005/006 stay independently parked. The scoped park commit and local end sync are in flight. No push or remote update is authorized by this handoff.
+- HEAD commit SHA: `3e94c75d99048968cb24de97d6707d0973f4b9f1`
+- Relevant work: `uncommitted` — stash ref `4f212fe7bf43b7730faebd53495f80ab90f13cee` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep 007 parked under P13 until the acceptance proof path is decided.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Complete independent spec planning review round 3.
+- Next action: Keep 007 parked under P13 until the acceptance proof path is decided.
