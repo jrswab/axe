@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes artifact and memory behaviour at every depth, removes the process-wide AXE_ARTIFACT_DIR setenv, adds internal/artifact lifecycle and internal/memory session types (concurrency, external behaviour); fast-lane conditions fail.
 - Current phase: `blocked`
-- Current task: T1
+- Current task: T1 restart and independent T10 eligibility
 - Task states — checklist checkboxes render from this list:
 - T1: `unchecked`
 - T2: `unchecked`
@@ -37,8 +37,8 @@
 - T14: `unchecked`
 - T15: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
-- Last completed phase/task/gate and timestamp: P11 record verified / run-end sync and push in flight, 2026-12-01T22:38:00.442108+00:00
+- Next safe action: Resume independent S4 test-first work when the test and review agents are available. Keep cleanup parked until ownership and T1 evidence are resolved.
+- Last completed phase/task/gate and timestamp: 006 restart and independent gate availability, 2026-12-02T22:03:08.585371+00:00
 
 ## Gate evidence
 
@@ -677,8 +677,29 @@ P11 added to docs/plans/054_agent_run_milestones_parked.md; prior entries and ch
 
 - Next action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
 
+### 006 restart and independent gate availability
+
+- Gate: 006 restart and independent gate availability
+- Commands/results:
+003 prerequisite remains checked. Retain d25d67e, not adopted. Restart inspection confirmed that P11 cleanup ownership is not decided by 006 spec D4/D8 and that retained T1 evidence does not establish RED chronology for its expanded assertions; initial and D4 REDs do not cover those assertions. Do not claim a retrospective RED or broaden the cleanup boundary. The S4 ordering note permits an independent T10 memory-session test without touching cleanup or MCP, but T10 needs a new test and review. Current dispatches report Unknown agent: test and Unknown agent: review, Available agents: code. No test-first or independent review substitution was made. Planning cap 3/3 and task-review failures remain unchanged.
+- HEAD commit SHA: `cb36390f48e46069bcc60d4d16767a5bb3f46b7b`
+- Relevant work: `committed` — stash ref `96fe6fd7e7f3c6235e421ade707e202d0c253ca3` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Resume independent S4 test-first work when the test and review agents are available. Keep cleanup parked until ownership and T1 evidence are resolved.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Commit P11 and checkpoint, sync clean, and push to open draft PR #114.
+- Next action: Resume independent S4 test-first work when the test and review agents are available. Keep cleanup parked until ownership and T1 evidence are resolved.

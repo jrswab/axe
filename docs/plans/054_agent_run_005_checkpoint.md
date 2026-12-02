@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
 - Current phase: `blocked`
-- Current task: P12 parked; defer push on this handoff
+- Current task: T1.1 projection matrix restart
 - Task states — checklist checkboxes render from this list:
 - T1.1: `unchecked`
 - T1.2: `unchecked`
@@ -52,8 +52,8 @@
 - T8.5: `unchecked`
 - T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
-- Last completed phase/task/gate and timestamp: Run-end intent resolved without push, 2026-12-02T12:12:43.228867+00:00
+- Next safe action: Resume the first missing T1.1 behavioral proof when the test and review agents are available.
+- Last completed phase/task/gate and timestamp: 005 independent RED dispatch unavailable, 2026-12-02T22:02:57.856354+00:00
 
 ## Gate evidence
 
@@ -1084,8 +1084,50 @@ P12 records and changelog correction committed at 1fddeca84fd6e6537f74771de2a21d
 
 - Next action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
 
+### 005 restart verified; T1.1 RED dispatch in flight
+
+- Gate: 005 restart verified; T1.1 RED dispatch in flight
+- Commands/results:
+Outer-loop factory-sync --wip exited 0, launch/result cb36390f48e46069bcc60d4d16767a5bb3f46b7b: branch 20261126-arch-improve, origin/master, ahead 185, behind 0, shared_files [], conflicts [], synced true; no merge or WIP. 003 and 007 checked, so P12 shared-stderr prerequisite is satisfied. Retain 3dec718d and all existing assertions; 007 only changes serialization, not outcome projection. P12 matrix, config and invalid MCP transport, CLI budget, deadline liveness, defensive RED, and verbose ordering remain open. Cap snapshot: planning 3/3, first task review round 1 failed, Design incomplete per handoff; no reset. In flight: independent test agent to establish the T1.1 RED (narrow missing outcome-projection case) before any production change; no passing verdict or assertion waiver.
+- HEAD commit SHA: `cb36390f48e46069bcc60d4d16767a5bb3f46b7b`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run the first missing T1.1 behavioral RED with the test agent.
+
+### 005 independent RED dispatch unavailable
+
+- Gate: 005 independent RED dispatch unavailable
+- Commands/results:
+T1.1 test dispatch did not start: Unknown agent: test. Available agents: code. No RED executed and no source or test changes authorized. The review dispatch for the 007 closeout also refused: Unknown agent: review. Independent gates cannot be substituted with a writer. P12 stderr prerequisite is closed by 007; retained work and all R1/R2/R4/R5/R6/R7 findings stay open. Park 005 for the unavailable test/review capability. Restore the existing test and review agents, then resume the T1.1 behavior proof and remaining round-1 fixes without resetting any cap.
+- HEAD commit SHA: `cb36390f48e46069bcc60d4d16767a5bb3f46b7b`
+- Relevant work: `committed` — stash ref `02ba6458313e8f2629846162a346c38ebe551a57` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Resume the first missing T1.1 behavioral proof when the test and review agents are available.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
+- Next action: Resume the first missing T1.1 behavioral proof when the test and review agents are available.
