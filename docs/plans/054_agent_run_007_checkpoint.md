@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Sync the clean branch before 007 verification.
-- Last completed phase/task/gate and timestamp: Restart validation and base sync in flight, 2026-12-02T21:50:37.452150+00:00
+- Next safe action: Verify whole-suite, lint, API diff, and review evidence for 007.
+- Last completed phase/task/gate and timestamp: 007 verification gates in flight, 2026-12-02T21:50:48.131052+00:00
 
 ## Gate evidence
 
@@ -364,8 +364,29 @@ Handoff milestone-entries exit 0: seven entries, resolved this milestone documen
 
 - Next action: Sync the clean branch before 007 verification.
 
+### 007 verification gates in flight
+
+- Gate: 007 verification gates in flight
+- Commands/results:
+factory-sync --wip exit 0: branch 20261126-arch-improve, base origin/master, head_before bf2c864d6ad67a8f191318926943cbda0cb07cbd, ahead 182, behind 0, shared_files [], conflicts [], synced true; no merge or WIP. In flight on the clean commit of this record: factory-gate test and lint, make apidiff and recovery of the historical code review. Local unknown outcomes rerun; no gate or independent review waived. Procedure exception: batch local validation at one fixed HEAD to avoid invalidating evidence; commands, assertions, scope, cap and acceptance stay unchanged.
+- HEAD commit SHA: `bf2c864d6ad67a8f191318926943cbda0cb07cbd`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Verify whole-suite, lint, API diff, and review evidence for 007.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Sync the clean branch before 007 verification.
+- Next action: Verify whole-suite, lint, API diff, and review evidence for 007.
