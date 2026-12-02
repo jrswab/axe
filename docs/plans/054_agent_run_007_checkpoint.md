@@ -21,10 +21,10 @@
 - Current phase: `blocked`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Keep 007 parked under P13 until the acceptance proof path is decided.
-- Last completed phase/task/gate and timestamp: local handoff end sync and PR status, 2026-12-02T20:03:58.156268+00:00
+- Next safe action: Run the completion gate from the clean local records commit after sync.
+- Last completed phase/task/gate and timestamp: T1 verified; completion checks in flight, 2026-12-02T21:48:01.562737+00:00
 
 ## Gate evidence
 
@@ -274,8 +274,77 @@ Scoped parking commit 8a1dbb02e145f2adf2317726ea6771a45dc3f7ee left no changes. 
 
 - Next action: Keep 007 parked under P13 until the acceptance proof path is decided.
 
+### restart validation and local reconciliation intent
+
+- Gate: restart validation and local reconciliation intent
+- Commands/results:
+Read-only restart validation: branch 20261126-arch-improve, clean tree at 6a216cfb377f3f2f5e7447029af996f733ead9d1. Last parked records at 207e66f; implementation and test range 207e66f..6a216cf touches only CHANGELOG.md, TAGS.md, and three internal/agentrun files. Planning cap remains 3/3; no plan review approval or checklist is claimed. P13's proposed substitute is unnecessary: the directly requested code and regression use the original early allowlist rejection through failureResult. Full test and lint gate polls for 6a216cf both exited 0. Independent code milestone review round 3 approved with one nit at fb98605; applied test-only nit and reran gate at 6a216cf. Decision ledger: reconcile the directly requested implementation by reordering local bookkeeping, creating a retrospective checklist that traces the existing spec to verifiable work and discloses chronology. This is local and reversible in 007, changes no requirement or assertion, bypasses no gate or independent milestone review, and resets no cap. Validate the checklist/spec and all remaining post-cap facts with the scoped read-only verification protocol; do not claim a planning approval or past Factory execution. Completion still needs fresh base sync, clean suite/lint, acceptance comparison, and status accounting before rendering checked. No push; 005/006 stay parked. Reconciliation in flight.
+- HEAD commit SHA: `6a216cfb377f3f2f5e7447029af996f733ead9d1`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Write a factual execution record, resolve obsolete P13 without changing scope, and verify the evidence.
+
+### post-cap verification in flight
+
+- Gate: post-cap verification in flight
+- Commands/results:
+Retrospective T1 checklist written, not a prior planning artifact. P13 marked moot without modifying 005/006 or the operative acceptance. spec-lint on the spec and checklist exited 0 (45 and 4 citations); docs-lint 1 --since 207e66f exited 0 (87 Markdown files, 0 findings). One post-cap read-only acceptance and records check in flight. No new planning round.
+- HEAD commit SHA: `6a216cfb377f3f2f5e7447029af996f733ead9d1`
+- Relevant work: `uncommitted` — stash ref `372c0a546919207dc7e89b47c67fe59ea46f081b` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+A  docs/plans/054_agent_run_007_implement.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Verify T1 against the original requirements, code review, race evidence, and Git status.
+
+### T1 verified; completion checks in flight
+
+- Gate: T1 verified; completion checks in flight
+- Commands/results:
+Post-cap factual verification passed R1–R5 and S1. Retrospective T1 records code and tests that already passed review and the relevant gates. The planning cap remains 3/3 and no planning approval is claimed. /tmp/red-log.txt and code review confirm both early-rejection failureResult stacks before the test-only nit; the final post-nit fixture also reported both stacks at exit 1 against the pre-fix archive per the execution report. The latter archive was not retained. Final focused GREEN passed ten race-enabled runs; full suite and lint at 6a216cf exited 0. Review approved with one nit at fb98605, applied and verified at 6a216cf. P13 is moot. Only the staged checklist and three scoped 007 records are pending. Initial execute render exited 2 without writes because no tasks remained unchecked. Record verified T1 while the milestone stays unchecked pending the completion gate. Clean sync and gate in flight after committing these four records. No push.
+- HEAD commit SHA: `6a216cfb377f3f2f5e7447029af996f733ead9d1`
+- Relevant work: `committed` — stash ref `43e58f19b2c319e6a7c63ba93538c47eeb359c05` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+A  docs/plans/054_agent_run_007_implement.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run the completion gate from the clean local records commit after sync.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Keep 007 parked under P13 until the acceptance proof path is decided.
+- Next action: Run the completion gate from the clean local records commit after sync.
