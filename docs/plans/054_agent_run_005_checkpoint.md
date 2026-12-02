@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `blocked`
-- Current task: 005 planning-cap stop at P10
+- Current phase: `checklist-pending`
+- Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
-- Last completed phase/task/gate and timestamp: 005 post-cap fix check and parking, 2026-12-01T15:25:28.399755+00:00
+- Next safe action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
+- Last completed phase/task/gate and timestamp: P10 resolved / 005 ready for implementation checklist, 2026-12-02T01:59:33.287076+00:00
 
 ## Gate evidence
 
@@ -238,8 +238,119 @@ The single required read-only post-cap check returned FAIL. It verified the dead
 
 - Next action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
 
+### 005-only reopen and R4 fixes in flight
+
+- Gate: 005-only reopen and R4 fixes in flight
+- Commands/results:
+Jaron: “ok, let's unmlock 005”. Scope: unblock 005 planning only; 006/P11 stays parked. Read-only RESTART reconciliation found 005 blocked against P10, 3/3 failing planning rounds, failed post-cap check, no implementation checklist or completed tasks. No 005 spec or code changes since the recorded P10 check. HEAD bc0bf7013f918a7ef81581891b0e72b06d9d13bb and clean git status before work. milestone-entries -- docs/plans/054_agent_run_milestones.md exit 0, six entries; 003 dependency checked. factory-preflight --fix exit 0, all seven checks pass, no warnings. factory-sync --wip exit 0: launch/result bc0bf7013f918a7ef81581891b0e72b06d9d13bb, origin/master, ahead 163, behind 0, shared_files [], conflicts [], synced true. Decision ledger before action: finish P10’s documented corrective resume, limited to the ambiguous R4 citation and documenting the exact output facts already required by round-3 F5 (no product or test-assertion change). Re-run spec-lint and the independent read-only post-cap fix check only after correction, on current files. The prior failed check remains on record. The correction is local, reversible, in scope, preserves all requirements/tests, bypasses no gate or independent check, and resets no cap. No fourth planning review authorized. Keep 005 unchecked.
+- HEAD commit SHA: `bc0bf7013f918a7ef81581891b0e72b06d9d13bb`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Correct the two P10 R4 findings in 005 spec, then run spec-lint.
+
+### 005 R4 fix and spec-lint passed / post-cap check in flight
+
+- Gate: 005 R4 fix and spec-lint passed / post-cap check in flight
+- Commands/results:
+Spec writer changed only R4 at 054_agent_run_005_spec.md:319: replaced the bare run.go:255-270 citation and pinned the full ceiling line, exact partial text, and is_error true in both JSON projections with a fixture below the existing truncation limit. No source or test edits. git diff --check exit 0. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_005_spec.md exit 0: 153 citations, 2 -run patterns, 0 findings. Planning failing rounds still 3/3. In flight: independent read-only verification of all round-3 post-cap fixes on this correction. This is not round 4. Do not change the parked status until the check passes.
+- HEAD commit SHA: `bc0bf7013f918a7ef81581891b0e72b06d9d13bb`
+- Relevant work: `uncommitted` — stash ref `632de2fae1ce7fdf98fe217f08ffa885df77e813` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_005_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Verify round-3 fixes and both P10 corrections.
+
+### 005 post-cap check returned a stale status note / mechanical correction in flight
+
+- Gate: 005 post-cap check returned a stale status note / mechanical correction in flight
+- Commands/results:
+Independent post-cap fix check at bc0bf70 and corrected R4: F1 runtime deadline, F5 exact two JSON projections and nested/top-level separation, qualified citation, MCP scope and diagnostic count all verified. Overall FAIL solely for stale current-facing checkpoint text listing resolved P8 as an unresolved assertion-change decision. No cap reset and no fourth planning review. Decision ledger before action: annotate only the stale current-facing status as superseded by the recorded P8 approval; retain historical evidence verbatim. This fixes a local, reversible documentation contradiction inside P10, changes no assertion/acceptance, and bypasses no gate or independent check. Independently verify only that note afterward; do not rerun passed review scope.
+- HEAD commit SHA: `bc0bf7013f918a7ef81581891b0e72b06d9d13bb`
+- Relevant work: `uncommitted` — stash ref `c0a16c10110dbb3d0e0f05ef94e77859a45f3751` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_005_spec.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Correct and independently verify the stale current-facing P8 note.
+
+### 005 P8 note verified / status reconciliation in flight
+
+- Gate: 005 P8 note verified / status reconciliation in flight
+- Commands/results:
+Independent follow-up verified removal of the stale P8 string and the recorded approval. Final launch inspection found two stale cross-references: the checkpoint still lists historical P9 as an active blocker and historical P11 refers to 005 as still parked. In flight: update only current-facing status (mark P9 superseded; append a cross-reference preserving P11 history and 006 parking). Also replace the conditional-sounding clause in R4 with an explicit requirement that the bounded fixture emit both projections, preserving exact ceiling, partial text and error assertions and the distinction between nested and top-level. This local, reversible wording clarification changes no expected fact or assertion, stays inside existing F5, bypasses no gate, and resets no cap. Verify the changed lines independently and rerun spec-lint. No fourth planning review.
+- HEAD commit SHA: `bc0bf7013f918a7ef81581891b0e72b06d9d13bb`
+- Relevant work: `uncommitted` — stash ref `76915f868d0f504d5ba70982b1f411251cc9e36a` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_005_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Reconcile current status and make the R4 fixture requirement explicit.
+
+### P10 resolved / 005 ready for implementation checklist
+
+- Gate: P10 resolved / 005 ready for implementation checklist
+- Commands/results:
+Independent read-only post-cap verification confirmed the F1 runtime deadline and F5 JSON projection fixes, the qualified citation, and the MCP and diagnostic wording. The initially failing stale P8 status note and related historical P9/P11 cross-references were corrected and independently verified. Final R4 verification confirmed the bounded fixture must emit both JSON projections, with exact ceiling and partial text and is_error true in each. Nested versus top-level checks unchanged. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_005_spec.md exit 0 (153 citations, 2 test patterns, 0 findings). docs-lint --since bc0bf70 exit 0 (docs-lint 1, 83 Markdown files, 0 findings). git diff --check exit 0, empty index and only the three 005 documentation records modified. P10 resolved. Prior failures remain recorded, planning failing rounds 3/3, no fourth planning review or cap reset. 005 stays unchecked, with strict per-task TDD and execution review gates still required. 006 stays parked under P11. Scope of the requested unlock ends here. In flight: commit only these records, sync clean and push to existing open PR #114.
+- HEAD commit SHA: `bc0bf7013f918a7ef81581891b0e72b06d9d13bb`
+- Relevant work: `uncommitted` — stash ref `1042c5ace9651933f83f5c13cf240244ba053620` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_005_spec.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
+
 ## Limitations & blockers
 
 - Limitations: none yet.
-- Blockers: P8 unresolved assertion-change decision; P9 failed Factory preflight lint prerequisite (`golangci-lint not found`).
-- Next action: Keep 005 parked at P10. On an authorized resume, correct the R4 JSON assertions and qualify the source citation. Require spec-lint exit 0 and retain the recorded cap state.
+- Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
+- Next action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
