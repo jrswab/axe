@@ -500,7 +500,7 @@ No UI. The user-visible surfaces are:
   - **Acceptance.** The approved 006 rewrites are applied.
 
   - **Q2 (approved 2026-12-01, durable).** Jaron approved substituting per-run HTTP MCP header expansion for the outcome's stdio clause, and Q1 ("yes take it over") authorized the sole writer. No stdio transport exists at HEAD (`MCPServerConfig` carries only `name`, `url`, `transport` and `headers`; validation accepts only `sse` and `streamable-http`), so the `AXE_ARTIFACT_DIR` setenv is replaced by per-run expansion of `${AXE_ARTIFACT_DIR}` in the headers of the MCP servers that run connects. The configured variable expands to the connecting run's own directory; the process and shell environments are unchanged (the shell tool never sees the variable); no stdio support is added. This changes the delivery mechanism named in the outcome, not the 006 acceptance; it adds no new acceptance or security decision. The stale stdio examples in docs/README remain a separate issue.
-- [ ] 007: One serialized stderr shared by a top-level run and its descendants
+- [x] 007: One serialized stderr shared by a top-level run and its descendants
   - needs: 003
   - **Outcome.**
     - The top-level run owns one serialized stderr for itself and all its descendants, including the existing cleanup warning; one run-scoped wrapper, not independently wrapping each nested run.

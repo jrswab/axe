@@ -18,13 +18,13 @@
 ## State
 
 - Lane: `full` — serializes shared stderr writes across overlapping parallel sibling runs (concurrency, external diagnostics on a caller-owned writer); fast-lane conditions fail.
-- Current phase: `blocked`
+- Current phase: `complete`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
-- Milestone checkbox: `unchecked`
-- Next safe action: Verify whole-suite, lint, API diff, and review evidence for 007.
-- Last completed phase/task/gate and timestamp: 007 verification gates in flight, 2026-12-02T21:50:48.131052+00:00
+- Milestone checkbox: `checked`
+- Next safe action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
+- Last completed phase/task/gate and timestamp: local completion gate passed, 2026-12-02T21:55:47.018729+00:00
 
 ## Gate evidence
 
@@ -385,8 +385,29 @@ factory-sync --wip exit 0: branch 20261126-arch-improve, base origin/master, hea
 
 - Next action: Verify whole-suite, lint, API diff, and review evidence for 007.
 
+### local completion gate passed
+
+- Gate: local completion gate passed
+- Commands/results:
+All four completion checks passed on clean HEAD 05ffc20399b000acbd4082469f67b25a3b55423b. (1) factory-sync --wip passed at f82673c and again at bf2c864 before final verification. HEAD advanced only by 007 checkpoint records; origin/master remained ancestor 333f13cd91da9e6234e6fbc191d5e582351cab5e. Prior f82673c test poll exit 3 was lost and lint was superseded, so only HEAD-matched results count. At 05ffc20, factory-gate test poll exit 0 for go test -race ./... (/tmp/factory-gate-1001/gate-test-05ffc20399b0-20261202T215141Z.log); lint poll exit 0 for golangci-lint run, 0 issues (/tmp/factory-gate-1001/gate-lint-05ffc20399b0-20261202T215053Z.log). make apidiff exit 0 at that SHA (two automatic Go toolchain notices only); pkg/runner source diff against 3dec718d empty. (2) Read-only acceptance comparison passed R1–R5 and S1: one live writer before prepare, inherited by descendants and cleanup; real focused race before the fix on both original early rejection writes, exact ordered GREEN transcript except either sibling order; no API or other policy changes. Code milestone review round 3 APPROVED WITH NITS at fb98605, test nit applied and verified at 6a216cf; no code changes since. P13 is resolved without a substitute. (3) git diff --check exit 0; porcelain and index were clean before and after final verification. All intervening changes accounted for; only 007 code, tests, and records in local closeout. docs-lint 1 exit 0 on 87 Markdown files. (4) Record gate results and render 007 checked. The historical planning cap remains 3/3; no retrospective planning review approval is claimed. Local closeout only. No push, and 005 and 006 remain independently parked.
+- HEAD commit SHA: `05ffc20399b000acbd4082469f67b25a3b55423b`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Verify whole-suite, lint, API diff, and review evidence for 007.
+- Next action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
