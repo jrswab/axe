@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
 - Milestone checkbox: `checked`
-- Next safe action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
-- Last completed phase/task/gate and timestamp: local completion gate passed, 2026-12-02T21:55:47.018729+00:00
+- Next safe action: Sync and check the next unchecked milestone with satisfied dependencies.
+- Last completed phase/task/gate and timestamp: 007 closeout restart validation and outer-loop sync in flight, 2026-12-02T22:01:50.639049+00:00
 
 ## Gate evidence
 
@@ -406,8 +406,29 @@ All four completion checks passed on clean HEAD 05ffc20399b000acbd4082469f67b25a
 
 - Next action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
 
+### 007 closeout restart validation and outer-loop sync in flight
+
+- Gate: 007 closeout restart validation and outer-loop sync in flight
+- Commands/results:
+Intervening commit d80056c advanced HEAD from 05ffc20399b000acbd4082469f67b25a3b55423b during verification. Read-only restart validation found only the 007 checkpoint and milestone-render closeout changed, clean index/tree, matching checkout identity and T1/milestone checkbox. Preserved existing completion record. factory-gate test launch initially refused (ancestor session 326979 still ran after KILL); completed test poll and lint poll at 05ffc20 both exited 0. make apidiff exited 0 and git diff 3dec718d..05ffc20 -- pkg/runner is empty. docs-lint 1 --since 05ffc20 exited 0 (87 Markdown files, 0 findings). Historical round-3 approval at fb98605 and nit fix at 6a216cf are recorded, but the original verbatim review and nit are unavailable; an additional Markdown closeout check could not dispatch: Unknown agent: review; available agents: code. That check did not produce a verdict. Planning cap remains 3/3. In flight after this records commit: factory-sync --wip against origin/master before next milestone selection.
+- HEAD commit SHA: `d80056cb5b8f7907b0de7742094da271a1b4a5f4`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Sync and check the next unchecked milestone with satisfied dependencies.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Local closeout is complete. Keep the no-push hold and leave 005 and 006 parked under their existing records.
+- Next action: Sync and check the next unchecked milestone with satisfied dependencies.
