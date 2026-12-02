@@ -19,12 +19,12 @@
 
 - Lane: `full` — serializes shared stderr writes across overlapping parallel sibling runs (concurrency, external diagnostics on a caller-owned writer); fast-lane conditions fail.
 - Current phase: `spec`
-- Current task: 007 planning review fixes
+- Current task: none
 - Task states — checklist checkboxes render from this list:
 none
 - Milestone checkbox: `unchecked`
-- Next safe action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
-- Last completed phase/task/gate and timestamp: 007 specification planning review round 1, 2026-12-02T19:44:55.051349+00:00
+- Next safe action: Commit the four verified 007/P12 document paths, then sync without sweeping the pending draft.
+- Last completed phase/task/gate and timestamp: restart validation and spec planning round 3 intent, 2026-12-02T19:57:01.593903+00:00
 
 ## Gate evidence
 
@@ -94,8 +94,53 @@ Complete CHANGES REQUESTED at 03d916265e633bf733a66efc9bdad5a450a47d87. F1: spec
 
 - Next action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
 
+### 007 specification planning review round 2
+
+- Gate: 007 specification planning review round 2
+- Commands/results:
+Complete CHANGES REQUESTED at 2f0a70b. F1: reconcile the fixture wording with the source. The exact user approval required a race test on shared stderr, not early validation specifically; the early-validation wording was first authored in the unapproved draft at 03d9162. Preserve the required overlapping sibling proof on an ordinary buffer. F2: make a missed rendezvous fail explicitly and bound teardown. F3: compare all sibling failure output after accounting for known unrelated diagnostics. F4: limit ordering to one emitter within a Run tree. Nit: describe make apidiff accurately. Planning: shared failing rounds 2; unresolved findings F1–F4 and API nit; post-cap fixes/check not applicable.
+- HEAD commit SHA: `2f0a70bede44556bde74ad8d2c976b8bd6359624`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Align the draft proof with the approved outcome, then run spec-lint and planning round 3.
+
+### restart validation and spec planning round 3 intent
+
+- Gate: restart validation and spec planning round 3 intent
+- Commands/results:
+Restart validated on 2f0a70bede44556bde74ad8d2c976b8bd6359624. repo-state: named branch 20261126-arch-improve, origin upstream +8/-0, no operation, zero staged/untracked/conflicted, exactly four unstaged 007/P12 Markdown paths; git diff --check passed. Preflight --fix exit 0, all seven checks passed (disk 40.1 GB, tmp ext4, origin, two gate commands, Go, three browsers, sandbox); no warnings. milestone-entries handoff exit 0, seven entries, resolved to this milestone document. spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_007_spec.md exit 0, 34 citations, 0 findings. Failing planning rounds: 2 of 3. Scoped pending docs commit in flight; after preserving exact pending evidence, sync from clean tree and dispatch spec planning round 3 after appropriate lint. No push; 005/006 remain parked.
+- HEAD commit SHA: `2f0a70bede44556bde74ad8d2c976b8bd6359624`
+- Relevant work: `uncommitted` — stash ref `6bb01f6eb9c2f56e691fb15ba9e120d6e74336b5` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_007_checkpoint.md
+ M docs/plans/054_agent_run_007_spec.md
+ M docs/plans/054_agent_run_milestones.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Commit the four verified 007/P12 document paths, then sync without sweeping the pending draft.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Verify a viable rendezvous on the real dispatch path, then correct the 007 draft for planning review.
+- Next action: Commit the four verified 007/P12 document paths, then sync without sweeping the pending draft.

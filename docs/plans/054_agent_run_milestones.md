@@ -506,6 +506,6 @@ No UI. The user-visible surfaces are:
     - The top-level run owns one serialized stderr for itself and all its descendants, including the existing cleanup warning; one run-scoped wrapper, not independently wrapping each nested run.
     - The top-level default stays `os.Stderr`; a direct `CallAgent` with nil `Parent.Stderr` prints nothing.
     - Diagnostics stay byte-identical; no `pkg/runner` API change; no behavior or adoption change to cleanup, artifacts, memory or MCP work.
-  - **Acceptance.** A real focused `-race` RED before production proves both complete diagnostic records once, each, in either order on an ordinary capture buffer via the existing 005 verbose-rejection path; the proof does not replace 006's quiet-warning tests.
+  - **Acceptance.** A real focused `-race` RED before production proves both complete diagnostic records once, each, in either order on an ordinary capture buffer via the real sibling provider-failure diagnostics through the same formatter (two actual sibling Nested Runs, distinct permanent errors); the proof does not replace 006's quiet-warning tests.
 
   - **Approval (2026-12-02, durable).** Jaron: "I approve a separate prerequisite to serialize shared stderr writes and prove the fix with a race test". 003 is the retained dependency; 007 is not 005's or 006's replacement milestone and 006 stays parked under P11. The 005 partial commit `3dec718d9eb85023fc670ca61cb2f2b187e417c9` is baseline, not adopted. 005 waits on 007 (`needs: 003, 007`); 006 keeps `needs: 003` and remains parked under P11.
