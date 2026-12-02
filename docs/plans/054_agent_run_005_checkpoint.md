@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
 - Current phase: `execute`
-- Current task: none
+- Current task: S1 and S2: projection and early rejection
 - Task states — checklist checkboxes render from this list:
 - T1.1: `unchecked`
 - T1.2: `unchecked`
@@ -52,8 +52,8 @@
 - T8.5: `unchecked`
 - T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Implement T1.1
-- Last completed phase/task/gate and timestamp: 005 checklist verified / S1 test preparation in flight, 2026-12-02T11:22:41.572591+00:00
+- Next safe action: Commit restart intent and sync, then preserve S1 RED and continue projection
+- Last completed phase/task/gate and timestamp: Restart validation, S1/S2 ledger, and sync intent, 2026-12-02T11:27:52.886808+00:00
 
 ## Gate evidence
 
@@ -441,8 +441,76 @@ spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_
 
 - Next action: Implement T1.1
 
+### S1 fixed point and first behavioral RED in flight
+
+- Gate: S1 fixed point and first behavioral RED in flight
+- Commands/results:
+Planning records committed e5201d4e9a5f433c3f81f20487b12bf9caa68777; clean launch for S1. Decision ledger: the literal no-legacy-prefix grep lists S2-owned sites at nested.go:64,73,89,98 and ceiling_depth_test.go:51–75,274. Preserve the exact gate and move its launch after the last planned S2 rewrite, not waive it. S1 adoption gates still run. Use real existing CallAgent fixture for behavioral RED, never compilation-only. S1 keeps partial response wiring in later approved R4/R5 slices; projection helper handles the partial-text contract now. Keep tests unchanged until an exact approved old-to-new ledger is recorded. Planning failures 3/3, task review failures 0, 006 not in scope.
+- HEAD commit SHA: `e5201d4e9a5f433c3f81f20487b12bf9caa68777`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Prepare S1 table behavioral RED.
+
+### S1 behavioral RED verified / handoff interruption
+
+- Gate: S1 behavioral RED verified / handoff interruption
+- Commands/results:
+Independent test agent wrote new untracked internal/agentrun/nested_projection_test.go only. At e5201d4e9a5f433c3f81f20487b12bf9caa68777, go test ./internal/agentrun -run '^TestCallAgent_OutcomeProjection$' -v exited 1: four wrapped failures (config, runtime, ceiling before first call without partial text, cancelled during call) gave the old cause-less result and generic retry advice. The ok case passed. The test exercises real CallAgent with deterministic local fixtures, exact content, IsError and CallID. No production edits or existing assertion edits; all tasks remain unchecked. No partial-with-text or verbose behavior RED yet. User requested handoff at this point. Preserve the test and checkpoint, map each approved assertion before changing it, and resolve the S1/S2–S4 coupling with unchanged gates and strict behavioral RED before corresponding production edits. No new task or planning review dispatched. Planning failures 3/3; task reviews not started. 006 stays parked.
+- HEAD commit SHA: `e5201d4e9a5f433c3f81f20487b12bf9caa68777`
+- Relevant work: `uncommitted` — stash ref `7951b8da642387dfbe968651a21c13989d469ce5` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Preserve S1 RED and record approved fact map before production edits.
+
+### Restart validation, S1/S2 ledger, and sync intent
+
+- Gate: Restart validation, S1/S2 ledger, and sync intent
+- Commands/results:
+Milestone-entries --handoff /tmp/handoff-054.latest.md exit 0; 6 entries; resolved /home/jaron/dev/axe/20261126-arch-improve/docs/plans/054_agent_run_milestones.md. Preflight --fix exit 0; disk, tmp, origin, gates, Go, browsers and sandbox pass; no warnings. Restart: HEAD e5201d4e9a5f433c3f81f20487b12bf9caa68777, branch 20261126-arch-improve, upstream ahead 1/behind 0, base origin/master ahead 165/behind 0. Empty staged diff, no stash; expected checkpoint change and untracked RED test only. `git hash-object internal/agentrun/nested_projection_test.go` matches last gate (1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed). Planning cap 3/3 preserved; no implementation reviews yet; 003 satisfied, 006 parked P11, milestone review base 14b9a9a727bde57e0bf6a737a229d14b77b994f0. PR read exit 0: #114 OPEN draft, head 6afcf82919dc23bc86232ffcb42a066821447b2c. In flight: commit only bookkeeping and run factory-sync --wip; setup sync ignores the known untracked RED, which stays in place and is not committed before passing. Do not apply checkpoint stash records.
+Decision ledger S1/S2: execute the existing S1 then S2 implementation and couple any inseparable passing commit/review, measuring each slice independently. S1's exact legacy prefix grep runs at S2 close because the remaining early rejections are explicitly S2 scope. This is a local, reversible reorder on this branch, inside R1–R3, leaves every test, threshold and expected output intact, retains the exact grep and all tests and independent axes, and does not reset a cap. If passing requires a different acceptance/assertion change, park it. Retain existing S1 behavioral RED unchanged.
+Approved fact map S1 (R1/R2, spec R9/B1, P6/P8, checklist T1.1–T1.4): P6 1–3,7–9: TestCallAgent_CheckOrder retains rejection vs later checks, bounded length (approved 4161→8341) and all side-effect checks; TestCallAgent_SetupFailureText and MCPFailureText retain their exact details, IDs/error flags and cases, with D1 cause labels and corresponding D2 advice (P4 skill details only in S7); TestExecuteCallAgent_MaxTurnsConfigured, NilGlobalConfigEnvOnly and SetupErrorText retain the same failed condition/detail, counts, IDs and error flags with D1/D2 runtime/config text. P8/B1 item 5 DeadlineCoversSetup retains deadline detail, prefix/suffix facts and time assertions, adds ceiling label and ceiling advice. P8/B1 item 1 cause_test.go text rows keep per-row deadline/ceiling, cancelled, live provider/runtime, expired-context config, and MCP-stall ceiling facts and all outcome assertions; only wrapper/advice changes now, partial running text only in S4. Bedrock parity R1/T1.2: nested failure rows retain exact agent/detail and runtime advice with runtime label; cancellation_after_request retains agent and context-cancel detail, uses cancelled label/advice; other rows and comparisons keep assertions unchanged.
+Approved fact map S2 (R3/D5, T2.1–T2.3): EmptyAgentName, EmptyTask, AgentNotAllowed retain their distinct validation details, any IsError/CallID/request assertions, and exact check order; replace call_agent error prefix with config label, quoted agent and config advice. DepthLimitReached retains fixture/run limit decisions and all no-request/tool assertions; report D5 caller depth N=3 and N=1. P8/B1 items 6/7 DepthCheckOrder retains five rows and counts: first three become config as above; two depth rows retain N=0/N=5 under D5. OwnMaxDepthTightens retains grandchild rejection for x and caller depth N=2 under D5; other assertions unchanged. P6 item 6 verbose assertions stay for S6, not S2. Map does not authorize any other assertion changes.
+- HEAD commit SHA: `e5201d4e9a5f433c3f81f20487b12bf9caa68777`
+- Relevant work: `uncommitted` — stash ref `1274d1c1a2b1677d8cae06e094e3003f5d2e431d` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Commit restart intent and sync, then preserve S1 RED and continue projection
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: Implement T1.1
+- Next action: Commit restart intent and sync, then preserve S1 RED and continue projection
