@@ -18,8 +18,8 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `execute`
-- Current task: S1–S6 passing implementation commit
+- Current phase: `blocked`
+- Current task: P12 and run-end sync/push
 - Task states — checklist checkboxes render from this list:
 - T1.1: `unchecked`
 - T1.2: `unchecked`
@@ -52,8 +52,8 @@
 - T8.5: `unchecked`
 - T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test
-- Last completed phase/task/gate and timestamp: Formatting passed, scoped commit and whole-suite test gate in flight, 2026-12-02T12:00:57.882561+00:00
+- Next safe action: Commit parking records, sync and push the existing draft PR branch
+- Last completed phase/task/gate and timestamp: Parking records verified; run-end sync/push intent, 2026-12-02T12:12:24.841589+00:00
 
 ## Gate evidence
 
@@ -977,8 +977,94 @@ d259399578f6b437474fda250d1b36cb826fa63b  "internal/agentrun/nested_deadline_par
 
 - Next action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test
 
+### Whole-suite gate passed; S1–S6 review round 1 in flight
+
+- Gate: Whole-suite gate passed; S1–S6 review round 1 in flight
+- Commands/results:
+Scoped commit 3dec718d9eb85023fc670ca61cb2f2b187e417c9 changed 19 files with no remaining changes. `factory-gate run --gate test` at that clean HEAD launched gate-test-3dec718d9eb8-20261202T120109Z; poll first exit 4 then exit 0. Whole suite go test -race ./... passed, log /tmp/factory-gate-1001/gate-test-3dec718d9eb8-20261202T120109Z.log. `docs-lint --since 14b9a9a727bde57e0bf6a737a229d14b77b994f0`: version 1, 84 Markdown files, 0 findings, exit 0. `records-stale-check f73b23d`: no record mentions the 34 removed or renamed terms, exit 0. Design-bearing due to the nested result and JSON contract. In flight: one parallel round-1 Standards/Spec/Design risk batch on f73b23d..3dec718d, limited to S1–S6, no cap reset. Log is at reviewed HEAD; record remains uncommitted until results.
+- HEAD commit SHA: `3dec718d9eb85023fc670ca61cb2f2b187e417c9`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Run three independent review axes on the coupled passing commit
+
+### Round 1 findings and next investigation intent
+
+- Gate: Round 1 findings and next investigation intent
+- Commands/results:
+Per-task round 1 at 3dec718d: Standards CHANGES REQUESTED, Spec CHANGES REQUESTED, Design risk CHANGES REQUESTED (Review incomplete line, but says no in-scope files skipped; cannot count as a pass). Planning cap still 3/3. Round 1 blockers: CHANGELOG.md:44 inaccurately says partial text when cancelled; T1.1 and T1.2 missing full direct matrix and CallAgent partial ceiling row; R2 missing config-dir and invalid MCP transport path assertions; no nested-budget CLI assertion; T4.1 context liveness checks insufficient; T5.1 missing real behavioral RED of defensive path; T6.1 missing table and exact ordered multiline diagnostic; new early rejection diagnostics may race with parallel sibling writes to caller-owned stderr. Source and requested fix details in review outputs. Remaining tasks unchecked. In flight: read-only analysis to see whether the requirements and race remediation can be closed without a new security/ownership decision or acceptance change. No new public API or sync/push before recording the decision.
+- HEAD commit SHA: `3dec718d9eb85023fc670ca61cb2f2b187e417c9`
+- Relevant work: `committed` — stash ref `1798e1bb604b74271bb72d143b2d66742d6002e3` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Resolve observable test seams and the shared writer boundary before authorizing edits
+
+### P12 blocked on the shared stderr boundary; records fix in flight
+
+- Gate: P12 blocked on the shared stderr boundary; records fix in flight
+- Commands/results:
+Park 005 unchecked under P12. Design risk round 1 found new early rejection diagnostics may write concurrently to caller-owned stderr: internal/agentrun/nested.go:61–84 and failureResult, internal/agentrun/dispatch.go:76–85,168–185 and pkg/runner/options.go:82–84. 005 R7 defines the diagnostic but does not assign shared writer ownership; 006 spec:278–283 assigns one serialized stderr to the top-level run and descendants. 006 is already parked under P11. Recommend keeping this boundary with 006 and doing its ordinary-buffer overlap proof before rerunning 005 reviews. Do not suppress a required diagnostic, waive a blocker, or import 006 work to make 005 green. All three round-1 verdicts remain CHANGES REQUESTED; the incomplete Design result is no pass. Planning cap remains 3/3. Retain the passing partial implementation commit 3dec718d9eb85023fc670ca61cb2f2b187e417c9. No S7/S8 work, no final milestone review or completion tests claimed. In flight: write P12 and correct the inaccurate CHANGELOG.md:44 wording only, then run records lint. No source/test edits or acceptance changes. 001–004 already checked; 006 still parked.
+- HEAD commit SHA: `3dec718d9eb85023fc670ca61cb2f2b187e417c9`
+- Relevant work: `committed` — stash ref `1d17bfe31bd5698a35b323e7c4e1250c086d30d0` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Record P12 and correct the changelog, then prepare the existing draft PR for run end
+
+### Parking records verified; run-end sync/push intent
+
+- Gate: Parking records verified; run-end sync/push intent
+- Commands/results:
+P12 written in docs/plans/054_agent_run_milestones_parked.md. CHANGELOG.md:44 now limits partial text to budget/deadline ceiling after a response and excludes cancellation. Independent grep -Fn for the quoted old phrase exit 1 with zero hits; git diff --check exit 0; `docs-lint --since 14b9a9a727bde57e0bf6a737a229d14b77b994f0` version 1 exit 0 (84 Markdown files, zero findings). Index empty; only CHANGELOG and both scoped 005/P12 records modified. 001–004 checked, 005 parked P12, 006 parked P11. No eligible milestone remains. Existing PR #114 is OPEN draft at 6afcf82919dc23bc86232ffcb42a066821447b2c. Its body is stale. factory-gh has no existing-body update command; do not bypass its allowlist or post a comment. The current summary is in P12. In flight: commit the three scoped Markdown paths, run factory-sync --wip clean, and, if safe, factory-gh push --require-open-pr to the verified feature PR. Confirm the PR head and record a CI snapshot. No completion claimed.
+- HEAD commit SHA: `3dec718d9eb85023fc670ca61cb2f2b187e417c9`
+- Relevant work: `committed` — stash ref `00caf1e1b119e15fcab8168e1dfd1e69c4c8d797` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M CHANGELOG.md
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M docs/plans/054_agent_run_milestones_parked.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Commit parking records, sync and push the existing draft PR branch
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test
+- Next action: Commit parking records, sync and push the existing draft PR branch

@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The per-call sub-agent timeout now also covers the sub-agent's setup, including connecting its MCP servers. Previously its timer started after the MCP servers connected.
 - A sub-agent's own `[sub_agents_config] max_depth` now limits nesting below it, within its parent's remaining depth. Previously it was ignored.
 - A negative `--max-tokens` or `Options.MaxTokens` is now rejected as a configuration error (exit 2) before any request. Previously a run with tools panicked, and a run without tools made a request and then reported the budget as exceeded.
-- `call_agent` failures now report a cause-bearing result (config, runtime, ceiling, or cancelled) with matching advice and a single verbose diagnostic, including the partial text when a run was cancelled mid-flight. Previously the parent saw an unlabeled error with generic retry advice and no partial text.
+- `call_agent` failures now report a cause-bearing result (config, runtime, ceiling, or cancelled) with matching advice and a single verbose diagnostic, and, on a budget or deadline ceiling, may include partial text after a response; cancellation never does. Previously the parent saw an unlabeled error with generic retry advice and no partial text.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.
