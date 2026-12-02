@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Run the completion gate from the clean local records commit after sync.
-- Last completed phase/task/gate and timestamp: T1 verified; completion checks in flight, 2026-12-02T21:48:01.562737+00:00
+- Next safe action: Sync the clean branch before 007 verification.
+- Last completed phase/task/gate and timestamp: Restart validation and base sync in flight, 2026-12-02T21:50:37.452150+00:00
 
 ## Gate evidence
 
@@ -343,8 +343,29 @@ A  docs/plans/054_agent_run_007_implement.md
 
 - Next action: Run the completion gate from the clean local records commit after sync.
 
+### Restart validation and base sync in flight
+
+- Gate: Restart validation and base sync in flight
+- Commands/results:
+Handoff milestone-entries exit 0: seven entries, resolved this milestone document. factory-preflight --fix exit 0: disk, tmp, origin, gates, go, browsers, sandbox passed, no warnings. Restart verified f82673c5b00c821dcfe769bded76f009c4e37994, branch 20261126-arch-improve, clean index and tree, committed retrospective artifacts. Prior dirty checkpoint snapshot is historical. /tmp/red-log.txt exists and reports both sibling writes. The suite .out and lint waiting marker at f82673c lack completed poll evidence. Rerun locally at new clean launch HEAD because the previous outcomes are not proven. Cap-state snapshot: planning 3/3, unchanged; historical code review reported round 3 approved with a nit; recover scope, verdict and nit before accepting it. P13 remains resolved; no provider failure substitution. In flight after this records commit: factory-sync --wip against origin/master.
+- HEAD commit SHA: `f82673c5b00c821dcfe769bded76f009c4e37994`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Sync the clean branch before 007 verification.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Run the completion gate from the clean local records commit after sync.
+- Next action: Sync the clean branch before 007 verification.
