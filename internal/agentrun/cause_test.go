@@ -129,12 +129,13 @@ type causeEnv struct {
 }
 
 // TestRunNested_ContextEndCauses pins a Nested Run's Outcome cause when its
-// context ends, and that the call_agent text stays byte for byte as today
-// (R4, D4).
+// context ends, and that the call_agent text carries the cause line and
+// advice (R4, D4).
 func TestRunNested_ContextEndCauses(t *testing.T) {
 	const (
 		suffix      = ". You may retry or proceed without this result."
-		deadlineTxt = `Error: sub-agent "h" failed - timeout: context deadline exceeded` + suffix
+		ceilingSuf  = ". Retrying will not succeed; proceed without this result."
+		deadlineTxt = `Error: sub-agent "h" failed (cause: ceiling) - timeout: context deadline exceeded` + ceilingSuf
 	)
 
 	// serve starts an Anthropic stand-in that counts requests and answers
@@ -247,7 +248,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				opts.Timeout = 1
 				return causeEnv{ctx: guarded(t), opts: opts, call: nestedCall("h"), requests: n.Load}
 			},
-			wantCause: CauseCeiling, wantText: deadlineTxt, wantReqs: 1, maxElapsed: 5 * time.Second,
+			wantCause: CauseCeiling, wantText: deadlineTxt + "\nPartial result:\nrunning", wantReqs: 1, maxElapsed: 5 * time.Second,
 		},
 		{
 			name: "cancelled during call",
@@ -263,7 +264,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: ctx, opts: parent("h"), call: nestedCall("h"), requests: n.Load}
 			},
 			wantCause:  CauseCancelled,
-			wantText:   `Error: sub-agent "h" failed - timeout: context canceled` + suffix,
+			wantText:   `Error: sub-agent "h" failed (cause: cancelled) - timeout: context canceled. The run was cancelled.`,
 			wantReqs:   1,
 			maxElapsed: 5 * time.Second,
 		},
@@ -281,7 +282,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: ctx, opts: opts, call: nestedCall("r"), requests: n.Load}
 			},
 			wantCause:  CauseCancelled,
-			wantText:   `Error: sub-agent "r" failed - context canceled` + suffix,
+			wantText:   `Error: sub-agent "r" failed (cause: cancelled) - context canceled. The run was cancelled.`,
 			wantReqs:   1,
 			maxElapsed: 3 * time.Second,
 		},
@@ -294,7 +295,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: guarded(t), opts: parent("h"), call: nestedCall("h"), requests: n.Load}
 			},
 			wantCause: CauseRuntime,
-			wantText:  `Error: sub-agent "h" failed - server: boom` + suffix,
+			wantText:  `Error: sub-agent "h" failed (cause: runtime) - server: boom` + suffix,
 			wantReqs:  -1,
 		},
 		{
@@ -305,7 +306,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: expired(t), opts: parent("missing"), call: nestedCall("missing"), requests: n.Load}
 			},
 			wantCause: CauseConfig,
-			wantText:  `Error: sub-agent "missing" failed - failed to load agent "missing": agent config not found: missing` + suffix,
+			wantText:  `Error: sub-agent "missing" failed (cause: config) - failed to load agent "missing": agent config not found: missing` + ceilingSuf,
 			wantReqs:  0,
 		},
 		{
@@ -318,7 +319,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: guarded(t), opts: opts, call: nestedCall("h"), requests: n.Load}
 			},
 			wantCause:  CauseCeiling,
-			wantPrefix: `Error: sub-agent "h" failed - failed to connect MCP server "s": `,
+			wantPrefix: `Error: sub-agent "h" failed (cause: ceiling) - failed to connect MCP server "s": `,
 			wantReqs:   0,
 			maxElapsed: 5 * time.Second,
 		},
@@ -332,7 +333,7 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 				return causeEnv{ctx: guarded(t), opts: opts, call: nestedCall("h"), requests: n.Load}
 			},
 			wantCause:  CauseCeiling,
-			wantPrefix: `Error: sub-agent "h" failed - failed to list MCP tools from "s": `,
+			wantPrefix: `Error: sub-agent "h" failed (cause: ceiling) - failed to list MCP tools from "s": `,
 			wantReqs:   0,
 			maxElapsed: 5 * time.Second,
 		},
@@ -371,8 +372,8 @@ func TestRunNested_ContextEndCauses(t *testing.T) {
 					t.Errorf("IsError = false, want true (content %q)", result.Content)
 				}
 				if tc.wantPrefix != "" {
-					if !strings.HasPrefix(result.Content, tc.wantPrefix) || !strings.HasSuffix(result.Content, suffix) {
-						t.Errorf("Content = %q, want prefix %q and suffix %q", result.Content, tc.wantPrefix, suffix)
+					if !strings.HasPrefix(result.Content, tc.wantPrefix) || !strings.HasSuffix(result.Content, ceilingSuf) {
+						t.Errorf("Content = %q, want prefix %q and suffix %q", result.Content, tc.wantPrefix, ceilingSuf)
 					}
 					return
 				}

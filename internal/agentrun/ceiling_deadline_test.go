@@ -154,8 +154,9 @@ func TestCallAgent_ZeroOwnSettingsNeverTighten(t *testing.T) {
 		Construct:     constructing(dp),
 	})
 
-	if result.IsError || result.Content != "t2" {
-		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "t2")
+	want := "Error: sub-agent \"h\" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.\nPartial result:\nt2"
+	if !result.IsError || result.Content != want {
+		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
 	}
 	reqs := dp.Requests()
 	if len(reqs) != 2 {
@@ -573,8 +574,8 @@ func TestCallAgent_DeadlineCoversSetup(t *testing.T) {
 	})
 	elapsed := time.Since(start)
 
-	prefix := `Error: sub-agent "h" failed - failed to connect MCP server "s": `
-	suffix := ". You may retry or proceed without this result."
+	prefix := `Error: sub-agent "h" failed (cause: ceiling) - failed to connect MCP server "s": `
+	suffix := ". Retrying will not succeed; proceed without this result."
 	if !result.IsError || !strings.HasPrefix(result.Content, prefix) || !strings.HasSuffix(result.Content, suffix) {
 		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped MCP connect failure", result.IsError, result.Content)
 	}

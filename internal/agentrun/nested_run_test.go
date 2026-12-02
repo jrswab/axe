@@ -583,7 +583,7 @@ func TestRun_NestedBudgetSiblings(t *testing.T) {
 				t.Errorf("A result = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", a.IsError, a.Output, "a done")
 			}
 			assertOneMemoryEntry(t, dataHome, "a", "a done")
-			wantB := `Error: sub-agent "b" failed - budget exceeded before first LLM call` + nestedResultSuffix
+			wantB := `Error: sub-agent "b" failed (cause: ceiling) - budget exceeded before first LLM call. Retrying will not succeed; proceed without this result.`
 			if b := o.Calls[1]; !b.IsError || b.Output != wantB {
 				t.Errorf("B result = {IsError: %v, Output: %q}, want {IsError: true, Output: %q}", b.IsError, b.Output, wantB)
 			}
@@ -626,8 +626,9 @@ func TestCallAgent_RetryWithinDeadline(t *testing.T) {
 	})
 	elapsed := time.Since(start)
 
-	if !result.IsError || !strings.HasPrefix(result.Content, `Error: sub-agent "h" failed - `) || !strings.HasSuffix(result.Content, nestedResultSuffix) {
-		t.Errorf("result = {IsError: %v, Content: %q}, want a wrapped failure", result.IsError, result.Content)
+	want := `Error: sub-agent "h" failed (cause: ceiling) - timeout: context deadline exceeded. Retrying will not succeed; proceed without this result.`
+	if !result.IsError || result.Content != want {
+		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
 	}
 	if elapsed >= 5*time.Second {
 		t.Errorf("elapsed = %v, want under 5s (the backoff)", elapsed)

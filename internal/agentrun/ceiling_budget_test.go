@@ -48,8 +48,9 @@ func TestCallAgent_OmittedBudgetNeverTightens(t *testing.T) {
 				GlobalConfig:  &config.GlobalConfig{},
 			})
 
-			if result.IsError || result.Content != "t2" {
-				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "t2")
+			want := "Error: sub-agent \"h\" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.\nPartial result:\nt2"
+			if !result.IsError || result.Content != want {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
 			}
 			if got := mock.RequestCount(); got != 2 {
 				t.Errorf("LLM requests = %d, want 2", got)
@@ -226,8 +227,9 @@ func TestCallAgent_OwnBudgetTightens(t *testing.T) {
 				if len(o.Calls) == 0 {
 					t.Fatalf("Calls is empty, want the call_agent record")
 				}
-				if c := o.Calls[0]; c.IsError || c.Output != "c2" {
-					t.Errorf("call_agent result = {IsError: %v, Output: %q}, want {IsError: false, Output: %q}", c.IsError, c.Output, "c2")
+				wantOutput := "Error: sub-agent \"c\" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.\nPartial result:\nc2"
+				if c := o.Calls[0]; !c.IsError || c.Output != wantOutput {
+					t.Errorf("call_agent result = {IsError: %v, Output: %q}, want {IsError: true, Output: %q}", c.IsError, c.Output, wantOutput)
 				}
 			},
 		},
@@ -259,8 +261,9 @@ func TestCallAgent_OwnBudgetTightens(t *testing.T) {
 					GlobalConfig:  &config.GlobalConfig{},
 				})
 
-				if result.IsError || result.Content != "Delegating" {
-					t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, "Delegating")
+				wantDelegating := "Error: sub-agent \"c\" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.\nPartial result:\nDelegating"
+				if !result.IsError || result.Content != wantDelegating {
+					t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, wantDelegating)
 				}
 				if got := mock.RequestCount(); got != 2 {
 					t.Errorf("LLM requests = %d, want 2", got)
@@ -270,7 +273,7 @@ func TestCallAgent_OwnBudgetTightens(t *testing.T) {
 						t.Errorf("request %d carries ROLE-G2, want no g2 request", i)
 					}
 				}
-				want := `[sub-agent] "g2" failed: budget exceeded before first LLM call`
+				want := `[sub-agent] "g2" failed (cause: ceiling): budget exceeded before first LLM call`
 				if !strings.Contains(buf.String(), want) {
 					t.Errorf("stderr = %q, want it to contain %q", buf.String(), want)
 				}

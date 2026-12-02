@@ -48,31 +48,31 @@ func TestCallAgent_DepthCheckOrder(t *testing.T) {
 			name: "empty agent",
 			call: provider.ToolCall{ID: "c1", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "", "task": "T"}},
 			opts: Parent{AllowedAgents: []string{"h"}, Depth: 3, MaxDepth: 3},
-			want: `call_agent error: "agent" argument is required`,
+			want: `Error: sub-agent "" failed (cause: config) - "agent" argument is required. Retrying will not succeed; proceed without this result.`,
 		},
 		{
 			name: "empty task",
 			call: provider.ToolCall{ID: "c1", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "h", "task": ""}},
 			opts: Parent{AllowedAgents: []string{"h"}, Depth: 3, MaxDepth: 3},
-			want: `call_agent error: "task" argument is required`,
+			want: `Error: sub-agent "h" failed (cause: config) - "task" argument is required. Retrying will not succeed; proceed without this result.`,
 		},
 		{
 			name: "agent not allowed",
 			call: provider.ToolCall{ID: "c1", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "z", "task": "T"}},
 			opts: Parent{AllowedAgents: []string{"h"}, Depth: 3, MaxDepth: 3},
-			want: `call_agent error: agent "z" is not in this agent's sub_agents list`,
+			want: `Error: sub-agent "z" failed (cause: config) - agent "z" is not in this agent's sub_agents list. Retrying will not succeed; proceed without this result.`,
 		},
 		{
 			name: "remaining 0 at depth 0",
 			call: nestedCall("h"),
 			opts: Parent{AllowedAgents: []string{"h"}, Depth: 0, MaxDepth: 0},
-			want: "call_agent error: maximum sub-agent depth (0) reached",
+			want: `Error: sub-agent "h" failed (cause: ceiling) - maximum sub-agent depth (0) reached. Retrying will not succeed; proceed without this result.`,
 		},
 		{
 			name: "remaining 0 at depth 5",
 			call: nestedCall("h"),
 			opts: Parent{AllowedAgents: []string{"h"}, Depth: 5, MaxDepth: 5},
-			want: "call_agent error: maximum sub-agent depth (5) reached",
+			want: `Error: sub-agent "h" failed (cause: ceiling) - maximum sub-agent depth (5) reached. Retrying will not succeed; proceed without this result.`,
 		},
 	}
 	for _, tc := range tests {
@@ -271,7 +271,7 @@ func TestRun_OwnMaxDepthTightens(t *testing.T) {
 		t.Errorf("g tools = %v, want only read_file", names)
 	}
 	got := anthropicToolResults(t, mock.Requests[3].Body)["ca-x"]
-	want := provider.ToolResult{CallID: "ca-x", Content: "call_agent error: maximum sub-agent depth (2) reached", IsError: true}
+	want := provider.ToolResult{CallID: "ca-x", Content: `Error: sub-agent "x" failed (cause: ceiling) - maximum sub-agent depth (2) reached. Retrying will not succeed; proceed without this result.`, IsError: true}
 	if got != want {
 		t.Errorf("g's call_agent result = %+v, want %+v", got, want)
 	}

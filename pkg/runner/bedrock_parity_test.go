@@ -929,7 +929,12 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 		if tt.category != "" && !tt.nestedUncategorised {
 			wantMessage = string(tt.category) + ": " + wantMessage
 		}
-		want := provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed - ` + wantMessage + `. You may retry or proceed without this result.`}
+		var want provider.ToolResult
+		if tt.name == "cancellation_after_request" {
+			want = provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed (cause: cancelled) - context canceled. The run was cancelled.`}
+		} else {
+			want = provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed (cause: runtime) - ` + wantMessage + `. You may retry or proceed without this result.`}
+		}
 		if got != want {
 			t.Errorf("Nested failure = %+v, want %+v", got, want)
 		}

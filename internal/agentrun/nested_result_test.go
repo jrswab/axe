@@ -26,8 +26,11 @@ import (
 // nestedResultModel is the model line every characterization sub-agent uses.
 const nestedResultModel = "model = \"anthropic/claude-sonnet-4-20250514\"\n"
 
-// nestedResultSuffix ends every wrapped sub-agent failure.
+// nestedResultSuffix ends every runtime wrapped sub-agent failure.
 const nestedResultSuffix = ". You may retry or proceed without this result."
+
+// nestedResultConfigSuffix ends every config wrapped sub-agent failure.
+const nestedResultConfigSuffix = ". Retrying will not succeed; proceed without this result."
 
 // nestedCall builds a call_agent tool call for agentName with task "T".
 func nestedCall(agentName string) provider.ToolCall {
@@ -88,34 +91,34 @@ func TestCallAgent_CheckOrder(t *testing.T) {
 			agentName: "h",
 			toml:      "name = \"h\"\nmodel = \"/\"\nworkdir = \"~/x\"\n",
 			homeEmpty: true,
-			want:      `Error: sub-agent "h" failed - invalid model for agent "h": invalid model format "/": empty provider` + nestedResultSuffix,
+			want:      `Error: sub-agent "h" failed (cause: config) - invalid model for agent "h": invalid model format "/": empty provider` + nestedResultConfigSuffix,
 		},
 		{
 			name:      "workdir before files",
 			agentName: "h",
 			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = \"~/x\"\nfiles = [\"[\"]\n",
 			homeEmpty: true,
-			want:      `Error: sub-agent "h" failed - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultSuffix,
+			want:      `Error: sub-agent "h" failed (cause: config) - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultConfigSuffix,
 		},
 		{
 			name:      "files before skill",
 			agentName: "h",
 			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = %WORKDIR%\nfiles = [\"[\"]\nskill = \"missing/SKILL.md\"\n",
-			want:      `Error: sub-agent "h" failed - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultSuffix,
+			want:      `Error: sub-agent "h" failed (cause: config) - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultConfigSuffix,
 		},
 		{
 			name:       "skill before provider open",
 			agentName:  "h",
 			toml:       "name = \"h\"\n" + nestedResultModel + "skill = \"missing/SKILL.md\"\n",
 			keyEmpty:   true,
-			wantPrefix: `Error: sub-agent "h" failed - failed to load skill for agent "h": skill not found: tried `,
-			wantSuffix: nestedResultSuffix,
+			wantPrefix: `Error: sub-agent "h" failed (cause: config) - failed to load skill for agent "h": skill not found: tried `,
+			wantSuffix: nestedResultConfigSuffix,
 		},
 		{
 			name:      "long name not allowed",
 			agentName: longName,
-			want:      `call_agent error: agent "` + longName + `" is not in this agent's sub_agents list`,
-			wantLen:   4161,
+			want:      `Error: sub-agent "` + longName + `" failed (cause: config) - agent "` + longName + `" is not in this agent's sub_agents list. Retrying will not succeed; proceed without this result.`,
+			wantLen:   8341,
 		},
 	}
 	for _, tc := range tests {
@@ -171,22 +174,22 @@ func TestCallAgent_SetupFailureText(t *testing.T) {
 			toml:      "name = \"h\"\n" + nestedResultModel + "workdir = \"~/x\"\n",
 			homeEmpty: true,
 			want: func(string) string {
-				return `Error: sub-agent "h" failed - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultSuffix
+				return `Error: sub-agent "h" failed (cause: config) - failed to resolve workdir for agent "h": failed to expand ~: $HOME is not defined` + nestedResultConfigSuffix
 			},
 		},
 		{
 			name: "files",
 			toml: "name = \"h\"\n" + nestedResultModel + "workdir = %WORKDIR%\nfiles = [\"[\"]\n",
 			want: func(string) string {
-				return `Error: sub-agent "h" failed - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultSuffix
+				return `Error: sub-agent "h" failed (cause: config) - failed to resolve files for agent "h": invalid glob pattern "[": syntax error in pattern` + nestedResultConfigSuffix
 			},
 		},
 		{
 			name: "skill",
 			toml: "name = \"h\"\n" + nestedResultModel + "skill = \"missing/SKILL.md\"\n",
 			want: func(configHome string) string {
-				return `Error: sub-agent "h" failed - failed to load skill for agent "h": skill not found: tried ` +
-					filepath.Join(configHome, "axe", "missing", "SKILL.md") + nestedResultSuffix
+				return `Error: sub-agent "h" failed (cause: config) - failed to load skill for agent "h": skill not found: tried ` +
+					filepath.Join(configHome, "axe", "missing", "SKILL.md") + nestedResultConfigSuffix
 			},
 		},
 	}
@@ -235,7 +238,7 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 			servers: func(t *testing.T) string {
 				return "[[mcp_servers]]\nname = \"s\"\nurl = \"" + closedServerURL(t) + "/mcp\"\ntransport = \"streamable-http\"\n"
 			},
-			wantPrefix:   `Error: sub-agent "h" failed - failed to connect MCP server "s": connect MCP server "s": `,
+			wantPrefix:   `Error: sub-agent "h" failed (cause: runtime) - failed to connect MCP server "s": connect MCP server "s": `,
 			wantContains: "connection refused",
 		},
 		{
@@ -243,7 +246,7 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 			servers: func(*testing.T) string {
 				return "[[mcp_servers]]\nname = \"s\"\nurl = \"http://127.0.0.1:1/mcp\"\ntransport = \"streamable-http\"\n[mcp_servers.headers]\nAuthorization = \"${" + unsetVar + "}\"\n"
 			},
-			want: `Error: sub-agent "h" failed - failed to connect MCP server "s": header "Authorization": environment variable "` + unsetVar + `" is not set or empty` + nestedResultSuffix,
+			want: `Error: sub-agent "h" failed (cause: config) - failed to connect MCP server "s": header "Authorization": environment variable "` + unsetVar + `" is not set or empty` + nestedResultConfigSuffix,
 		},
 		{
 			name: "list error",
@@ -251,7 +254,7 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 				srv := newListErrorMCPServer(t)
 				return "[[mcp_servers]]\nname = \"s\"\nurl = \"" + srv.URL + "\"\ntransport = \"streamable-http\"\n"
 			},
-			want: `Error: sub-agent "h" failed - failed to list MCP tools from "s": calling "tools/list": list exploded` + nestedResultSuffix,
+			want: `Error: sub-agent "h" failed (cause: runtime) - failed to list MCP tools from "s": calling "tools/list": list exploded` + nestedResultSuffix,
 		},
 		{
 			name: "register collision",
@@ -261,7 +264,7 @@ func TestCallAgent_MCPFailureText(t *testing.T) {
 				return "[[mcp_servers]]\nname = \"a\"\nurl = \"" + a.URL + "\"\ntransport = \"streamable-http\"\n" +
 					"[[mcp_servers]]\nname = \"b\"\nurl = \"" + b.URL + "\"\ntransport = \"streamable-http\"\n"
 			},
-			want: `Error: sub-agent "h" failed - failed to register MCP tools from "b": MCP tool "greet" collision between servers "a" and "b"` + nestedResultSuffix,
+			want: `Error: sub-agent "h" failed (cause: config) - failed to register MCP tools from "b": MCP tool "greet" collision between servers "a" and "b"` + nestedResultConfigSuffix,
 		},
 	}
 	for _, tc := range tests {
@@ -341,15 +344,15 @@ func TestCallAgent_BudgetBeforeFirstCall(t *testing.T) {
 		Stderr:        &stderr,
 	})
 
-	want := `Error: sub-agent "h" failed - budget exceeded before first LLM call` + nestedResultSuffix
+	want := `Error: sub-agent "h" failed (cause: ceiling) - budget exceeded before first LLM call. Retrying will not succeed; proceed without this result.`
 	if !result.IsError || result.Content != want {
 		t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
 	}
 	if got := mock.RequestCount(); got != 0 {
 		t.Errorf("LLM requests = %d, want 0", got)
 	}
-	if got := strings.Count(stderr.String(), "[sub-agent] \"h\" failed: budget exceeded before first LLM call\n"); got != 2 {
-		t.Errorf("failed lines = %d, want 2 (stderr %q)", got, stderr.String())
+	if got := strings.Count(stderr.String(), "[sub-agent] \"h\" failed (cause: ceiling): budget exceeded before first LLM call\n"); got != 1 {
+		t.Errorf("failed lines = %d, want 1 (stderr %q)", got, stderr.String())
 	}
 }
 
@@ -363,6 +366,8 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 		limit        int
 		responses    []testutil.MockLLMResponse
 		wantContent  string
+		wantMemory   string
+		wantIsError  bool
 		wantRequests int
 	}{
 		{
@@ -371,6 +376,8 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 			limit:        5,
 			responses:    []testutil.MockLLMResponse{testutil.AnthropicResponseWithTokens("final", 10, 10)},
 			wantContent:  "final",
+			wantMemory:   "final",
+			wantIsError:  false,
 			wantRequests: 1,
 		},
 		{
@@ -380,7 +387,11 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 			responses: []testutil.MockLLMResponse{testutil.AnthropicToolUseResponseWithTokens("reading", []testutil.MockToolCall{
 				{ID: "rf1", Name: "read_file", Input: map[string]string{"path": "x.txt"}},
 			}, 10, 10)},
-			wantContent:  "reading",
+			wantContent: `Error: sub-agent "h" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.
+Partial result:
+reading`,
+			wantMemory:   "reading",
+			wantIsError:  true,
 			wantRequests: 1,
 		},
 		{
@@ -394,7 +405,11 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 				}),
 				testutil.AnthropicResponseWithTokens("g done", 10, 10),
 			},
-			wantContent:  "Delegating",
+			wantContent: `Error: sub-agent "h" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.
+Partial result:
+Delegating`,
+			wantMemory:   "Delegating",
+			wantIsError:  true,
 			wantRequests: 2,
 		},
 	}
@@ -418,13 +433,13 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 				BudgetTracker: budget.New(tc.limit),
 			})
 
-			if result.IsError || result.Content != tc.wantContent {
-				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, tc.wantContent)
+			if result.IsError != tc.wantIsError || result.Content != tc.wantContent {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: %v, Content: %q}", result.IsError, result.Content, tc.wantIsError, tc.wantContent)
 			}
 			if got := mock.RequestCount(); got != tc.wantRequests {
 				t.Errorf("LLM requests = %d, want %d", got, tc.wantRequests)
 			}
-			assertOneMemoryEntry(t, dataHome, "h", tc.wantContent)
+			assertOneMemoryEntry(t, dataHome, "h", tc.wantMemory)
 		})
 	}
 }
@@ -435,47 +450,52 @@ func TestCallAgent_BudgetAfterResponse(t *testing.T) {
 func TestCallAgent_VerboseFailureLineCount(t *testing.T) {
 	tests := []struct {
 		name            string
-		agent           string
+		agentName       string
 		toml            string
 		responses       []testutil.MockLLMResponse
 		task            string
 		nilStderr       bool
+		wantCause       string
 		wantFailedLines int
 		wantCallingLine string
 		wantNoneOf      []string
 	}{
 		{
 			name:            "provider call failure",
-			agent:           "h",
+			agentName:       "h",
 			toml:            "name = \"h\"\n" + nestedResultModel,
 			responses:       []testutil.MockLLMResponse{testutil.AnthropicErrorResponse(500, "api_error", "boom")},
 			task:            "T",
-			wantFailedLines: 2,
+			wantCause:       "runtime",
+			wantFailedLines: 1,
 			wantNoneOf:      []string{"Duration:", "[turn", "Tokens:"},
 		},
 		{
 			name:            "load failure",
-			agent:           "missing",
+			agentName:       "missing",
 			task:            "T",
+			wantCause:       "config",
 			wantFailedLines: 1,
 		},
 		{
 			name:            "task of 80 characters",
-			agent:           "missing",
+			agentName:       "missing",
 			task:            strings.Repeat("x", 80),
+			wantCause:       "config",
 			wantFailedLines: 1,
 			wantCallingLine: `[sub-agent] Calling "missing" (depth 1) with task: ` + strings.Repeat("x", 80) + "\n",
 		},
 		{
 			name:            "task of 81 characters",
-			agent:           "missing",
+			agentName:       "missing",
 			task:            strings.Repeat("y", 81),
+			wantCause:       "config",
 			wantFailedLines: 1,
 			wantCallingLine: `[sub-agent] Calling "missing" (depth 1) with task: ` + strings.Repeat("y", 80) + "...\n",
 		},
 		{
 			name:      "nil stderr",
-			agent:     "missing",
+			agentName: "missing",
 			task:      "T",
 			nilStderr: true,
 		},
@@ -484,7 +504,7 @@ func TestCallAgent_VerboseFailureLineCount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			agentsDir := setupToolTestAgentsDir(t)
 			if tc.toml != "" {
-				writeToolTestAgent(t, agentsDir, tc.agent, tc.toml)
+				writeToolTestAgent(t, agentsDir, tc.agentName, tc.toml)
 			}
 			mock := testutil.NewMockLLMServer(t, tc.responses)
 			t.Setenv("ANTHROPIC_API_KEY", "k")
@@ -492,10 +512,10 @@ func TestCallAgent_VerboseFailureLineCount(t *testing.T) {
 			call := provider.ToolCall{
 				ID:        "nested-1",
 				Name:      tool.CallAgentToolName,
-				Arguments: map[string]string{"agent": tc.agent, "task": tc.task},
+				Arguments: map[string]string{"agent": tc.agentName, "task": tc.task},
 			}
 			parent := Parent{
-				AllowedAgents: []string{tc.agent},
+				AllowedAgents: []string{tc.agentName},
 				MaxDepth:      3,
 				GlobalConfig:  &config.GlobalConfig{},
 				AgentsDir:     t.TempDir(),
@@ -519,7 +539,8 @@ func TestCallAgent_VerboseFailureLineCount(t *testing.T) {
 			}
 
 			out := stderr.String()
-			if got := strings.Count(out, `[sub-agent] "`+tc.agent+`" failed: `); got != tc.wantFailedLines {
+			needle := `[sub-agent] "` + tc.agentName + `" failed (cause: ` + tc.wantCause + `): `
+			if got := strings.Count(out, needle); got != tc.wantFailedLines {
 				t.Errorf("failed lines = %d, want %d (stderr %q)", got, tc.wantFailedLines, out)
 			}
 			if tc.wantCallingLine != "" && !strings.Contains(out, tc.wantCallingLine) {
@@ -667,6 +688,7 @@ func TestCallAgent_OwnCeilingsTighten(t *testing.T) {
 		wantContent  string
 		wantRequests int
 		wantCallTool bool
+		wantError    bool
 	}{
 		{
 			name:         "own max_depth",
@@ -685,8 +707,9 @@ func TestCallAgent_OwnCeilingsTighten(t *testing.T) {
 				}),
 				testutil.AnthropicResponse("final"),
 			},
-			wantContent:  "reading",
+			wantContent:  "Error: sub-agent \"h\" failed (cause: ceiling) - budget exceeded. Retrying will not succeed; proceed without this result.\nPartial result:\nreading",
 			wantRequests: 1,
+			wantError:    true,
 		},
 	}
 	for _, tc := range tests {
@@ -705,8 +728,8 @@ func TestCallAgent_OwnCeilingsTighten(t *testing.T) {
 				GlobalConfig:  &config.GlobalConfig{},
 			})
 
-			if result.IsError || result.Content != tc.wantContent {
-				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: false, Content: %q}", result.IsError, result.Content, tc.wantContent)
+			if result.IsError != tc.wantError || result.Content != tc.wantContent {
+				t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: %v, Content: %q}", result.IsError, result.Content, tc.wantError, tc.wantContent)
 			}
 			if got := mock.RequestCount(); got != tc.wantRequests {
 				t.Fatalf("LLM requests = %d, want %d", got, tc.wantRequests)

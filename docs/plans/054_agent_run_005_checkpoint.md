@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
 - Current phase: `execute`
-- Current task: S1 and S2: projection and early rejection
+- Current task: S1–S6 passing implementation commit
 - Task states — checklist checkboxes render from this list:
 - T1.1: `unchecked`
 - T1.2: `unchecked`
@@ -52,8 +52,8 @@
 - T8.5: `unchecked`
 - T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit restart intent and sync, then preserve S1 RED and continue projection
-- Last completed phase/task/gate and timestamp: Restart validation, S1/S2 ledger, and sync intent, 2026-12-02T11:27:52.886808+00:00
+- Next safe action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test
+- Last completed phase/task/gate and timestamp: Formatting passed, scoped commit and whole-suite test gate in flight, 2026-12-02T12:00:57.882561+00:00
 
 ## Gate evidence
 
@@ -509,8 +509,476 @@ Approved fact map S2 (R3/D5, T2.1–T2.3): EmptyAgentName, EmptyTask, AgentNotAl
 
 - Next action: Commit restart intent and sync, then preserve S1 RED and continue projection
 
+### Resume sync passed, S2 RED in flight
+
+- Gate: Resume sync passed, S2 RED in flight
+- Commands/results:
+factory-commit recorded restart intent only at f73b23d16e4149730a1675539436ce3e9c5bc492. factory-sync --wip exit 0: {branch:20261126-arch-improve, base:origin/master, head_before:f73b23d16e4149730a1675539436ce3e9c5bc492, ahead:166, behind:0, shared_files:[], conflicts:[], synced:true}; no merge, no WIP SHA. Same source as saved S1 RED. In flight: test author rewrites only explicitly approved R3/T2.1 early rejection text assertions and captures RED before production. S1 RED remains untouched. S1/S2 integration order and deferred grep are in the previous decision ledger entry.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Capture R3 RED before the coupled production edits
+
+### S2 RED recorded and S1/S2 production in flight
+
+- Gate: S2 RED recorded and S1/S2 production in flight
+- Commands/results:
+First T2.1 dispatch did not edit or test: compared raw sha1sum to Git blob ID. Retry is mechanical, local/reversible, inside T2.1, changes no acceptance/assertion or cap, skips no gate/review. Retry used git hash-object -- internal/agentrun/nested_projection_test.go returning 1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed, unchanged. At f73b23d16e4149730a1675539436ce3e9c5bc492, `go test ./internal/agentrun -run '^TestExecuteCallAgent_(EmptyAgentName|EmptyTask|AgentNotAllowed|DepthLimitReached)$' -v` exits 1: 5 changed text pins still have old call_agent error prefix (empty agent, empty task, disallowed agent, depth N3 and N1). not_offered passes unchanged. Changed only 5 exact pins in internal/agentrun/call_agent_test.go. In flight: implement S1/S2 per previously recorded map and rerun focused checks, touched-package race and scoped lint. Do not change later slices' assertions or ship a failing suite; if implementation already couples later slices, return concrete failures and the smallest in-scope passing unit, without widening this dispatch.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `a5a2b4ccdfbcc12c0c30ebeaf3ef1f1ea2043469` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_test.go
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Implement S1 and S2 production and verify their RED tests unchanged
+
+### S1/S2 writer result and independent verification intent
+
+- Gate: S1/S2 writer result and independent verification intent
+- Commands/results:
+Writer at f73b23d reported both exact RED selectors GREEN, S1/S2 owned cases and Bedrock parity GREEN, golangci-lint scoped exit 0, exact grep for call_agent error: exit 1 (none), RED blob unchanged. Touched race internal/agentrun and pkg/runner: nonzero, reported failures tied to S3/S4/S6, not a passing gate. Read-only diff inspection found only scope paths and no staged changes; helper-level coverage and exact T1.4 closure not yet demonstrated. In flight: independent test verification runs the unchanged RED selectors, exact T1.4 and T2.3, and touched-package race to inventory failures. No checkout writes. Do not mark any task checked or commit failing work as passing.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `3156209415fe8fffd6025e087e96950521915d58` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Capture exact independent S1/S2 verification and inventory coupled failures
+
+### S1/S2 gate failures, decision ledger, and S3 RED in flight
+
+- Gate: S1/S2 gate failures, decision ledger, and S3 RED in flight
+- Commands/results:
+Independent verification at f73b23d with eight tracked GO paths changed and one untracked RED file: S1 TestCallAgent_OutcomeProjection (5/5) and S2 TestExecuteCallAgent_(EmptyAgentName|EmptyTask|AgentNotAllowed|DepthLimitReached) exit 0. S1 blob 1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed. T1.4 exact agregrate agentrun selector exit 1, Bedrock parity exit 0. `go test -race ./internal/agentrun ./pkg/runner` exit 1 (runner passed). Five failures across both: TestCallAgent_OwnBudgetTightens/child_limit_stops_a_grandchild_before_its_first_call (B1 item 3 verbose); TestCallAgent_BudgetBeforeFirstCall (P6 item 4 old wrapper/count); TestCallAgent_VerboseFailureLineCount (P6 item 6 count/needle); TestRun_NestedBudgetSiblings (P6 item 10 old wrapper); TestCallAgent_RetryWithinDeadline (P6 item 11 old wrapper). Exact legacy grep exits 1 (none). T1.1 needs additional ceiling with partial and empty-name coverage; T2.3 needs explicit review of unchanged zero-request code path/order, no assertions removed. No gate passed by substitution.
+Decision ledger: defer first passing commit and T1.4 broad rerun until the behavior-coupled S3/S4/S6 pins are made green, proceeding in existing slice order including S5. This local and reversible passing-commit grouping is entirely within 005 and keeps the exact tests, assertions after authorized fact maps, independent axes, caps and all gates. Record RED for each changed behavior and gate all included tasks; no unchecked work may be reported green by grouping. Do not push a knowingly failing commit as passing. For S6, test against pre-projection source to establish genuine RED because its implementation was advanced by S1; keep test bytes unchanged and do not change the live worktree to run the pre-change control.
+Approved fact map S3 (P6 4/5/10/12, R4/D7, B1 2/3/4/8): budget before first call keeps the before-first detail, no partial, existing IsError, ID, zero requests and other assertions; D1 adds ceiling and D2 no-retry advice; S6 handles count 2→1 under D10, or T3.2 in shared passing unit. BudgetAfterResponse's two stopped rows are distinct and preserve exact raw reading and Delegating as partial text, 1 and 2 requests, same raw memory per row, status false→true only per R4. Final response over budget remains ok (D7). Sibling B remains failed before first call with same detail, ID and side effects under ceiling advice; A and diagnostics counts unrelated to D10 stay unchanged. B1 2/3/4/8 result cases keep exact t2 (all omitted-budget rows plus zero-own), c2, Delegating, reading respectively as partial under ceiling line, with IsError true instead of false per approval, same request counts, check-order, memory, tool offering and unaffected depth row. B1 3 verbose grandchild retains precise g2 before-first detail and identity/count under cause label; S6 shares same assertion, not a second rewrite. P6 12 shared suffix keeps exact runtime advice for runtime tests, with separate ceiling/config advice for approved rows. No other facts change. In flight: T3.1 writer captures pre-production RED for missing after-response ceiling behavior. Keep the five known cross-slice failures visible.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `fddead44f66e239ab7f4db5ba8bad3e9092a9da0` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Capture S3 RED for budget after response, then implement S3 and add bounded JSON acceptance
+
+### S3 behavioral RED and next dispatch
+
+- Gate: S3 behavioral RED and next dispatch
+- Commands/results:
+At f73b23d, `go test ./internal/agentrun -run '^(TestCallAgent_Budget(BeforeFirstCall|AfterResponse)|TestRun_NestedBudgetSiblings)$' -v` exit 1. Two genuine after-response RED cases: stop_before_tools returns false/plain reading; budget_check_before_a_later_turn returns false/plain Delegating; expected true/exact ceiling with unchanged raw text in partial block. Changed pins only in nested_result_test.go and nested_run_test.go. D7 final reply and sibling B pass; before-first text passes but old verbose assertion fails, still deferred. In flight: implement S3 in nested adapter and finish T3.2–T3.5 plus missing T1.1 helper coverage with preserved first RED. All later tests and unaffected pins stay in place. T3.4 must actually assert both bounded JSON projections and nested vs top-level separation. If missing shape cannot be produced within spec, report exact missing path and do not change contract.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `835d896057a27d53932da5d1ab9150d11206afef` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/nested_projection_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+```
+
+- Next action: Implement nested budget ceiling, add focused acceptance, and verify T3 case outcomes
+
+### S3 writer result; S4 ledger and RED intent
+
+- Gate: S3 writer result; S4 ledger and RED intent
+- Commands/results:
+S3 writer at f73b23d: after-response budget result has a ceiling error and raw text. Focused budget-after-response, tightens, siblings, helper, and pkg/runner bounded JSON tests passed; scoped lint returned 0. Both ca-1 output strings are under their existing 1024-byte per-output cutoff (whole stdout 1046 bytes). Separate top-level assertions already exist in TestOptionsMapping_MaxTokens and cmd/run_test.go; actual separate rerun still needed. Touched race (internal/agentrun and pkg/runner) exit 1: runner green, residual before-first verbose, VerboseFailureLineCount and RetryWithinDeadline. No task gate marked complete.
+Approved map S4, R5/D4/D6/R9, T4.1–T4.3 and B1 #1: deadline during a tool retains the deadline detail, ceiling cause/advice, asserted timing/requests and adds last response exactly `running` under Partial result. Cancelled rows retain cancel details and no partial. P6 #11 RetryWithinDeadline keeps timeout/retry timing, existing counts, detail and flags, and changes only the approved cause-less result pin to ceiling text/advice. No changes to passed-deadline precedence or poll/classification sites. In flight: test writer adds the mandatory second-turn provider-failure case, stopping at RED before source edits.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `26956c3f56200a0ee75c28ef27f3a6ed1fa8fd12` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Capture deadline after response RED at the provider failure classification site
+
+### S4 initial RED and precise timing follow-up
+
+- Gate: S4 initial RED and precise timing follow-up
+- Commands/results:
+Initial S4 test at f73b23d, `go test ./internal/agentrun/ -run 'TestCallAgent_DeadlinePartialTextAfterSecondTurn' -v` exit 1 for missing Partial result with correct ceiling and two sends. The agent reported that the context was already expired before call entry. That does not prove the required second-turn expiry. In flight: refine only this new test to observe a live first request and a deadline transition from inside the second Send; preserve its assertions, then reproduce RED. No source changes yet.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `ab4b34cba254688f01aaa93ab009f149dd4986f8` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+c2153fa4cca3149e79651d48471287c3b529226b  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Prove the deadline expires inside the second provider call
+
+### S4 refined RED and production intent
+
+- Gate: S4 refined RED and production intent
+- Commands/results:
+At f73b23d, `go test ./internal/agentrun/ -run '^TestCallAgent_DeadlinePartialTextAfterSecondTurn$' -v -count=1` exit 1 twice. Live first Send, second Send waits for context deadline, returns explicit ctx.Err(). Exact ceiling text, IsError, CallID and two sends observed, but no Partial result:\nfirst response. RED blob c76147d67d01cfbe05251f7ce3d113c3488c0ecf. In flight: carry last response through ceiling projection only, verify both required S4 cases, and apply previously recorded approved fact map. Preserve new test and classify every remaining failure.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `fdb1fbdc45158d539fa0fd7945a457ff75185edf` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+c76147d67d01cfbe05251f7ce3d113c3488c0ecf  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Implement the ceiling projection of last response text, then rerun S4 selectors
+
+### S4 writer result; S5/S6 RED intent
+
+- Gate: S4 writer result; S5/S6 RED intent
+- Commands/results:
+S4 writer at f73b23d: scoped lint 0 issues; second-turn deadline RED test (blob c76147d6) passes unchanged; TestLoopFailureOutcome, TestRunNested_ContextEndCauses (including tool expiry), TestCallAgent_RetryWithinDeadline and named timeout/cancel regressions pass under race. Combined touched race still fails on only BeforeFirstCall and VerboseFailureLineCount (S6), runner passes. In flight: S5 test-first narrowest reachable defensive boundary (R6/T5.1) and S6 behavioral test for verbose D10 (R7/T6.1). Finish writing/capturing RED before S5 production. S6 test must run on pre-projection equivalent source without altering live worktree; record control and current-source results. No production scope expansion and no test weakening.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `c7dc1acd23e0ce4f8a9e80c533d5247133dfb420` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/loop_failure_outcome_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+6bd90ceef8a1e04a7a9aac445eb2b77a99f155df  "internal/agentrun/loop_failure_outcome_test.go"
+c76147d67d01cfbe05251f7ce3d113c3488c0ecf  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Capture tool-resolution RED and the pre-projection verbose control
+
+### S5 control results, S6 RED and fact map; implementation intent
+
+- Gate: S5 control results, S6 RED and fact map; implementation intent
+- Commands/results:
+At f73b23d, the R6 exact helper test cannot compile against the archived pre-S1 source (missing failureResult), and passes against S1 projection, while the defensive branch still returns bare ToolResult. R6 requires narrow projection coverage and independent review of the actual branch because TOML validation rejects unknown tools (internal/agent/agent_test.go:941). Compile-only RED is not a behavior result. Decision: locally extract the existing private tool selection block without changing behavior, then exercise it with an unregistered name in a real registry for RED; only then route failure through the common projection. This preserves exact R6 acceptance, has no production injection or public API, and bypasses no test, review or cap. Keep the existing narrow projection test.
+R7 new verbose table, same bytes: archived f73b23d fails on absent rejection diagnostic and duplicate provider diagnostics; ok/nil cases pass. Live tree passes all rows because S1 already wired the single projection. Approved S6 fact map R7/D10, T6.2/P6 4,6 and B1 3: preserve failed-call identity, exact detail (including newlines), presence/order of existing Calling lines and absence of unrelated diagnostics; change old duplicated count 2 to 1 and update needle to exact cause-bearing diagnostic. Keep per-row distinctions and unrelated assertions. B1 3 g2 approved exact needle already changed in T3.2; do not rewrite it again. In flight: finish S5 red/green and S6 coupled pins, then run all coupled gates.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `821bf6ce528e20fe16bd69d4faff0f0a81e14227` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/loop_failure_outcome_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? internal/agentrun/nested_tool_projection_test.go
+?? internal/agentrun/nested_verbose_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+6bd90ceef8a1e04a7a9aac445eb2b77a99f155df  "internal/agentrun/loop_failure_outcome_test.go"
+c76147d67d01cfbe05251f7ce3d113c3488c0ecf  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+27c595ee9b9918a40b73cdf6c3ece6f85b2b0d9d  "internal/agentrun/nested_tool_projection_test.go"
+ae2edb73c029aaf0b2a31bde77b907807e732dd0  "internal/agentrun/nested_verbose_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Implement defensive tool-resolution projection and close the verbose assertions
+
+### S1–S6 writer outcome and integrity inspection intent
+
+- Gate: S1–S6 writer outcome and integrity inspection intent
+- Commands/results:
+At f73b23d writer reports T1.4 both focused suites pass; T2.3 check-order tests and unchanged early bypass pass; R4 dual JSON and separate top-level CLI exit 4 and library BudgetExceededError tests pass; exact legacy grep exit 1 (no matches); touched race internal/agentrun and pkg/runner both pass and scoped lint 0 issues. S5 tests cover actual private registry error and exact projection, not genuine branch-level RED. Writer disclosed that git checkout overwrote its predecessor's work in cause_test.go, then it reconstructed the approved pins. In flight: independent byte/content comparison against pre-dispatch checkpoint object 821bf6ce528e20fe16bd69d4faff0f0a81e14227, without applying it, to confirm no lost work and reconcile any differences. Inspect staged and unstaged paths; inspect any unformatted tests and R6 verification constraints. No push until reconciled.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `1b02aa830d05821a25b8a8c4b64d48551f088a60` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/loop_failure_outcome_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? internal/agentrun/nested_tool_projection_test.go
+?? internal/agentrun/nested_verbose_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+6bd90ceef8a1e04a7a9aac445eb2b77a99f155df  "internal/agentrun/loop_failure_outcome_test.go"
+c76147d67d01cfbe05251f7ce3d113c3488c0ecf  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+91cdf2ec980a84f104c1fa09d8dffd0df006a5f6  "internal/agentrun/nested_tool_projection_test.go"
+ae2edb73c029aaf0b2a31bde77b907807e732dd0  "internal/agentrun/nested_verbose_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Compare cause_test.go with the pre-writer checkpoint snapshot
+
+### Recovery compared; formatting and commit verification intent
+
+- Gate: Recovery compared; formatting and commit verification intent
+- Commands/results:
+Independent git diff of cause_test.go against pre-writer object 821bf6ce: comment and constant rename only, byte-equivalent expected values and all assertions preserved; no data lost. All seven untracked blob IDs match checkpoint. Index is empty. In flight: gofmt only the two flagged new S4 and S6 tests, rerun exact selectors and touched race. This local mechanical formatting preserves all assertions, earlier RED and subsequent verification, no bypass or cap reset. Prepare minimal required CHANGELOG/TAGS updates in same passing commit if applicable. Verify S5 exact scope as written: narrow projection test introduced before routing, private real-registry error test, branch independent review. No claims of branch-level RED or waived acceptance.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `18b013036462188e27df01794cc5b715d89a4af7` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/loop_failure_outcome_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? internal/agentrun/nested_tool_projection_test.go
+?? internal/agentrun/nested_verbose_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+6bd90ceef8a1e04a7a9aac445eb2b77a99f155df  "internal/agentrun/loop_failure_outcome_test.go"
+c76147d67d01cfbe05251f7ce3d113c3488c0ecf  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+91cdf2ec980a84f104c1fa09d8dffd0df006a5f6  "internal/agentrun/nested_tool_projection_test.go"
+ae2edb73c029aaf0b2a31bde77b907807e732dd0  "internal/agentrun/nested_verbose_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Format and verify candidate, then commit and launch HEAD-matched test gate
+
+### Formatting passed, scoped commit and whole-suite test gate in flight
+
+- Gate: Formatting passed, scoped commit and whole-suite test gate in flight
+- Commands/results:
+gofmt-only S4/S6 changed test hashes to d259399578f6b437474fda250d1b36cb826fa63b and 1f85d0f307e6a83f91da8294576edc54c53b78d8. S4/S6 focused checks and touched package races exited 0 (agentrun 44.8s; runner cached); git diff --check and scoped lint exit 0. Added contemporaneous CHANGELOG Fixed entry under standing authorization; TAGS registry still describes existing boundary. In flight: commit explicit S1–S6 paths and checkpoint, then launch declared test on resulting clean HEAD. Independent per-task axes are pending. S5 RED limitations remain explicit; no task boxes ticked.
+- HEAD commit SHA: `f73b23d16e4149730a1675539436ce3e9c5bc492`
+- Relevant work: `uncommitted` — stash ref `27a80fcab151ba6760dd7ca4df1ce4c808dcfd99` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M CHANGELOG.md
+ M docs/plans/054_agent_run_005_checkpoint.md
+ M internal/agentrun/call_agent_open_test.go
+ M internal/agentrun/call_agent_test.go
+ M internal/agentrun/cause_test.go
+ M internal/agentrun/ceiling_budget_test.go
+ M internal/agentrun/ceiling_deadline_test.go
+ M internal/agentrun/ceiling_depth_test.go
+ M internal/agentrun/nested.go
+ M internal/agentrun/nested_result_test.go
+ M internal/agentrun/nested_run_test.go
+ M pkg/runner/bedrock_parity_test.go
+?? internal/agentrun/ceiling_partial_test.go
+?? internal/agentrun/loop_failure_outcome_test.go
+?? internal/agentrun/nested_deadline_partial_test.go
+?? internal/agentrun/nested_projection_test.go
+?? internal/agentrun/nested_tool_projection_test.go
+?? internal/agentrun/nested_verbose_projection_test.go
+?? pkg/runner/ceiling_budget_json_test.go
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+f368132ecc76918ef50bd45fd1574faa089f89f5  "internal/agentrun/ceiling_partial_test.go"
+6bd90ceef8a1e04a7a9aac445eb2b77a99f155df  "internal/agentrun/loop_failure_outcome_test.go"
+d259399578f6b437474fda250d1b36cb826fa63b  "internal/agentrun/nested_deadline_partial_test.go"
+1dad613cd2bd66e3f4cbbcfbcf0b236e243cf5ed  "internal/agentrun/nested_projection_test.go"
+91cdf2ec980a84f104c1fa09d8dffd0df006a5f6  "internal/agentrun/nested_tool_projection_test.go"
+1f85d0f307e6a83f91da8294576edc54c53b78d8  "internal/agentrun/nested_verbose_projection_test.go"
+09e22c8abcfc563ce4b46ef3ec0f82baeb33e9db  "pkg/runner/ceiling_budget_json_test.go"
+```
+
+- Next action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: Commit restart intent and sync, then preserve S1 RED and continue projection
+- Next action: Commit scoped S1–S6 implementation and run HEAD-matched factory-gate test

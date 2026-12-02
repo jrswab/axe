@@ -51,7 +51,7 @@ type Parent struct {
 // result for the parent. It never returns an error: failures travel in the
 // result's Content with IsError set.
 //
-// @anchor:agentrun:integration Project a Nested Run's Outcome onto the call_agent tool result.
+// @anchor:agentrun:integration Project a Nested Run's Outcome onto the call_agent tool result, with the cause-line result and verbose diagnostic.
 func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provider.ToolResult {
 	// Step 1: Extract arguments
 	agentName := call.Arguments["agent"]
@@ -59,20 +59,12 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 
 	// Step 2: Validate agent name
 	if agentName == "" {
-		return provider.ToolResult{
-			CallID:  call.ID,
-			Content: `call_agent error: "agent" argument is required`,
-			IsError: true,
-		}
+		return failureResult(call.ID, agentName, CauseConfig, `"agent" argument is required`, "", opts)
 	}
 
 	// Step 3: Validate task
 	if task == "" {
-		return provider.ToolResult{
-			CallID:  call.ID,
-			Content: `call_agent error: "task" argument is required`,
-			IsError: true,
-		}
+		return failureResult(call.ID, agentName, CauseConfig, `"task" argument is required`, "", opts)
 	}
 
 	// Step 4: Validate agent is allowed
@@ -84,20 +76,12 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		}
 	}
 	if !allowed {
-		return provider.ToolResult{
-			CallID:  call.ID,
-			Content: fmt.Sprintf("call_agent error: agent %q is not in this agent's sub_agents list", agentName),
-			IsError: true,
-		}
+		return failureResult(call.ID, agentName, CauseConfig, fmt.Sprintf("agent %q is not in this agent's sub_agents list", agentName), "", opts)
 	}
 
 	// Step 5: Check depth limit
 	if opts.Depth >= opts.MaxDepth {
-		return provider.ToolResult{
-			CallID:  call.ID,
-			Content: fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", opts.Depth),
-			IsError: true,
-		}
+		return failureResult(call.ID, agentName, CauseCeiling, fmt.Sprintf("maximum sub-agent depth (%d) reached", opts.Depth), "", opts)
 	}
 
 	// Verbose: log before sub-agent call
@@ -115,10 +99,10 @@ func CallAgent(ctx context.Context, call provider.ToolCall, opts Parent) provide
 		return *plain
 	}
 
-	// Project the Outcome: only Text and Err.Error() decide the result until
-	// 005 adds the cause to the text.
+	// Project the Outcome: the cause decides the result, the advice and the
+	// verbose diagnostic.
 	if o.Err != nil {
-		return nestedErrorResult(call.ID, agentName, o.Err.Error(), opts)
+		return failureResult(call.ID, agentName, o.Err.Cause, o.Err.Error(), o.Text, opts)
 	}
 	if opts.Verbose && opts.Stderr != nil {
 		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q completed in %dms (%d chars returned)\n", agentName, time.Since(start).Milliseconds(), len(o.Text))
@@ -158,9 +142,28 @@ func nestedFailed(cause Cause, msg string) (Outcome, *provider.ToolResult) {
 	return failed(&Failure{Cause: cause, Msg: msg}), nil
 }
 
+// resolveConfiguredTools builds the tool registry and resolves the agent's
+// configured tools to provider.Tool definitions. On failure it returns a config
+// Failure whose message is the exact resolve detail. The defensive boundary:
+// TOML validation rejects unknown tools before this point, so no public input
+// reaches the failure branch.
+func resolveConfiguredTools(agentName string, toolNames []string) (*tool.Registry, []provider.Tool, *Failure) {
+	registry := tool.NewRegistry()
+	tool.RegisterAll(registry)
+	if len(toolNames) == 0 {
+		return registry, nil, nil
+	}
+	resolved, err := registry.Resolve(toolNames)
+	if err != nil {
+		return registry, nil, &Failure{Cause: CauseConfig, Msg: fmt.Sprintf("failed to resolve tools for agent %q: %s", agentName, err)}
+	}
+	return registry, resolved, nil
+}
+
 // runNested runs a validated call_agent call from the sub-agent load on and
-// returns its Outcome. A non-nil ToolResult is the defensive tool-resolve
-// failure, which CallAgent returns as is, without the wrapper.
+// returns its Outcome. Every failure travels in the Outcome so CallAgent
+// projects it through the common projection. The second value is always nil
+// (deliberate: signature kept unchanged, no non-nil ToolResult is returned).
 func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcome, *provider.ToolResult) {
 	// The direct parent's per-call timer starts when this call starts, so it
 	// covers setup too (D3).
@@ -288,19 +291,11 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 	}
 
 	// Resolve configured tools for the sub-agent
-	registry := tool.NewRegistry()
-	tool.RegisterAll(registry)
-	if len(cfg.Tools) > 0 {
-		resolvedTools, resolveErr := registry.Resolve(cfg.Tools)
-		if resolveErr != nil {
-			return Outcome{}, &provider.ToolResult{
-				CallID:  call.ID,
-				Content: fmt.Sprintf("failed to resolve tools for agent %q: %s", agentName, resolveErr),
-				IsError: true,
-			}
-		}
-		req.Tools = append(req.Tools, resolvedTools...)
+	registry, resolvedTools, resolveFailure := resolveConfiguredTools(agentName, cfg.Tools)
+	if resolveFailure != nil {
+		return failed(resolveFailure), nil
 	}
+	req.Tools = append(req.Tools, resolvedTools...)
 
 	mcpRouter, setupErr := connectMCP(callCtx, cfg.MCPServers, req, false, nil)
 	if setupErr != nil {
@@ -349,12 +344,7 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 	// which covers the single-shot case too.
 	lr := rs.turnLoop(callCtx, req, func() (*provider.Response, error) { return prov.Send(callCtx, req) })
 	if lr.failure != nil {
-		// D7: the loop failure's first verbose line; the projection prints
-		// the second.
-		if opts.Verbose && opts.Stderr != nil {
-			_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, lr.failure)
-		}
-		return failed(lr.failure), nil
+		return loopFailureOutcome(lr), nil
 	}
 	resp := lr.resp
 
@@ -374,23 +364,47 @@ func runNested(ctx context.Context, call provider.ToolCall, opts Parent) (Outcom
 		}
 	}
 
-	// Step 15: Return the Outcome; a budget spent after a provider call is a
-	// ceiling with no Err, and its text still reaches the parent.
-	cause := CauseOK
+	// Step 15: Return the Outcome. A budget spent after a provider call is a
+	// ceiling error whose text is the partial result; the final-reply case
+	// never reaches this branch (D7).
 	if lr.budgetExceeded {
-		cause = CauseCeiling
+		return Outcome{Text: resp.Content, Cause: CauseCeiling, Err: &Failure{Cause: CauseCeiling, Msg: "budget exceeded"}}, nil
 	}
-	return Outcome{Text: resp.Content, Cause: cause}, nil
+	return Outcome{Text: resp.Content, Cause: CauseOK}, nil
 }
 
-// nestedErrorResult creates an error ToolResult for a sub-agent failure.
-func nestedErrorResult(callID, agentName, errMsg string, opts Parent) provider.ToolResult {
+// loopFailureOutcome builds the Outcome of a failed turn loop, carrying the
+// last response the loop received as the Outcome text so a deadline ceiling
+// can project it as partial text (D4).
+func loopFailureOutcome(lr loopResult) Outcome {
+	o := failed(lr.failure)
+	if lr.resp != nil {
+		o.Text = lr.resp.Content
+	}
+	return o
+}
+
+// failureResult projects a non-ok Outcome onto the call_agent tool result:
+// the D1 line with the per-cause advice, plus on a ceiling the partial text,
+// and one verbose failure diagnostic per failed call (D10).
+func failureResult(callID, agentName string, cause Cause, detail, partialText string, opts Parent) provider.ToolResult {
+	advice := "You may retry or proceed without this result."
+	switch cause {
+	case CauseConfig, CauseCeiling:
+		advice = "Retrying will not succeed; proceed without this result."
+	case CauseCancelled:
+		advice = "The run was cancelled."
+	}
+	content := fmt.Sprintf("Error: sub-agent %q failed (cause: %s) - %s. %s", agentName, cause, detail, advice)
+	if cause == CauseCeiling && partialText != "" {
+		content += "\nPartial result:\n" + partialText
+	}
 	if opts.Verbose && opts.Stderr != nil {
-		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed: %s\n", agentName, errMsg)
+		_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] %q failed (cause: %s): %s\n", agentName, cause, detail)
 	}
 	return provider.ToolResult{
 		CallID:  callID,
-		Content: fmt.Sprintf("Error: sub-agent %q failed - %s. You may retry or proceed without this result.", agentName, errMsg),
+		Content: content,
 		IsError: true,
 	}
 }

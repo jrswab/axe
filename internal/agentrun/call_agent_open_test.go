@@ -198,7 +198,7 @@ func TestExecuteCallAgent_NilGlobalConfigEnvOnly(t *testing.T) {
 
 		result := runHelper(t, "anthropic/claude-test", nil)
 
-		want := `Error: sub-agent "helper" failed - API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml). You may retry or proceed without this result.`
+		want := `Error: sub-agent "helper" failed (cause: config) - API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml). Retrying will not succeed; proceed without this result.`
 		if !result.IsError || result.Content != want {
 			t.Errorf("result = {IsError: %v, Content: %q}, want {IsError: true, Content: %q}", result.IsError, result.Content, want)
 		}
@@ -265,6 +265,7 @@ func TestExecuteCallAgent_OpenRouterAttribution(t *testing.T) {
 
 func TestExecuteCallAgent_SetupErrorText(t *testing.T) {
 	const suffix = ". You may retry or proceed without this result."
+	const configSuffix = ". Retrying will not succeed; proceed without this result."
 	tests := []struct {
 		name  string
 		model string
@@ -276,26 +277,26 @@ func TestExecuteCallAgent_SetupErrorText(t *testing.T) {
 			name:  "MissingKeyText",
 			model: "anthropic/claude-test",
 			unset: []string{"ANTHROPIC_API_KEY", "AXE_ANTHROPIC_BASE_URL"},
-			want:  `Error: sub-agent "helper" failed - API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)` + suffix,
+			want:  `Error: sub-agent "helper" failed (cause: config) - API key for provider "anthropic" is not configured (set ANTHROPIC_API_KEY or add to config.toml)` + configSuffix,
 		},
 		{
 			name:  "MissingRegionText",
 			model: "bedrock/anthropic.claude-test",
 			unset: []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AXE_BEDROCK_REGION"},
 			env:   map[string]string{"BEDROCK_API_KEY": "decoy-key"},
-			want:  `Error: sub-agent "helper" failed - region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)` + suffix,
+			want:  `Error: sub-agent "helper" failed (cause: config) - region for provider "bedrock" is not configured (set AWS_REGION or add to config.toml)` + configSuffix,
 		},
 		{
 			name:  "UnknownProviderNoKey",
 			model: "groq/llama-3",
 			unset: []string{"GROQ_API_KEY"},
-			want: `Error: sub-agent "helper" failed - failed to create provider for agent "helper": unsupported provider "groq": supported providers are ` +
+			want: `Error: sub-agent "helper" failed (cause: runtime) - failed to create provider for agent "helper": unsupported provider "groq": supported providers are ` +
 				`anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute` + suffix,
 		},
 		{
 			name:  "MalformedModelText",
 			model: "/",
-			want:  `Error: sub-agent "helper" failed - invalid model for agent "helper": invalid model format "/": empty provider` + suffix,
+			want:  `Error: sub-agent "helper" failed (cause: config) - invalid model for agent "helper": invalid model format "/": empty provider` + configSuffix,
 		},
 	}
 	for _, tc := range tests {

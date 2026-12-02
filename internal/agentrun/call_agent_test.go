@@ -38,7 +38,7 @@ func TestExecuteCallAgent_EmptyAgentName(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected IsError=true for empty agent name")
 	}
-	want := `call_agent error: "agent" argument is required`
+	want := `Error: sub-agent "" failed (cause: config) - "agent" argument is required. Retrying will not succeed; proceed without this result.`
 	if result.Content != want {
 		t.Errorf("Content = %q, want %q", result.Content, want)
 	}
@@ -62,7 +62,7 @@ func TestExecuteCallAgent_EmptyTask(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected IsError=true for empty task")
 	}
-	want := `call_agent error: "task" argument is required`
+	want := `Error: sub-agent "helper" failed (cause: config) - "task" argument is required. Retrying will not succeed; proceed without this result.`
 	if result.Content != want {
 		t.Errorf("Content = %q, want %q", result.Content, want)
 	}
@@ -83,7 +83,7 @@ func TestExecuteCallAgent_AgentNotAllowed(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected IsError=true for unknown agent")
 	}
-	want := `call_agent error: agent "unknown" is not in this agent's sub_agents list`
+	want := `Error: sub-agent "unknown" failed (cause: config) - agent "unknown" is not in this agent's sub_agents list. Retrying will not succeed; proceed without this result.`
 	if result.Content != want {
 		t.Errorf("Content = %q, want %q", result.Content, want)
 	}
@@ -106,7 +106,7 @@ func TestExecuteCallAgent_DepthLimitReached(t *testing.T) {
 		if !result.IsError {
 			t.Fatal("expected IsError=true for depth limit")
 		}
-		want := fmt.Sprintf("call_agent error: maximum sub-agent depth (%d) reached", 3)
+		want := `Error: sub-agent "helper" failed (cause: ceiling) - maximum sub-agent depth (3) reached. Retrying will not succeed; proceed without this result.`
 		if result.Content != want {
 			t.Errorf("Content = %q, want %q", result.Content, want)
 		}
@@ -173,7 +173,7 @@ func TestExecuteCallAgent_DepthLimitReached(t *testing.T) {
 			t.Errorf("c tools = %v, want only read_file", names)
 		}
 		got := anthropicToolResults(t, mock.Requests[2].Body)["ca-g"]
-		want := provider.ToolResult{CallID: "ca-g", Content: "call_agent error: maximum sub-agent depth (1) reached", IsError: true}
+		want := provider.ToolResult{CallID: "ca-g", Content: `Error: sub-agent "g" failed (cause: ceiling) - maximum sub-agent depth (1) reached. Retrying will not succeed; proceed without this result.`, IsError: true}
 		if got != want {
 			t.Errorf("c's call_agent result = %+v, want %+v", got, want)
 		}
@@ -762,7 +762,7 @@ tools = ["list_directory"]
 	if !result.IsError {
 		t.Fatal("expected IsError=true for max turns exceeded")
 	}
-	if !strings.Contains(result.Content, "failed - agent exceeded maximum conversation turns (2). You may retry or proceed without this result.") {
+	if !strings.Contains(result.Content, "failed (cause: runtime) - agent exceeded maximum conversation turns (2). You may retry or proceed without this result.") {
 		t.Errorf("Content = %q, want configured max turns error", result.Content)
 	}
 	if requestCount != 2 {
