@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
 - Milestone checkbox: `checked`
-- Next safe action: Sync and check the next unchecked milestone with satisfied dependencies.
-- Last completed phase/task/gate and timestamp: 007 closeout restart validation and outer-loop sync in flight, 2026-12-02T22:01:50.639049+00:00
+- Next safe action: Keep the branch local until the push hold is resolved.
+- Last completed phase/task/gate and timestamp: Factory closeout: push parked on conflicting instructions, 2026-12-02T22:04:29.592036+00:00
 
 ## Gate evidence
 
@@ -427,8 +427,29 @@ Intervening commit d80056c advanced HEAD from 05ffc20399b000acbd4082469f67b25a3b
 
 - Next action: Sync and check the next unchecked milestone with satisfied dependencies.
 
+### Factory closeout: push parked on conflicting instructions
+
+- Gate: Factory closeout: push parked on conflicting instructions
+- Commands/results:
+Outer-loop factory-sync --wip exited 0 at cb36390f48e46069bcc60d4d16767a5bb3f46b7b against origin/master: ahead 185, behind 0, shared_files [], conflicts [], synced true, no merge or WIP. 005 and 006 remain unchecked and parked under P11/P12/P14 as applicable, recorded in 7643690db409000bad7212bc77278d678a118327. GitHub inspection confirmed PR #114 OPEN and draft, remote head 6afcf82919dc23bc86232ffcb42a066821447b2c. The handoff describes the earlier no-push instruction as turn-limited. Intervening d80056c added 'Keep the no-push hold' without saying the hold expires or attributing it to the earlier instruction. This material conflict affects an external write. Park the push in P15 rather than override the newer wording. No push or PR edit attempted. Recommend releasing the hold explicitly before a clean sync and authorized push to the existing draft.
+- HEAD commit SHA: `7643690db409000bad7212bc77278d678a118327`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Keep the branch local until the push hold is resolved.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Sync and check the next unchecked milestone with satisfied dependencies.
+- Next action: Keep the branch local until the push hold is resolved.
