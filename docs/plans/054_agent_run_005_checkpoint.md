@@ -19,7 +19,7 @@
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
 - Current phase: `blocked`
-- Current task: P12 and run-end sync/push
+- Current task: P12 parked; defer push on this handoff
 - Task states — checklist checkboxes render from this list:
 - T1.1: `unchecked`
 - T1.2: `unchecked`
@@ -52,8 +52,8 @@
 - T8.5: `unchecked`
 - T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Commit parking records, sync and push the existing draft PR branch
-- Last completed phase/task/gate and timestamp: Parking records verified; run-end sync/push intent, 2026-12-02T12:12:24.841589+00:00
+- Next safe action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
+- Last completed phase/task/gate and timestamp: Run-end intent resolved without push, 2026-12-02T12:12:43.228867+00:00
 
 ## Gate evidence
 
@@ -1063,8 +1063,29 @@ P12 written in docs/plans/054_agent_run_milestones_parked.md. CHANGELOG.md:44 no
 
 - Next action: Commit parking records, sync and push the existing draft PR branch
 
+### Run-end intent resolved without push
+
+- Gate: Run-end intent resolved without push
+- Commands/results:
+P12 records and changelog correction committed at 1fddeca84fd6e6537f74771de2a21d7ca580740d with no remaining changes. The referenced handoff says `verify remote on resume; do NOT push this turn`. The read-only verification succeeded: #114 is open and draft, head 6afcf82919dc23bc86232ffcb42a066821447b2c. Honor the explicit handoff push restriction instead of acting on the earlier run-end intent. No terminal sync, push, PR-body change or CI snapshot was run. 001–004 complete; 005 and 006 parked. Local work is committed. When a later run authorizes the push, inspect the index, sync, push with --require-open-pr, and verify PR head.
+- HEAD commit SHA: `1fddeca84fd6e6537f74771de2a21d7ca580740d`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: Commit parking records, sync and push the existing draft PR branch
+- Next action: When the handoff push restriction no longer applies, sync and push the local records to draft PR 114
