@@ -1,9 +1,10 @@
-// @anchor:stderr-serialization:integration [test]
+// @anchor:agentrun:integration Concurrent sibling rejection writes serialize through the shared top-level stderr.
 package agentrun
 
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -12,35 +13,12 @@ import (
 	"github.com/jrswab/axe/internal/tool"
 )
 
-// TestRun_SerializesSiblingStderr is the milestone 007 R2/S1 proof: a real
-// started top-level Run with two parallel sibling call_agent calls rejected
-// under --verbose through the existing 005 verbose-rejection path
-// (nested.go step 4, failureResult at nested.go:386-396). The two siblings run
-// in goroutines via dispatch.go:168-185, so their failure-diagnostic writes to
-// the shared buffer are genuinely concurrent.
-//
-// The rejection is early: neither nested run starts, so no child provider is
-// ever consulted. The fake installed for Spec.Construct serves only the
-// parent, which answers the first request with the two ordered call_agent
-// tool calls (bad-a, bad-b) and the second request — after the two ordered
-// tool results return — with end_turn.
-//
-// RED (before the fix): against a fresh git archive of 207e66f (the commit
-// before the run-scoped wrapper), copy this exact test over the archive's
-// internal/agentrun/stderr_serialization_test.go, confirm the copied file's
-// SHA256 matches the worktree's, then run
-// GORACE=halt_on_error=1 go test -race -count=1 -timeout=30s -run
-// '^TestRun_SerializesSiblingStderr$' ./internal/agentrun. The first race
-// report must show both failureResult write stacks from the two sibling
-// goroutines, and the test must reject early rather than pass. The racy buffer
-// is never read by the test; the two-record comparison runs only in GREEN,
-// after Run returns. Bounded retries on a clean timing miss only, never on a
-// fixture error. The worktree is not touched.
-// GREEN (after the fix, in the worktree): after Run returns, the complete
-// ordered stderr transcript is compared byte for byte, allowing only the
-// reversed order of the two adjacent exact failure lines and normalizing only
-// the Duration line and the unique generated component of the single
-// artifacts-preserved record.
+// TestRun_SerializesSiblingStderr proves concurrent rejection writes: two
+// parallel sibling call_agent calls rejected early under --verbose go through
+// the same serialized stderr, and the ordered transcript is compared byte for
+// byte, allowing only the reversed order of the two adjacent exact failure
+// lines, the Duration millisecond value, and the unique generated component
+// of the single artifacts-preserved record.
 func TestRun_SerializesSiblingStderr(t *testing.T) {
 	tmpDir := setupTestEnv(t,
 		"[providers.anthropic]\napi_key = \"fake-key\"\n",
@@ -85,7 +63,7 @@ func TestRun_SerializesSiblingStderr(t *testing.T) {
 	wantB := `[sub-agent] "bad-b" failed (cause: config): agent "bad-b" is not in this agent's sub_agents list` + "\n"
 
 	durationRe := regexp.MustCompile(`^Duration: [0-9]+ms$`)
-	artifactsRe := regexp.MustCompile(`^artifacts preserved: ` + regexp.QuoteMeta(cacheDir+"/axe/artifacts/") + `[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$`)
+	artifactsRe := regexp.MustCompile(`^artifacts preserved: ` + regexp.QuoteMeta(filepath.Join(cacheDir, "axe", "artifacts")+string(filepath.Separator)) + `[0-9]{8}T[0-9]{6}-[0-9a-f]{6}$`)
 
 	// Split into newline-terminated records; every record must end in \n.
 	raw := strings.SplitAfter(buf.String(), "\n")
@@ -109,22 +87,13 @@ func TestRun_SerializesSiblingStderr(t *testing.T) {
 		}
 	}
 
-	// Normalize only the Duration line and the artifacts-preserved line's
-	// unique generated component; pin everything else verbatim.
-	normalized := make([]string, len(raw))
+	// Index the two adjacent failure records; everything else is compared
+	// byte for byte, with direct validation of the dynamic Duration and
+	// artifacts-preserved records at their expected positions.
 	failIdx := []int{}
 	for i, line := range raw {
-		body := strings.TrimSuffix(line, "\n")
-		switch {
-		case line == wantA || line == wantB:
-			normalized[i] = "__FAILURE__"
+		if line == wantA || line == wantB {
 			failIdx = append(failIdx, i)
-		case durationRe.MatchString(body):
-			normalized[i] = "Duration: <ms>"
-		case artifactsRe.MatchString(body):
-			normalized[i] = "artifacts preserved: <dir>"
-		default:
-			normalized[i] = body
 		}
 	}
 
@@ -151,15 +120,28 @@ func TestRun_SerializesSiblingStderr(t *testing.T) {
 		"Stop:     end_turn",
 		"artifacts preserved: <dir>",
 	}
-	if len(normalized) != len(want) {
-		t.Fatalf("stderr transcript has %d records, want %d: %q", len(normalized), len(want), buf.String())
+	if len(raw) != len(want) {
+		t.Fatalf("stderr transcript has %d records, want %d: %q", len(raw), len(want), buf.String())
 	}
 	for i := range want {
 		if want[i] == "__FAILURE__" {
 			continue
 		}
-		if normalized[i] != want[i] {
-			t.Errorf("record %d = %q, want %q", i, normalized[i], want[i])
+		body := strings.TrimSuffix(raw[i], "\n")
+		if want[i] == "Duration: <ms>" {
+			if !durationRe.MatchString(body) {
+				t.Errorf("record %d = %q, want Duration: <ms> matching %q", i, raw[i], durationRe)
+			}
+			continue
+		}
+		if want[i] == "artifacts preserved: <dir>" {
+			if !artifactsRe.MatchString(body) {
+				t.Errorf("record %d = %q, want artifacts preserved record matching %q", i, raw[i], artifactsRe)
+			}
+			continue
+		}
+		if body != want[i] {
+			t.Errorf("record %d = %q, want %q", i, raw[i], want[i]+"\n")
 		}
 	}
 	if len(failIdx) == 2 {
