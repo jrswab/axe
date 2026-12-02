@@ -18,13 +18,42 @@
 ## State
 
 - Lane: `full` — changes the call_agent tool-result text the parent LLM reads (external contract) and the failure-to-cause mapping; fast-lane conditions fail.
-- Current phase: `checklist-pending`
+- Current phase: `execute`
 - Current task: none
 - Task states — checklist checkboxes render from this list:
-none
+- T1.1: `unchecked`
+- T1.2: `unchecked`
+- T1.3: `unchecked`
+- T1.4: `unchecked`
+- T2.1: `unchecked`
+- T2.2: `unchecked`
+- T2.3: `unchecked`
+- T3.1: `unchecked`
+- T3.2: `unchecked`
+- T3.3: `unchecked`
+- T3.4: `unchecked`
+- T3.5: `unchecked`
+- T4.1: `unchecked`
+- T4.2: `unchecked`
+- T4.3: `unchecked`
+- T5.1: `unchecked`
+- T5.2: `unchecked`
+- T6.1: `unchecked`
+- T6.2: `unchecked`
+- T6.3: `unchecked`
+- T7.1: `unchecked`
+- T7.2: `unchecked`
+- T7.3: `unchecked`
+- T7.4: `unchecked`
+- T8.1: `unchecked`
+- T8.2: `unchecked`
+- T8.3: `unchecked`
+- T8.4: `unchecked`
+- T8.5: `unchecked`
+- T8.6: `unchecked`
 - Milestone checkbox: `unchecked`
-- Next safe action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
-- Last completed phase/task/gate and timestamp: P10 resolved / 005 ready for implementation checklist, 2026-12-02T01:59:33.287076+00:00
+- Next safe action: Implement T1.1
+- Last completed phase/task/gate and timestamp: 005 checklist verified / S1 test preparation in flight, 2026-12-02T11:22:41.572591+00:00
 
 ## Gate evidence
 
@@ -349,8 +378,71 @@ Independent read-only post-cap verification confirmed the F1 runtime deadline an
 
 - Next action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
 
+### 005 restart validated / checklist authoring in flight
+
+- Gate: 005 restart validated / checklist authoring in flight
+- Commands/results:
+Jaron requested execution now. milestone-entries direct absolute path exit 0, six entries. factory-preflight --fix exit 0, seven passes and no warnings. repo-state and read-only RESTART verification: clean HEAD 6afcf82919dc23bc86232ffcb42a066821447b2c on 20261126-arch-improve, 005 unchecked/checklist-pending, 003 satisfied, P10 resolved, existing 3/3 planning cap, no task work or unresolved dispatch, 006 still parked P11. factory-sync --wip exit 0, base origin/master, same launch/result SHA, 164 ahead/0 behind, shared_files [], conflicts [], synced true. Full lane (public JSON result behavior and multiple execution paths). In flight: write the 005 implementation checklist from the verified spec, using strict behavioral RED→GREEN per task and the approved rewrite ledger. Planning cap remains 3/3; no fourth review. Require exit 0 spec-lint and independently verify the checklist against every requirement, including prior post-cap fixes. Keep 005 unchecked; no production edits yet.
+- HEAD commit SHA: `6afcf82919dc23bc86232ffcb42a066821447b2c`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Draft and validate the 005 implementation checklist.
+
+### 005 checklist lint failed / correction in flight
+
+- Gate: 005 checklist lint failed / correction in flight
+- Commands/results:
+005 checklist created. spec-lint exit 1: six citation errors and twelve existing legacy-prefix occurrences reported by a premature Removed strings directive. An attempted checklist-pending update exited 2 because the checklist now exists; read-only inspection confirmed no checkbox or phase changed. Phase implement here is checklist authoring, not execution. Repair citations and retain the exact prefix check as an implementation acceptance gate. No source edits, no fourth planning review, and no 3/3 cap reset.
+- HEAD commit SHA: `6afcf82919dc23bc86232ffcb42a066821447b2c`
+- Relevant work: `uncommitted` — stash ref `e4c2dfe4fec849bb026e709df162363fe45876c0` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Fix checklist lint findings and independently verify the checklist.
+
+### 005 checklist verified / S1 test preparation in flight
+
+- Gate: 005 checklist verified / S1 test preparation in flight
+- Commands/results:
+spec-lint --root /home/jaron/dev/axe/20261126-arch-improve docs/plans/054_agent_run_005_implement.md exit 0, 70 citations, 2 test patterns, 0 findings. Independent read-only verifier passed checklist coverage R1–R9, approved rewrites, explicit actual deadline failure, both bounded exact JSON projections, and strict RED-before-production sequencing. Three failing planning rounds retained, no additional planning review. Decision ledger: preserve the checklist in Git like the existing force-tracked 001–004 and 006 records; local reversible bookkeeping, no coverage or acceptance changes and no gate or cap bypass. Commit the two planning records only. In flight: pin the S1 fixed point, identify the approved old-to-new assertion facts for the first execution unit, then establish an independent behavioral RED before any S1 production edit. 006 remains parked.
+- HEAD commit SHA: `6afcf82919dc23bc86232ffcb42a066821447b2c`
+- Relevant work: `uncommitted` — stash ref `a6cecaccd9c1e9f00f5bf60988a8d119d1061545` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+ M docs/plans/054_agent_run_005_checkpoint.md
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Implement T1.1
+
 ## Limitations & blockers
 
 - Limitations: none yet.
 - Blockers: P8 superseded — all eight P8 assertion rewrites approved by Jaron on 2026-12-01 (see `docs/plans/054_agent_run_milestones_parked.md` P8 resolution and `054_agent_run_milestones.md` approved-rewrite table); P9 superseded — historical failed Factory preflight lint prerequisite (`golangci-lint not found`); current Factory preflight lint prerequisite exit 0.
-- Next action: Write the 005 implementation checklist from the corrected specification, under the existing planning cap and strict per-task TDD.
+- Next action: Implement T1.1
