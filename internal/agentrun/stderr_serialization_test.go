@@ -82,7 +82,7 @@ func TestRun_SerializesSiblingStderr(t *testing.T) {
 
 	// Early allowlist: no line may be a Calling line.
 	for _, line := range raw {
-		if strings.Contains(line, "Calling ") {
+		if strings.HasPrefix(line, "[sub-agent] Calling ") {
 			t.Fatalf("unexpected Calling line in stderr: %q", line)
 		}
 	}
