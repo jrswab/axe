@@ -26,16 +26,20 @@ func failed(f *Failure) Outcome {
 // @anchor:agentrun:entry Run one top-level Agent Run from a Spec and report its Outcome.
 func Run(ctx context.Context, spec Spec) Outcome {
 	start := time.Now()
+	stderr := spec.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	// One serialized stderr for this live Run and all its descendants.
+	serialized := &serializedStderr{w: stderr}
+	spec.Stderr = serialized
 	p, cleanup, f := prepare(spec, true)
 	if f != nil {
 		return failed(f)
 	}
 	defer cleanup()
 	cfg := p.cfg
-	stderr := spec.Stderr
-	if stderr == nil {
-		stderr = os.Stderr
-	}
+	stderr = serialized
 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(p.timeout)*time.Second)
 	defer cancel()

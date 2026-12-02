@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Standard Compute provider using the OpenAI-compatible Chat Completions API
 
 ### Fixed
+- Serialize writes to the shared stderr of a top-level Run and all its descendants (including the cleanup warning), so parallel sibling `call_agent` dispatches no longer interleave or tear diagnostics on an ordinary capture buffer. Diagnostics remain byte-identical.
 - Stop `runner.Run` from writing into spare capacity of the caller's `Options.AgentsDirs` slice, which could race between concurrent runs.
 - Sign Bedrock requests correctly for model IDs that contain `:` (such as `anthropic.claude-3-5-sonnet-20241022-v2:0`) by URI-encoding the SigV4 canonical path.
 - Validate resolved Bedrock regions before endpoint construction, keep Nested credential-file details out of parent-facing setup errors, and send Converse tool results with the user role.
