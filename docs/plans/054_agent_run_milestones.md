@@ -480,7 +480,7 @@ No UI. The user-visible surfaces are:
     - New tests cover tightening and that omitted settings never tighten.
     - The 004 rewrite is applied.
 - [ ] 005: `call_agent` results report the Nested Outcome cause
-  - needs: 003
+  - needs: 003, 007
   - **Outcome.**
     - The failure line, the advice for each cause, `Partial result:` on a `ceiling`, and `IsError` follow t5.
     - Every failure maps to a cause by error type.
@@ -500,3 +500,12 @@ No UI. The user-visible surfaces are:
   - **Acceptance.** The approved 006 rewrites are applied.
 
   - **Q2 (approved 2026-12-01, durable).** Jaron approved substituting per-run HTTP MCP header expansion for the outcome's stdio clause, and Q1 ("yes take it over") authorized the sole writer. No stdio transport exists at HEAD (`MCPServerConfig` carries only `name`, `url`, `transport` and `headers`; validation accepts only `sse` and `streamable-http`), so the `AXE_ARTIFACT_DIR` setenv is replaced by per-run expansion of `${AXE_ARTIFACT_DIR}` in the headers of the MCP servers that run connects. The configured variable expands to the connecting run's own directory; the process and shell environments are unchanged (the shell tool never sees the variable); no stdio support is added. This changes the delivery mechanism named in the outcome, not the 006 acceptance; it adds no new acceptance or security decision. The stale stdio examples in docs/README remain a separate issue.
+- [ ] 007: One serialized stderr shared by a top-level run and its descendants
+  - needs: 003
+  - **Outcome.**
+    - The top-level run owns one serialized stderr for itself and all its descendants, including the existing cleanup warning; one run-scoped wrapper, not independently wrapping each nested run.
+    - The top-level default stays `os.Stderr`; a direct `CallAgent` with nil `Parent.Stderr` prints nothing.
+    - Diagnostics stay byte-identical; no `pkg/runner` API change; no behavior or adoption change to cleanup, artifacts, memory or MCP work.
+  - **Acceptance.** A real focused `-race` RED before production proves both complete diagnostic records once, each, in either order on an ordinary capture buffer via the existing 005 verbose-rejection path; the proof does not replace 006's quiet-warning tests.
+
+  - **Approval (2026-12-02, durable).** Jaron: "I approve a separate prerequisite to serialize shared stderr writes and prove the fix with a race test". 003 is the retained dependency; 007 is not 005's or 006's replacement milestone and 006 stays parked under P11. The 005 partial commit `3dec718d9eb85023fc670ca61cb2f2b187e417c9` is baseline, not adopted. 005 waits on 007 (`needs: 003, 007`); 006 keeps `needs: 003` and remains parked under P11.
