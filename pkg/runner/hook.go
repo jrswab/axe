@@ -2,13 +2,8 @@ package runner
 
 import (
 	"context"
-	"errors"
 	"time"
 )
-
-const toolDenyText = "tool call denied by host policy"
-
-var errHookPanic = errors.New("tool hook panicked")
 
 // ToolAction specifies how the runner handles a tool call.
 type ToolAction string
@@ -67,18 +62,3 @@ type ToolEvent struct {
 // No cross-run ordering is guaranteed. A panic is recovered and reported to
 // stderr as the fixed line "Warning: tool observer panicked"; delivery continues.
 type ToolObserver func(ctx context.Context, ev ToolEvent)
-
-func callToolHook(ctx context.Context, hook ToolHook, call ToolCall) (decision ToolDecision, err error) {
-	args := make(map[string]string, len(call.Arguments))
-	for key, value := range call.Arguments {
-		args[key] = value
-	}
-	call.Arguments = args
-
-	defer func() {
-		if r := recover(); r != nil {
-			err = errHookPanic
-		}
-	}()
-	return hook(ctx, call)
-}

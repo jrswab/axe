@@ -37,7 +37,7 @@ func Connect(ctx context.Context, cfg agent.MCPServerConfig) (*Client, error) {
 	case "streamable-http":
 		transport = &mcp.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient}
 	default:
-		return nil, fmt.Errorf("unsupported MCP transport %q", cfg.Transport)
+		return nil, &UnsupportedTransportError{Transport: cfg.Transport}
 	}
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "axe", Version: "1.12.0"}, nil)
@@ -220,4 +220,14 @@ func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(clone)
+}
+
+// UnsupportedTransportError reports an MCP server config whose transport is
+// neither "sse" nor "streamable-http".
+type UnsupportedTransportError struct {
+	Transport string
+}
+
+func (e *UnsupportedTransportError) Error() string {
+	return fmt.Sprintf("unsupported MCP transport %q", e.Transport)
 }

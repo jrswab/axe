@@ -41,11 +41,11 @@ When locating or changing tagged boundaries, surfaces, or roles, read [TAGS.md](
 ## Change-triggered references
 
 - **Public Go API, CLI, TOML, JSON, or defaults:** read [COMPATIBILITY.md](COMPATIBILITY.md).
-- **Execution or delegation:** read [GLOSSARY.md](GLOSSARY.md), [pkg/runner/run.go](pkg/runner/run.go), and [internal/tool/tool.go](internal/tool/tool.go); inspect both execution paths and explicit task/context transfer. For the CLI adapter, inspect [cmd/run.go](cmd/run.go).
+- **Execution or delegation:** read [GLOSSARY.md](GLOSSARY.md), [internal/agentrun](internal/agentrun) (the engine for top-level and nested runs), [pkg/runner/run.go](pkg/runner/run.go) (the public adapter), and [internal/tool/tool.go](internal/tool/tool.go) (the `call_agent` definition); inspect both execution paths and explicit task/context transfer. For the CLI adapter, inspect [cmd/run.go](cmd/run.go).
 - **Configuration or defaults:** inspect [internal/agent/agent.go](internal/agent/agent.go), its loader and tests, and the consuming implementation and tests.
 - **Providers:** inspect [internal/provider/provider.go](internal/provider/provider.go).
 - **MCP:** inspect [internal/agent/agent.go](internal/agent/agent.go), [internal/mcpclient/mcpclient.go](internal/mcpclient/mcpclient.go), and [internal/mcpclient/router.go](internal/mcpclient/router.go).
-- **Execution boundaries:** inspect file-root selection and artifact routing in [internal/tool/read_file.go](internal/tool/read_file.go), [internal/tool/write_file.go](internal/tool/write_file.go), and [pkg/runner/run.go](pkg/runner/run.go); inspect [path validation](internal/tool/path_validation.go) and [heuristic shell validation](internal/tool/command_validation.go).
+- **Execution boundaries:** inspect file-root selection and artifact routing in [internal/tool/read_file.go](internal/tool/read_file.go), [internal/tool/write_file.go](internal/tool/write_file.go), [internal/agentrun](internal/agentrun) (the engine), and [pkg/runner/run.go](pkg/runner/run.go) (the public adapter); inspect [path validation](internal/tool/path_validation.go) and [heuristic shell validation](internal/tool/command_validation.go).
 - **Memory or GC:** inspect [internal/memory](internal/memory), [cmd/gc.go](cmd/gc.go), and their tests.
 - **Web search settings:** inspect [internal/tool/web_search.go](internal/tool/web_search.go).
 - **Tests or CI:** follow [CONTRIBUTING.md](CONTRIBUTING.md) and inspect the affected tests and [.github/workflows](.github/workflows).

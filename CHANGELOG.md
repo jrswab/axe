@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+- Factory plan records 005 and 006 remain parked.
+
 ### Added
 - Cheaper Inference provider using the OpenAI-compatible Chat Completions API
 - LiteLLM proxy provider (`litellm/<model>`), with the final response's cost reported from the proxy when available (#95).
@@ -15,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Standard Compute provider using the OpenAI-compatible Chat Completions API
 
 ### Fixed
+- Serialize writes to the shared stderr of a top-level Run and all its descendants (including the cleanup warning), so parallel sibling `call_agent` dispatches no longer interleave or tear diagnostics on an ordinary capture buffer. Diagnostics remain byte-identical.
+- Stop `runner.Run` from writing into spare capacity of the caller's `Options.AgentsDirs` slice, which could race between concurrent runs.
 - Sign Bedrock requests correctly for model IDs that contain `:` (such as `anthropic.claude-3-5-sonnet-20241022-v2:0`) by URI-encoding the SigV4 canonical path.
 - Validate resolved Bedrock regions before endpoint construction, keep Nested credential-file details out of parent-facing setup errors, and send Converse tool results with the user role.
 - Use the same AWS region and credential resolution for Nested Bedrock Runs as Main Runs, without an ordinary API key or base URL override.
@@ -24,6 +29,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep required tool-schema names in stable order for Anthropic Messages and OpenAI Chat.
 - Preserve all tool-call arguments, text, finish reasons, and usage when OpenAI-compatible streaming chunks combine them (#95).
 - Ignore malformed optional gateway cost metadata without breaking OpenAI-compatible streams or JSON results (#95).
+- Honor the collected agent's `[retry]` settings in `axe gc`.
+- Honor each sub-agent's own `[retry]` settings; sub-agent runs previously made a single attempt. A sub-agent whose request is cancelled now reports `context canceled` without the `timeout:` prefix, as Main Runs already did.
+- Send OpenRouter attribution from `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE` and `AXE_OPENROUTER_CATEGORIES` or `[providers.openrouter]` for sub-agents and `axe gc`, as `axe run` already did.
+- Include the setup guidance, followed by the underlying error, in Bedrock setup failures for Main Runs (`axe run` and `pkg/runner`) and `axe gc`.
+- Sub-agents now send their own `params.response_format`. Previously it was ignored for sub-agent runs.
+- Sub-agents now run several tool calls from one turn concurrently, following their own `[sub_agents_config] parallel` setting (default true). Previously they always ran them one at a time.
+- A sub-agent that reaches its turn limit now reports `agent exceeded maximum conversation turns (N)` in the `call_agent` result, the same wording as top-level runs. Previously it read `sub-agent exceeded maximum conversation turns (N)`.
+- A sub-agent's own `[budget] max_tokens` now caps the tokens of that sub-agent and its own sub-agents, within what its parent has left, and their tokens still count toward every ancestor's budget. Previously a sub-agent's own budget was ignored.
+- A sub-agent's own `timeout` now bounds its run, within the time its parent has left. Previously it was ignored.
+- Each agent's `[sub_agents_config] timeout` now applies per call to its own direct sub-agents. Previously every sub-agent, at any depth, got the top-level agent's value.
+- The per-call sub-agent timeout now also covers the sub-agent's setup, including connecting its MCP servers. Previously its timer started after the MCP servers connected.
+- A sub-agent's own `[sub_agents_config] max_depth` now limits nesting below it, within its parent's remaining depth. Previously it was ignored.
+- A negative `--max-tokens` or `Options.MaxTokens` is now rejected as a configuration error (exit 2) before any request. Previously a run with tools panicked, and a run without tools made a request and then reported the budget as exceeded.
+- `call_agent` failures now report a cause-bearing result (config, runtime, ceiling, or cancelled) with matching advice and a single verbose diagnostic, and, on a budget or deadline ceiling, may include partial text after a response; cancellation never does. Previously the parent saw an unlabeled error with generic retry advice and no partial text.
 
 ### Changed
 - Document provider-reported cache usage and its per-Run JSON scope.

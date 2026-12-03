@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -63,67 +61,6 @@ func (p *capturingProvider) SendStream(_ context.Context, req *provider.Request)
 	}), nil
 }
 
-func TestRun_ReasoningEffort(t *testing.T) {
-	tests := []struct {
-		name   string
-		params string
-		want   string
-	}{
-		{name: "omitted"},
-		{name: "empty", params: "[params]\nreasoning_effort = \"\""},
-		{name: "low", params: "[params]\nreasoning_effort = \"low\"", want: "low"},
-		{name: "none", params: "[params]\nreasoning_effort = \"none\"", want: "none"},
-		{name: "high", params: "[params]\nreasoning_effort = \"high\"", want: "high"},
-		{name: "max", params: "[params]\nreasoning_effort = \"max\"", want: "max"},
-		{name: "custom", params: "[params]\nreasoning_effort = \"provider-specific\"", want: "provider-specific"},
-		{name: "whitespace and case", params: "[params]\nreasoning_effort = \" LOW \"", want: " LOW "},
-	}
-	for _, mode := range []struct {
-		name   string
-		stream bool
-	}{
-		{name: "send"},
-		{name: "stream", stream: true},
-	} {
-		t.Run(mode.name, func(t *testing.T) {
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					setupTestEnv(t,
-						"[providers.openai]\napi_key = \"fake-key\"\n",
-						"test-agent",
-						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
-					)
-					prov := &capturingProvider{}
-					newProvider := func(name, _, _ string) (provider.Provider, error) {
-						if name != "openai" {
-							t.Fatalf("provider = %q, want openai", name)
-						}
-						return prov, nil
-					}
-					stdout, stderr := newMockStdoutStderr()
-					_, err := run(context.Background(), Options{
-						AgentName: "test-agent",
-						Prompt:    "Test reasoning effort",
-						Stdin:     strings.NewReader(""),
-						Stdout:    stdout,
-						Stderr:    stderr,
-						Stream:    mode.stream,
-					}, newProvider)
-					if err != nil {
-						t.Fatalf("run() error = %v", err)
-					}
-					if len(prov.requests) != 1 {
-						t.Fatalf("got %d requests, want 1", len(prov.requests))
-					}
-					if got := prov.requests[0].ReasoningEffort; got != tt.want {
-						t.Errorf("Request.ReasoningEffort = %q, want %q", got, tt.want)
-					}
-				})
-			}
-		})
-	}
-}
-
 func TestRun_ParamsOutput(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -139,12 +76,13 @@ func TestRun_ParamsOutput(t *testing.T) {
 			want:   "temperature=0.7, max_tokens=4096, response_format=json_object, reasoning_effort=high",
 		},
 	}
+	// Only the dry-run mode stays here (DryRunInfo is adapter-owned, R10 rule 4);
+	// the verbose mode moved to internal/agentrun.
 	for _, mode := range []struct {
 		name   string
 		dryRun bool
 	}{
 		{name: "dry-run", dryRun: true},
-		{name: "verbose"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			for _, tt := range tests {
@@ -155,7 +93,7 @@ func TestRun_ParamsOutput(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
+					newProvider := func(_ provider.Resolved) (provider.Provider, error) {
 						if mode.dryRun {
 							t.Fatal("dry-run should not create a provider")
 						}
@@ -182,65 +120,6 @@ func TestRun_ParamsOutput(t *testing.T) {
 						}
 						return
 					}
-					if !strings.Contains(stderr.String(), "Params:   "+tt.want+"\n") {
-						t.Errorf("verbose output missing Params line %q:\n%s", tt.want, stderr.String())
-					}
-				})
-			}
-		})
-	}
-}
-
-func TestRun_TemperaturePresence(t *testing.T) {
-	tests := []struct {
-		name    string
-		params  string
-		want    float64
-		wantSet bool
-	}{
-		{name: "explicit zero", params: "[params]\ntemperature = 0.0", wantSet: true},
-		{name: "nonzero", params: "[params]\ntemperature = 0.7", want: 0.7, wantSet: true},
-		{name: "field omitted", params: "[params]\nmax_tokens = 4096"},
-		{name: "params omitted"},
-	}
-	for _, mode := range []struct {
-		name   string
-		stream bool
-	}{
-		{name: "send"},
-		{name: "stream", stream: true},
-	} {
-		t.Run(mode.name, func(t *testing.T) {
-			for _, tt := range tests {
-				t.Run(tt.name, func(t *testing.T) {
-					setupTestEnv(t,
-						"[providers.openai]\napi_key = \"fake-key\"\n",
-						"test-agent",
-						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
-					)
-					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
-						return prov, nil
-					}
-					stdout, stderr := newMockStdoutStderr()
-					_, err := run(context.Background(), Options{
-						AgentName: "test-agent",
-						Prompt:    "Test temperature presence",
-						Stdin:     strings.NewReader(""),
-						Stdout:    stdout,
-						Stderr:    stderr,
-						Stream:    mode.stream,
-					}, newProvider)
-					if err != nil {
-						t.Fatalf("run() error = %v", err)
-					}
-					if len(prov.requests) != 1 {
-						t.Fatalf("got %d requests, want 1", len(prov.requests))
-					}
-					req := prov.requests[0]
-					if req.Temperature != tt.want || req.TemperatureSet != tt.wantSet {
-						t.Errorf("Request temperature = %g, set = %t, want %g, %t", req.Temperature, req.TemperatureSet, tt.want, tt.wantSet)
-					}
 				})
 			}
 		})
@@ -254,6 +133,10 @@ func TestRun_CacheUsageBoundaries(t *testing.T) {
 	// https://platform.claude.com/docs/en/build-with-claude/prompt-caching
 	// (contract research retrieved 2026-11-18). Final stream usage is authoritative;
 	// message_start alone does not establish a completed turn's usage.
+	//
+	// Usage, budget and stop fields for these rows are asserted in the
+	// internal/agentrun copy (loop_test.go); this pkg/runner copy checks error
+	// pass-through and the JSON cache_* keys on stdout (R10 rule 4).
 	normal := func(body string) testutil.MockLLMResponse {
 		return testutil.MockLLMResponse{StatusCode: 200, Body: body}
 	}
@@ -405,9 +288,6 @@ func TestRun_CacheUsageBoundaries(t *testing.T) {
 
 			// Assert: EOF is not universally an error, while an explicit stream
 			// error must not become a successful result with fabricated usage.
-			if got := server.RequestCount(); got != len(tt.responses) {
-				t.Errorf("requests = %d, want %d (no replay)", got, len(tt.responses))
-			}
 			if tt.wantError {
 				if err == nil || !strings.Contains(err.Error(), "usage fixture interrupted") {
 					t.Fatalf("Run() error = %v, want original stream error", err)
@@ -419,24 +299,6 @@ func TestRun_CacheUsageBoundaries(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("Run() error = %v; stderr = %s", err, stderr)
-			}
-			if result.Content != "Done" || result.StopReason != tt.stop {
-				t.Errorf("content/stop = %q/%q, want Done/%q", result.Content, result.StopReason, tt.stop)
-			}
-			if result.InputTokens != tt.input || result.OutputTokens != tt.output || result.CacheReadTokens != tt.read || result.CacheWriteTokens != tt.write {
-				t.Errorf("usage input/output/read/write = %d/%d/%d/%d, want %d/%d/%d/%d", result.InputTokens, result.OutputTokens, result.CacheReadTokens, result.CacheWriteTokens, tt.input, tt.output, tt.read, tt.write)
-			}
-			// The two-turn fixture reports 240 cache tokens but only 42 budget
-			// tokens: a 43-token budget must still allow both turns to finish.
-			if result.Budget != (BudgetState{Max: 43, Used: tt.input + tt.output}) {
-				t.Errorf("budget = %+v, want only reported input+output, max 43, not exceeded", result.Budget)
-			}
-			wantTools := 0
-			if tt.tools {
-				wantTools = 1
-			}
-			if result.ToolCalls != wantTools {
-				t.Errorf("ToolCalls = %d, want %d", result.ToolCalls, wantTools)
 			}
 			var output map[string]json.RawMessage
 			if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
@@ -510,88 +372,6 @@ model = "anthropic/claude-sonnet-4-20250514"
 	}
 }
 
-func TestRun_SingleShot_CacheTokens(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponseWithCacheTokens("Hello with cache", 10, 5, 8, 2),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.CacheReadTokens != 8 {
-		t.Errorf("CacheReadTokens = %d, want 8", result.CacheReadTokens)
-	}
-	if result.CacheWriteTokens != 2 {
-		t.Errorf("CacheWriteTokens = %d, want 2", result.CacheWriteTokens)
-	}
-}
-
-func TestRun_ConversationLoop_CacheTokensAccumulate(t *testing.T) {
-	// First response: tool call with cache tokens
-	// Second response: final text with different cache tokens
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponseWithCacheTokens("Let me list", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
-		}, 20, 10, 15, 5),
-		testutil.AnthropicResponseWithCacheTokens("Done", 8, 4, 3, 1),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["list_directory"]
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.CacheReadTokens != 18 {
-		t.Errorf("CacheReadTokens = %d, want 18 (15+3)", result.CacheReadTokens)
-	}
-	if result.CacheWriteTokens != 6 {
-		t.Errorf("CacheWriteTokens = %d, want 6 (5+1)", result.CacheWriteTokens)
-	}
-}
-
 func TestRun_ConversationLoop_OneToolCall(t *testing.T) {
 	// First response: tool call for list_directory
 	// Second response: final text
@@ -623,121 +403,14 @@ tools = ["list_directory"]
 		Stderr:    stderr,
 	}
 
-	result, err := Run(context.Background(), opts)
+	_, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.Content != "Done listing" {
-		t.Errorf("Content = %q, want %q", result.Content, "Done listing")
-	}
-	if result.ToolCalls != 1 {
-		t.Errorf("ToolCalls = %d, want 1", result.ToolCalls)
-	}
-	if mock.RequestCount() != 2 {
-		t.Errorf("RequestCount = %d, want 2", mock.RequestCount())
 	}
 
 	// Content should have been written to stdout
 	if !strings.Contains(stdout.String(), "Done listing") {
 		t.Errorf("stdout missing content: %q", stdout.String())
-	}
-}
-
-func TestRun_ParallelToolExecution(t *testing.T) {
-	// Single response with two tool calls, then final text
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Let me list two directories", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
-			{ID: "tool_2", Name: "list_directory", Input: map[string]string{"path": "."}},
-		}),
-		testutil.AnthropicResponse("Done with both"),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["list_directory"]
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.Content != "Done with both" {
-		t.Errorf("Content = %q, want %q", result.Content, "Done with both")
-	}
-	if result.ToolCalls != 2 {
-		t.Errorf("ToolCalls = %d, want 2", result.ToolCalls)
-	}
-	if mock.RequestCount() != 2 {
-		t.Errorf("RequestCount = %d, want 2", mock.RequestCount())
-	}
-}
-
-func TestRun_SequentialToolExecution(t *testing.T) {
-	// Single response with two tool calls, but parallel = false
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Let me list sequentially", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
-			{ID: "tool_2", Name: "list_directory", Input: map[string]string{"path": "."}},
-		}),
-		testutil.AnthropicResponse("Done sequentially"),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["list_directory"]
-
-[sub_agents_config]
-parallel = false
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.Content != "Done sequentially" {
-		t.Errorf("Content = %q, want %q", result.Content, "Done sequentially")
-	}
-	if result.ToolCalls != 2 {
-		t.Errorf("ToolCalls = %d, want 2", result.ToolCalls)
-	}
-	if mock.RequestCount() != 2 {
-		t.Errorf("RequestCount = %d, want 2", mock.RequestCount())
 	}
 }
 
@@ -817,66 +490,13 @@ stream = true
 		},
 	}
 
-	result, err := Run(context.Background(), opts)
+	_, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
-	}
-	if result.Content != "Hello from stream with history" {
-		t.Errorf("Content = %q, want %q", result.Content, "Hello from stream with history")
-	}
-	if result.InputTokens != 10 {
-		t.Errorf("InputTokens = %d, want 10", result.InputTokens)
-	}
-	if result.OutputTokens != 5 {
-		t.Errorf("OutputTokens = %d, want 5", result.OutputTokens)
 	}
 	// Content should have been streamed to stdout
 	if !strings.Contains(stdout.String(), "Hello from stream with history") {
 		t.Errorf("stdout missing streamed content: %q", stdout.String())
-	}
-}
-
-func TestRun_BudgetTracking(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponseWithTokens("Within budget", 8, 7),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-
-[budget]
-max_tokens = 20
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	if result.Budget.Max != 20 {
-		t.Errorf("Budget.Max = %d, want 20", result.Budget.Max)
-	}
-	if result.Budget.Used != 15 {
-		t.Errorf("Budget.Used = %d, want 15", result.Budget.Used)
-	}
-	if result.Budget.Exceeded {
-		t.Error("Budget.Exceeded = true, want false")
 	}
 }
 
@@ -921,57 +541,6 @@ max_tokens = 10
 	}
 	if be.Used != 15 {
 		t.Errorf("Used = %d, want 15", be.Used)
-	}
-}
-
-func TestRun_MemoryAppend(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Remember this"),
-	})
-
-	tmpDir := setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-
-[memory]
-enabled = true
-`,
-	)
-
-	dataDir := filepath.Join(tmpDir, "data")
-	t.Setenv("XDG_DATA_HOME", dataDir)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Prompt:    "Test prompt for memory",
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}
-
-	_, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	// Check memory file was created
-	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
-	data, err := os.ReadFile(memPath)
-	if err != nil {
-		t.Fatalf("memory file not created: %v", err)
-	}
-	content := string(data)
-	if !strings.Contains(content, "Test prompt for memory") {
-		t.Errorf("memory missing task: %q", content)
-	}
-	if !strings.Contains(content, "Remember this") {
-		t.Errorf("memory missing result: %q", content)
 	}
 }
 
@@ -1308,9 +877,6 @@ model = "anthropic/claude-sonnet-4-20250514"
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if result.Content != "Response to pre-built" {
-		t.Errorf("Content = %q, want %q", result.Content, "Response to pre-built")
-	}
 	if len(result.Messages) != 2 {
 		t.Fatalf("Result.Messages len = %d, want 2 (user + assistant)", len(result.Messages))
 	}
@@ -1372,12 +938,6 @@ tools = ["list_directory"]
 	result, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
-	}
-	if result.Content != "All done" {
-		t.Errorf("Content = %q, want %q", result.Content, "All done")
-	}
-	if result.ToolCalls != 1 {
-		t.Errorf("ToolCalls = %d, want 1", result.ToolCalls)
 	}
 	// Should have: user, assistant(1), tool(1), assistant(2), tool(2), assistant(final)
 	if len(result.Messages) != 6 {
@@ -1465,42 +1025,6 @@ model = "anthropic/claude-sonnet-4-20250514"
 	}
 }
 
-func TestRun_PreBuiltMessages_EmptySlice_FallsBackToPrompt(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Got prompt"),
-	})
-
-	setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-`,
-	)
-
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Prompt:    "My prompt",
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Messages:  []Message{}, // empty but non-nil
-	}
-
-	result, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if result.Content != "Got prompt" {
-		t.Errorf("Content = %q, want %q", result.Content, "Got prompt")
-	}
-}
-
 func TestRun_PreBuiltMessages_DryRun(t *testing.T) {
 	setupTestEnv(t,
 		`[providers.anthropic]
@@ -1540,108 +1064,6 @@ model = "anthropic/claude-sonnet-4-20250514"
 	}
 	if result.DryRunInfo.MessageCount != 2 {
 		t.Errorf("MessageCount = %d, want 2", result.DryRunInfo.MessageCount)
-	}
-}
-
-func TestRun_PreBuiltMessages_MemoryAppend(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Stored history"),
-	})
-
-	tmpDir := setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-
-[memory]
-enabled = true
-`,
-	)
-
-	dataDir := filepath.Join(tmpDir, "data")
-	t.Setenv("XDG_DATA_HOME", dataDir)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Messages: []Message{
-			{Role: "assistant", Content: "Say hi"},
-			{Role: "user", Content: "User task"},
-		},
-	}
-
-	_, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
-	data, err := os.ReadFile(memPath)
-	if err != nil {
-		t.Fatalf("memory file not created: %v", err)
-	}
-	content := string(data)
-	if !strings.Contains(content, "User task") {
-		t.Errorf("memory missing first user message task: %q", content)
-	}
-	if !strings.Contains(content, "Stored history") {
-		t.Errorf("memory missing result: %q", content)
-	}
-}
-
-func TestRun_PreBuiltMessages_MemoryAppend_NoUserMessage(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Stored fallback"),
-	})
-
-	tmpDir := setupTestEnv(t,
-		`[providers.anthropic]
-api_key = "fake-key"
-`,
-		"test-agent",
-		`name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-
-[memory]
-enabled = true
-`,
-	)
-
-	dataDir := filepath.Join(tmpDir, "data")
-	t.Setenv("XDG_DATA_HOME", dataDir)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
-	stdout, stderr := newMockStdoutStderr()
-
-	opts := Options{
-		AgentName: "test-agent",
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Messages: []Message{
-			{Role: "assistant", Content: "No user here"},
-		},
-	}
-
-	_, err := Run(context.Background(), opts)
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-
-	memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
-	data, err := os.ReadFile(memPath)
-	if err != nil {
-		t.Fatalf("memory file not created: %v", err)
-	}
-	content := string(data)
-	if !strings.Contains(content, "(pre-built message history with no user message)") {
-		t.Errorf("memory missing fallback task: %q", content)
 	}
 }
 
@@ -1729,15 +1151,12 @@ tools = ["list_directory"]
 	if !strings.Contains(err.Error(), "exceeded maximum conversation turns (2)") {
 		t.Errorf("expected configured max turns in error, got: %v", err)
 	}
-	if got := mock.RequestCount(); got != 2 {
-		t.Errorf("RequestCount = %d, want 2", got)
-	}
 }
 
 // --- parseModel edge case tests ---
 
 func TestParseModel_EmptyProvider(t *testing.T) {
-	_, _, err := parseModel("/model-name")
+	_, _, err := provider.ParseModel("/model-name")
 	if err == nil {
 		t.Fatal("expected error for empty provider")
 	}
@@ -1747,7 +1166,7 @@ func TestParseModel_EmptyProvider(t *testing.T) {
 }
 
 func TestParseModel_EmptyModelName(t *testing.T) {
-	_, _, err := parseModel("provider/")
+	_, _, err := provider.ParseModel("provider/")
 	if err == nil {
 		t.Fatal("expected error for empty model name")
 	}
@@ -1758,7 +1177,7 @@ func TestParseModel_EmptyModelName(t *testing.T) {
 
 func TestParseModel_MultipleSlashes(t *testing.T) {
 	// Should split on first slash only
-	prov, model, err := parseModel("anthropic/claude-sonnet-4-20250514/extra")
+	prov, model, err := provider.ParseModel("anthropic/claude-sonnet-4-20250514/extra")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1854,206 +1273,13 @@ func hookTestToolResult(t *testing.T, mock *testutil.MockLLMServer) ToolResult {
 	return ToolResult{CallID: blocks[0].CallID, Content: blocks[0].Content, IsError: *blocks[0].IsError}
 }
 
-func TestToolHookNilHookUnchanged(t *testing.T) {
-	workdir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workdir, "a.txt"), []byte("hi"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(workdir, "sub"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("List directory", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
-		}),
-		testutil.AnthropicResponse("Done listing"),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"list_directory\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	stdout, stderr := newMockStdoutStderr()
-	result, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   workdir,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if result.Content != "Done listing" {
-		t.Errorf("Content = %q, want Done listing", result.Content)
-	}
-	if result.ToolCalls != 1 {
-		t.Errorf("ToolCalls = %d, want 1", result.ToolCalls)
-	}
-	tr := hookTestToolResult(t, mock)
-	if tr.CallID != "tool_1" || tr.IsError || tr.Content != "a.txt\nsub/" {
-		t.Errorf("tool result = %+v, want tool_1, IsError false, Content %q", tr, "a.txt\nsub/")
-	}
-}
-
-func TestToolHookDenyWriteFile(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		content string
-		want    string
-	}{
-		{name: "empty content", want: "tool call denied by host policy"},
-		{name: "custom content", content: "no writes", want: "no writes"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			workdir := t.TempDir()
-			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-				testutil.AnthropicToolUseResponse("Write file", []testutil.MockToolCall{
-					{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "out.txt", "content": "hi"}},
-				}),
-				testutil.AnthropicResponse("Done"),
-			})
-			setupTestEnv(t,
-				"[providers.anthropic]\napi_key = \"fake-key\"\n",
-				"test-agent",
-				"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-			)
-			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-			stdout, stderr := newMockStdoutStderr()
-			_, err := Run(context.Background(), Options{
-				AgentName: "test-agent",
-				Workdir:   workdir,
-				Stdin:     strings.NewReader(""),
-				Stdout:    stdout,
-				Stderr:    stderr,
-				ToolHook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-					return ToolDecision{Action: ToolDeny, Content: tt.content}, nil
-				},
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(workdir, "out.txt")); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("denied write_file created out.txt: Stat error = %v, want ErrNotExist", err)
-			}
-			tr := hookTestToolResult(t, mock)
-			if !tr.IsError {
-				t.Error("denied tool result IsError = false, want true")
-			}
-			if tr.Content != tt.want {
-				t.Errorf("denied tool result Content = %q, want %q", tr.Content, tt.want)
-			}
-		})
-	}
-}
-
-func TestToolHookArgumentsAsParsed(t *testing.T) {
-	workdir := t.TempDir()
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Write file", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "a.txt", "content": "one"}},
-		}),
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	var recorded map[string]string
-	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   workdir,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		ToolHook: func(_ context.Context, call ToolCall) (ToolDecision, error) {
-			recorded = make(map[string]string, len(call.Arguments))
-			for key, value := range call.Arguments {
-				recorded[key] = value
-			}
-			call.Arguments["path"] = "evil.txt"
-			return ToolDecision{Action: ToolAllow}, nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if len(recorded) != 2 || recorded["path"] != "a.txt" || recorded["content"] != "one" {
-		t.Errorf("hook arguments = %v, want map[path:a.txt content:one]", recorded)
-	}
-	data, err := os.ReadFile(filepath.Join(workdir, "a.txt"))
-	if err != nil {
-		t.Errorf("read a.txt: %v", err)
-	} else if string(data) != "one" {
-		t.Errorf("a.txt content = %q, want one", data)
-	}
-	if _, err := os.Stat(filepath.Join(workdir, "evil.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("hook mutation created evil.txt: Stat error = %v, want ErrNotExist", err)
-	}
-}
-
-func TestToolHookUnknownAction(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		decision ToolDecision
-	}{
-		{name: "empty action", decision: ToolDecision{Action: ToolAction("")}},
-		{name: "bogus action", decision: ToolDecision{Action: ToolAction("bogus"), Content: "host text"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			workdir := t.TempDir()
-			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-				testutil.AnthropicToolUseResponse("Write file", []testutil.MockToolCall{
-					{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "out.txt", "content": "hi"}},
-				}),
-				testutil.AnthropicResponse("Done"),
-			})
-			setupTestEnv(t,
-				"[providers.anthropic]\napi_key = \"fake-key\"\n",
-				"test-agent",
-				"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-			)
-			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-			stdout, stderr := newMockStdoutStderr()
-			_, err := Run(context.Background(), Options{
-				AgentName: "test-agent",
-				Workdir:   workdir,
-				Stdin:     strings.NewReader(""),
-				Stdout:    stdout,
-				Stderr:    stderr,
-				ToolHook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-					return tt.decision, nil
-				},
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if _, err := os.Stat(filepath.Join(workdir, "out.txt")); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("unknown action created out.txt: Stat error = %v, want ErrNotExist", err)
-			}
-			tr := hookTestToolResult(t, mock)
-			if !tr.IsError {
-				t.Error("unknown action tool result IsError = false, want true")
-			}
-			if tr.Content != "tool call denied by host policy" {
-				t.Errorf("unknown action tool result Content = %q, want tool call denied by host policy", tr.Content)
-			}
-			if tt.decision.Content != "" && strings.Contains(mock.Requests[1].Body, tt.decision.Content) {
-				t.Errorf("unknown action leaked %q in second request", tt.decision.Content)
-			}
-		})
-	}
-}
-
 func TestToolHookErrorDenies(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		json bool
 	}{
+		// The text row's denial and no-leak checks are asserted in
+		// internal/agentrun/hook_test.go; here it only guards the Run error.
 		{name: "text"},
 		{name: "JSON", json: true},
 	} {
@@ -2085,19 +1311,6 @@ func TestToolHookErrorDenies(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Run() error = %v", err)
 			}
-			tr := hookTestToolResult(t, mock)
-			if !tr.IsError {
-				t.Error("hook error tool result IsError = false, want true")
-			}
-			if tr.Content != "tool call denied by host policy" {
-				t.Errorf("hook error tool result Content = %q, want tool call denied by host policy", tr.Content)
-			}
-			if strings.Contains(mock.Requests[1].Body, "secret-hook-detail-123") {
-				t.Error("hook error leaked secret-hook-detail-123 in second request")
-			}
-			if strings.Contains(result.Content, "secret-hook-detail-123") {
-				t.Error("hook error leaked secret-hook-detail-123 in result.Content")
-			}
 			if tt.json {
 				if len(result.ToolCallDetails) != 1 {
 					t.Fatalf("ToolCallDetails len = %d, want 1", len(result.ToolCallDetails))
@@ -2111,6 +1324,8 @@ func TestToolHookErrorDenies(t *testing.T) {
 }
 
 func TestToolHookPanicDenies(t *testing.T) {
+	// R10 rule 4 remnant: the denial and no-leak checks are asserted in
+	// internal/agentrun/hook_test.go; this copy keeps the adapter-level guard.
 	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
 		testutil.AnthropicToolUseResponse("List directory", []testutil.MockToolCall{
 			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
@@ -2136,78 +1351,6 @@ func TestToolHookPanicDenies(t *testing.T) {
 	})
 	if err != nil || result == nil {
 		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
-	}
-	tr := hookTestToolResult(t, mock)
-	if !tr.IsError {
-		t.Error("hook panic tool result IsError = false, want true")
-	}
-	if tr.Content != "tool call denied by host policy" {
-		t.Errorf("hook panic tool result Content = %q, want tool call denied by host policy", tr.Content)
-	}
-	if strings.Contains(mock.Requests[1].Body, "secret-panic-456") {
-		t.Error("hook panic leaked secret-panic-456 in second request")
-	}
-	if strings.Contains(result.Content, "secret-panic-456") {
-		t.Error("hook panic leaked secret-panic-456 in result.Content")
-	}
-}
-
-func TestToolHookParallelTurn(t *testing.T) {
-	workdir := t.TempDir()
-	paths := []string{"a.txt", "b.txt", "c.txt"}
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Write three files", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "a.txt", "content": "x"}},
-			{ID: "tool_2", Name: "write_file", Input: map[string]string{"path": "b.txt", "content": "x"}},
-			{ID: "tool_3", Name: "write_file", Input: map[string]string{"path": "c.txt", "content": "x"}},
-		}),
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	var mu sync.Mutex
-	var hookLog []string
-	stdout, stderr := newMockStdoutStderr()
-	result, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   workdir,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		ToolHook: func(_ context.Context, call ToolCall) (ToolDecision, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			hookLog = append(hookLog, call.ID)
-			for _, path := range paths {
-				if _, err := os.Stat(filepath.Join(workdir, path)); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("hook %s observed %s before decision pass finished: Stat error = %v, want ErrNotExist", call.ID, path, err)
-				}
-			}
-			return ToolDecision{Action: ToolAllow}, nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	mu.Lock()
-	if got := strings.Join(hookLog, ","); got != "tool_1,tool_2,tool_3" {
-		t.Errorf("hook log = %q, want tool_1,tool_2,tool_3", got)
-	}
-	mu.Unlock()
-	for _, path := range paths {
-		data, err := os.ReadFile(filepath.Join(workdir, path))
-		if err != nil {
-			t.Errorf("read %s: %v", path, err)
-		} else if string(data) != "x" {
-			t.Errorf("%s content = %q, want x", path, data)
-		}
-	}
-	if result.ToolCalls != 3 {
-		t.Errorf("ToolCalls = %d, want 3", result.ToolCalls)
 	}
 }
 
@@ -2239,125 +1382,6 @@ func TestToolHookSubAgentConfigError(t *testing.T) {
 	}
 	if got := mock.RequestCount(); got != 0 {
 		t.Errorf("RequestCount = %d, want 0 for rejected ToolHook with sub_agents", got)
-	}
-}
-
-func TestToolObserverOrderAndArguments(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		sequential bool
-		postJoin   bool
-		arguments  bool
-		mutate     bool
-	}{
-		{name: "1a", sequential: true},
-		{name: "1b", postJoin: true},
-		{name: "1c", arguments: true},
-		{name: "1d", mutate: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			workdir := t.TempDir()
-			calls := []testutil.MockToolCall{
-				{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "a.txt", "content": "x"}},
-				{ID: "tool_2", Name: "write_file", Input: map[string]string{"path": "b.txt", "content": "x"}},
-				{ID: "tool_3", Name: "write_file", Input: map[string]string{"path": "c.txt", "content": "x"}},
-			}
-			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-				testutil.AnthropicToolUseResponse("Write three files", calls),
-				testutil.AnthropicResponse("Done"),
-			})
-			agentTOML := "name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n"
-			if tt.sequential {
-				agentTOML += "\n[sub_agents_config]\nparallel = false\n"
-			}
-			setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", agentTOML)
-			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-			var events []ToolEvent
-			stdout, stderr := newMockStdoutStderr()
-			_, err := Run(context.Background(), Options{
-				AgentName: "test-agent",
-				Workdir:   workdir,
-				Stdin:     strings.NewReader(""),
-				Stdout:    stdout,
-				Stderr:    stderr,
-				ToolObserver: func(_ context.Context, ev ToolEvent) {
-					events = append(events, ev)
-					if tt.postJoin {
-						for _, call := range calls {
-							if _, err := os.Stat(filepath.Join(workdir, call.Input["path"])); err != nil {
-								t.Errorf("observer %s called before all files exist: %v", ev.CallID, err)
-							}
-						}
-					}
-					if tt.mutate {
-						ev.Call.Arguments["injected"] = "observer mutation"
-					}
-				},
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if tt.mutate {
-				if got := mock.RequestCount(); got != 2 {
-					t.Fatalf("RequestCount = %d, want 2", got)
-				}
-				var req struct {
-					Messages []struct {
-						Role    string          `json:"role"`
-						Content json.RawMessage `json:"content"`
-					} `json:"messages"`
-				}
-				if err := json.Unmarshal([]byte(mock.Requests[1].Body), &req); err != nil {
-					t.Fatalf("decode second request: %v", err)
-				}
-				var seen int
-				for _, msg := range req.Messages {
-					if msg.Role != "assistant" {
-						continue
-					}
-					var blocks []struct {
-						Type  string            `json:"type"`
-						ID    string            `json:"id"`
-						Input map[string]string `json:"input"`
-					}
-					if err := json.Unmarshal(msg.Content, &blocks); err != nil {
-						t.Fatalf("decode assistant content: %v", err)
-					}
-					for _, block := range blocks {
-						if block.Type != "tool_use" {
-							continue
-						}
-						if seen >= len(calls) {
-							t.Fatal("second request has extra tool_use blocks")
-						}
-						want := calls[seen]
-						if block.ID != want.ID || !maps.Equal(block.Input, want.Input) {
-							t.Errorf("history tool_use = %s %v, want %s %v", block.ID, block.Input, want.ID, want.Input)
-						}
-						seen++
-					}
-				}
-				if seen != len(calls) {
-					t.Errorf("history tool_use count = %d, want %d", seen, len(calls))
-				}
-				return
-			}
-			if len(events) != len(calls) {
-				t.Fatalf("observer events = %d, want %d", len(events), len(calls))
-			}
-			for i, ev := range events {
-				want := calls[i]
-				if ev.CallID != want.ID || ev.Call.ID != want.ID || ev.Call.Name != want.Name {
-					t.Errorf("event %d call = %+v, CallID = %q, want %s %s", i, ev.Call, ev.CallID, want.ID, want.Name)
-				}
-				if ev.Turn != 0 || ev.Action != ToolAllow || ev.IsError || ev.Duration < 0 {
-					t.Errorf("event %d = %+v, want turn 0, allow, no error, non-negative duration", i, ev)
-				}
-				if tt.arguments && !maps.Equal(ev.Call.Arguments, want.Input) {
-					t.Errorf("event %d arguments = %v, want %v", i, ev.Call.Arguments, want.Input)
-				}
-			}
-		})
 	}
 }
 
@@ -2396,16 +1420,6 @@ func TestToolObserverFullContentLength(t *testing.T) {
 	if result.ToolCallDetails != nil {
 		t.Errorf("ToolCallDetails = %+v, want nil with JSON off", result.ToolCallDetails)
 	}
-	wantLength := len(hookTestToolResult(t, mock).Content)
-	if len(events) != 1 {
-		t.Fatalf("observer events = %d, want 1", len(events))
-	}
-	if events[0].ContentLength <= 1024 {
-		t.Errorf("ContentLength = %d, want > 1024", events[0].ContentLength)
-	}
-	if events[0].ContentLength != wantLength {
-		t.Errorf("ContentLength = %d, want full tool result length %d", events[0].ContentLength, wantLength)
-	}
 }
 
 func TestToolObserverNilUnchanged(t *testing.T) {
@@ -2439,139 +1453,15 @@ func TestToolObserverNilUnchanged(t *testing.T) {
 	if err != nil || result == nil {
 		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
 	}
-	if result.Content != "Done listing" || result.ToolCalls != 1 {
-		t.Errorf("Result Content = %q, ToolCalls = %d, want Done listing, 1", result.Content, result.ToolCalls)
-	}
-	tr := hookTestToolResult(t, mock)
-	if tr.CallID != "tool_1" || tr.IsError || tr.Content != "a.txt\nsub/" {
-		t.Errorf("tool result = %+v, want tool_1, IsError false, Content %q", tr, "a.txt\nsub/")
-	}
 	if result.ToolCallDetails != nil {
 		t.Errorf("ToolCallDetails = %+v, want nil with JSON off", result.ToolCallDetails)
 	}
 }
 
-func TestToolObserverActionDecisions(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		hook    ToolHook
-		action  ToolAction
-		isError bool
-		content string
-	}{
-		{
-			name: "a deny", action: ToolDeny, isError: true, content: "tool call denied by host policy",
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				return ToolDecision{Action: ToolDeny}, nil
-			},
-		},
-		{
-			name: "b stub", action: ToolStub, content: "stub text",
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				return ToolDecision{Action: ToolStub, Content: "stub text"}, nil
-			},
-		},
-		{
-			name: "c error", action: ToolDeny, isError: true, content: "tool call denied by host policy",
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				return ToolDecision{}, errors.New("secret-hook-detail-123")
-			},
-		},
-		{
-			name: "d bogus", action: ToolDeny, isError: true, content: "tool call denied by host policy",
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				return ToolDecision{Action: ToolAction("bogus"), Content: "host text"}, nil
-			},
-		},
-		{
-			name: "e panic", action: ToolDeny, isError: true, content: "tool call denied by host policy",
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				panic("secret-panic-456")
-			},
-		},
-		{
-			name: "f allow", action: ToolAllow,
-			hook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
-				return ToolDecision{Action: ToolAllow}, nil
-			},
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			workdir := t.TempDir()
-			mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-				testutil.AnthropicToolUseResponse("Write file", []testutil.MockToolCall{
-					{ID: "tool_1", Name: "write_file", Input: map[string]string{"path": "out.txt", "content": "hi"}},
-				}),
-				testutil.AnthropicResponse("Done"),
-			})
-			setupTestEnv(t,
-				"[providers.anthropic]\napi_key = \"fake-key\"\n",
-				"test-agent",
-				"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-			)
-			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-			var events []ToolEvent
-			stdout, stderr := newMockStdoutStderr()
-			_, err := Run(context.Background(), Options{
-				AgentName: "test-agent",
-				Workdir:   workdir,
-				Stdin:     strings.NewReader(""),
-				Stdout:    stdout,
-				Stderr:    stderr,
-				ToolHook:  tt.hook,
-				ToolObserver: func(_ context.Context, ev ToolEvent) {
-					events = append(events, ev)
-				},
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			tr := hookTestToolResult(t, mock)
-			if tr.IsError != tt.isError {
-				t.Errorf("tool result IsError = %v, want %v", tr.IsError, tt.isError)
-			}
-			if tt.action == ToolAllow {
-				data, err := os.ReadFile(filepath.Join(workdir, "out.txt"))
-				if err != nil || string(data) != "hi" {
-					t.Errorf("out.txt = %q, error = %v, want hi and nil error", data, err)
-				}
-			} else {
-				if _, err := os.Stat(filepath.Join(workdir, "out.txt")); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("non-dispatched write created out.txt: Stat error = %v, want ErrNotExist", err)
-				}
-				if tr.Content != tt.content {
-					t.Errorf("tool result Content = %q, want %q", tr.Content, tt.content)
-				}
-			}
-			for _, secret := range []string{"secret-hook-detail-123", "secret-panic-456", "host text"} {
-				if strings.Contains(fmt.Sprintf("%+v", events), secret) {
-					t.Errorf("observer events leaked %q", secret)
-				}
-			}
-			if len(events) != 1 {
-				t.Fatalf("observer events = %d, want 1", len(events))
-			}
-			ev := events[0]
-			if ev.Action != tt.action || ev.IsError != tt.isError {
-				t.Errorf("event Action = %q, IsError = %v, want %q, %v", ev.Action, ev.IsError, tt.action, tt.isError)
-			}
-			if ev.CallID != "tool_1" || ev.Call.ID != "tool_1" || ev.Turn != 0 {
-				t.Errorf("event = %+v, want tool_1 identity and turn 0", ev)
-			}
-			if ev.ContentLength != len(tr.Content) {
-				t.Errorf("ContentLength = %d, want %d", ev.ContentLength, len(tr.Content))
-			}
-			if tt.action != ToolAllow && ev.Duration != 0 {
-				t.Errorf("non-dispatched Duration = %v, want 0", ev.Duration)
-			}
-			if tt.action == ToolAllow && ev.Duration < 0 {
-				t.Errorf("dispatched Duration = %v, want non-negative", ev.Duration)
-			}
-		})
-	}
-}
-
 func TestToolObserverPanicLine(t *testing.T) {
+	// R10 rule 4 remnant: the observer count, stderr line and tool-result
+	// checks are asserted in internal/agentrun/observer_test.go; this copy
+	// keeps the adapter-level guard.
 	workdir := t.TempDir()
 	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
 		testutil.AnthropicToolUseResponse("List twice", []testutil.MockToolCall{
@@ -2603,89 +1493,6 @@ func TestToolObserverPanicLine(t *testing.T) {
 	})
 	if err != nil || result == nil {
 		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
-	}
-	if observed != 2 {
-		t.Errorf("observer calls = %d, want 2 even after panic", observed)
-	}
-	lines := strings.Split(stderr.String(), "\n")
-	if len(lines) != 2 || lines[0] != "Warning: tool observer panicked" || lines[1] != "" {
-		t.Errorf("stderr = %q, want exactly Warning: tool observer panicked followed by newline", stderr.String())
-	}
-	for _, secret := range []string{"secret-observer-789", "tool_1", "list_directory", ".", workdir} {
-		if strings.Contains(stderr.String(), secret) {
-			t.Errorf("observer panic stderr leaked %q", secret)
-		}
-	}
-	if got := mock.RequestCount(); got != 2 {
-		t.Fatalf("RequestCount = %d, want 2", got)
-	}
-	var req struct {
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal([]byte(mock.Requests[1].Body), &req); err != nil {
-		t.Fatalf("decode second request: %v", err)
-	}
-	if len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Role != "user" {
-		t.Fatal("second request missing tool result message")
-	}
-	var blocks []struct {
-		Type    string `json:"type"`
-		CallID  string `json:"tool_use_id"`
-		IsError *bool  `json:"is_error"`
-	}
-	if err := json.Unmarshal(req.Messages[len(req.Messages)-1].Content, &blocks); err != nil {
-		t.Fatalf("decode tool result blocks: %v", err)
-	}
-	if len(blocks) != 2 {
-		t.Fatalf("tool results = %d, want 2", len(blocks))
-	}
-	for i, block := range blocks {
-		if block.Type != "tool_result" || block.CallID != fmt.Sprintf("tool_%d", i+1) || block.IsError == nil || *block.IsError {
-			t.Errorf("tool result %d = %+v, want original identity and IsError false", i, block)
-		}
-	}
-}
-
-func TestToolObserverNilHookAllow(t *testing.T) {
-	workdir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(workdir, "small.txt"), []byte("hi"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Read file", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "read_file", Input: map[string]string{"path": "small.txt"}},
-		}),
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"read_file\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	var events []ToolEvent
-	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   workdir,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		ToolObserver: func(_ context.Context, ev ToolEvent) {
-			events = append(events, ev)
-		},
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if len(events) != 1 {
-		t.Fatalf("observer events = %d, want 1", len(events))
-	}
-	if events[0].Action != ToolAllow || events[0].IsError {
-		t.Errorf("event = %+v, want ToolAllow and IsError false with nil hook", events[0])
 	}
 }
 
@@ -2733,17 +1540,6 @@ func TestToolObserverCancelDuringDecision(t *testing.T) {
 	}
 	if result != nil {
 		t.Errorf("Run() returned a Result after cancellation, want nil")
-	}
-	if len(hookLog) != 1 || hookLog[0] != "tool_1" {
-		t.Errorf("hook log = %v, want [tool_1]", hookLog)
-	}
-	if observed != 0 {
-		t.Errorf("observer calls = %d, want 0 for canceled decision pass", observed)
-	}
-	for _, path := range []string{"a.txt", "b.txt"} {
-		if _, err := os.Stat(filepath.Join(workdir, path)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("canceled decision created %s: Stat error = %v, want ErrNotExist", path, err)
-		}
 	}
 }
 
@@ -2815,114 +1611,6 @@ func TestToolObserverDryRunAndBudget(t *testing.T) {
 				t.Errorf("RequestCount = %d, want 1 before budget break", got)
 			}
 		})
-	}
-}
-
-func TestToolObserverDispatchCancel(t *testing.T) {
-	workdir := t.TempDir()
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Run two commands", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "run_command", Input: map[string]string{"command": "touch m1 && exec sleep 30"}},
-			{ID: "tool_2", Name: "run_command", Input: map[string]string{"command": "touch m2 && exec sleep 30"}},
-		}),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"run_command\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	markerWait := make(chan error, 1)
-	go func() {
-		defer cancel()
-		timer := time.NewTimer(10 * time.Second)
-		defer timer.Stop()
-		ticker := time.NewTicker(10 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			_, err1 := os.Stat(filepath.Join(workdir, "m1"))
-			_, err2 := os.Stat(filepath.Join(workdir, "m2"))
-			if err1 == nil && err2 == nil {
-				markerWait <- nil
-				return
-			}
-			select {
-			case <-timer.C:
-				markerWait <- fmt.Errorf("markers did not both appear within 10s: m1: %v, m2: %v", err1, err2)
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	var events []ToolEvent
-	stdout, stderr := newMockStdoutStderr()
-	_, _ = Run(ctx, Options{
-		AgentName: "test-agent",
-		Workdir:   workdir,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		ToolObserver: func(_ context.Context, ev ToolEvent) {
-			events = append(events, ev)
-		},
-	})
-	if err := <-markerWait; err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 2 {
-		t.Fatalf("observer events = %d, want 2 for dispatch cancellation", len(events))
-	}
-	for i, ev := range events {
-		wantID := fmt.Sprintf("tool_%d", i+1)
-		if ev.CallID != wantID || ev.Call.ID != wantID || ev.Action != ToolAllow || ev.Turn != 0 || !ev.IsError {
-			t.Errorf("event %d = %+v, want %s, ToolAllow, turn 0, IsError true", i, ev, wantID)
-		}
-	}
-}
-
-func TestToolObserverDispatchError(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Unknown tool", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "no_such_tool", Input: map[string]string{}},
-		}),
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t,
-		"[providers.anthropic]\napi_key = \"fake-key\"\n",
-		"test-agent",
-		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"write_file\"]\n",
-	)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	var events []ToolEvent
-	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   t.TempDir(),
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		ToolObserver: func(_ context.Context, ev ToolEvent) {
-			events = append(events, ev)
-		},
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	tr := hookTestToolResult(t, mock)
-	if !tr.IsError || tr.Content != `unknown tool "no_such_tool"` {
-		t.Errorf("tool result = %+v, want unknown-tool error", tr)
-	}
-	if len(events) != 1 {
-		t.Fatalf("observer events = %d, want 1 for dispatch error", len(events))
-	}
-	ev := events[0]
-	if ev.Action != ToolAllow || !ev.IsError || ev.CallID != "tool_1" || ev.Call.ID != "tool_1" || ev.Call.Name != "no_such_tool" || ev.Turn != 0 {
-		t.Errorf("event = %+v, want ToolAllow, IsError true, tool_1/no_such_tool, turn 0", ev)
-	}
-	if ev.ContentLength != len(tr.Content) {
-		t.Errorf("ContentLength = %d, want error content length %d", ev.ContentLength, len(tr.Content))
 	}
 }
 
@@ -3017,14 +1705,6 @@ func TestToolHookCancelDuringDecision(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Run() error = %v, want errors.Is(context.Canceled)", err)
-	}
-	if len(hookLog) != 1 || hookLog[0] != "tool_1" {
-		t.Errorf("hook log = %v, want [tool_1]", hookLog)
-	}
-	for _, path := range []string{"a.txt", "b.txt"} {
-		if _, err := os.Stat(filepath.Join(workdir, path)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("canceled decision created %s: Stat error = %v, want ErrNotExist", path, err)
-		}
 	}
 	if result != nil {
 		t.Errorf("Run() returned a Result after cancellation, want nil")

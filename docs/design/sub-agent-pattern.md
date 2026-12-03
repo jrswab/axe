@@ -72,16 +72,20 @@ This is the core value: the parent gets the benefit of the work without the cont
 sub_agents = ["test-runner", "lint-checker"]
 
 [sub_agents_config]
-max_depth = 3          # Max nesting depth (default: 3, max: 5)
+max_depth = 3          # Max nesting depth (default for the top-level agent: 3, hard max: 5)
 parallel = true        # Run parallel tool calls concurrently (default: true)
-timeout = 120          # Per sub-agent timeout in seconds (default: 120)
+timeout = 120          # Per-call limit in seconds for each of this agent's direct sub-agents (no default; 0 or omitted means no per-call limit)
 ```
+
+A sub-agent inherits what its parent has left (tokens, time and depth), and its own `timeout`, `max_depth` and `budget.max_tokens` can only tighten that.
 
 ## Depth Limiting
 
-- Default max depth: 3
+- Default max depth: 3, applied to the top-level agent
 - Hard max: 5
-- When depth limit is reached, the agent does NOT get the `call_agent` tool injected
+- A sub-agent without `max_depth` inherits its parent's remaining depth
+- A sub-agent's own `max_depth` can only lower its remaining depth
+- At 0 remaining depth the agent does NOT get the `call_agent` tool, and a call made anyway is rejected
 - This prevents runaway nesting chains
 
 ## Parallel Execution

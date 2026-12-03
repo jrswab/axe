@@ -404,11 +404,11 @@ tools = ["read_file"]
 			return ToolDecision{Action: ToolAllow}, nil
 		},
 		ToolObserver: func(_ context.Context, event ToolEvent) { events = append(events, event) },
-	}, func(name, region, baseURL string) (provider.Provider, error) {
-		if name != "bedrock" || region != "us-east-1" || baseURL != "" {
-			t.Errorf("provider args = %q %q %q", name, region, baseURL)
+	}, func(r provider.Resolved) (provider.Provider, error) {
+		if r.Name != "bedrock" || r.Region != "us-east-1" || r.APIKey != "" || r.BaseURL != "" {
+			t.Errorf("provider args = %+v", r)
 		}
-		return provider.NewBedrock("us-east-1", provider.WithBedrockBaseURL(server.URL))
+		return provider.NewBedrock(r.Region, provider.WithBedrockBaseURL(server.URL))
 	})
 	if err != nil {
 		t.Fatal(err)

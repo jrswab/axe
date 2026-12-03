@@ -188,7 +188,7 @@ tools = ["list_directory"]
 	if !strings.Contains(mock.Requests[5].Body, "child done") {
 		t.Errorf("parent request missing child result: %s", mock.Requests[5].Body)
 	}
-	if strings.Contains(mock.Requests[5].Body, "sub-agent exceeded maximum conversation turns") {
+	if strings.Contains(mock.Requests[5].Body, "agent exceeded maximum conversation turns") {
 		t.Errorf("parent request contains child turn-limit error: %s", mock.Requests[5].Body)
 	}
 	if !strings.Contains(mock.Requests[0].Body, "call_agent") {

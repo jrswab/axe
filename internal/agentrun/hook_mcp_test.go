@@ -1,4 +1,4 @@
-package runner
+package agentrun
 
 import (
 	"context"
@@ -71,18 +71,19 @@ transport = "streamable-http"
 	)
 	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   t.TempDir(),
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
+	o := Run(context.Background(), Spec{
+		AgentName:    "test-agent",
+		Workdir:      t.TempDir(),
+		Stdin:        strings.NewReader(""),
+		StreamWriter: stdout,
+		Stderr:       stderr,
+		Construct:    realAnthropic,
 		ToolHook: func(_ context.Context, _ ToolCall) (ToolDecision, error) {
 			return decision, nil
 		},
 	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+	if o.Cause != CauseOK {
+		t.Fatalf("Run() error = %v", o.Err)
 	}
 	return mock, calls
 }

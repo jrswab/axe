@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,21 +32,6 @@ tools = ["list_directory", "read_file"]
 	if _, err := Run(context.Background(), opts); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if mock.RequestCount() != 1 {
-		t.Fatalf("LLM request count = %d, want 1", mock.RequestCount())
-	}
-	body := mock.Requests[0].Body
-	if !strings.Contains(body, `"write_file"`) {
-		t.Error("first request lacks option tool write_file")
-	}
-	for _, name := range []string{`"read_file"`, `"list_directory"`} {
-		if strings.Contains(body, name) {
-			t.Errorf("first request contains replaced TOML tool %s", name)
-		}
-	}
-	if !reflect.DeepEqual(opts.Tools, []string{"write_file"}) {
-		t.Errorf("Run() mutated caller's Tools = %v, want [write_file]", opts.Tools)
-	}
 
 	opts.DryRun = true
 	result, err := Run(context.Background(), opts)
@@ -59,6 +43,52 @@ tools = ["list_directory", "read_file"]
 	}
 	if !reflect.DeepEqual(result.DryRunInfo.Tools, []string{"write_file"}) {
 		t.Errorf("dry-run Tools = %v, want [write_file]", result.DryRunInfo.Tools)
+	}
+}
+
+func TestTools_RunDoesNotMutateOptions(t *testing.T) {
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("List directory", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "list_directory", Input: map[string]string{"path": "."}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", `name = "test-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["read_file"]
+`)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	// Spare capacity holds sentinels so an append into the caller's backing
+	// array is detected, not only a change to the visible elements.
+	backing := []string{"list_directory", "write_file", "spare-sentinel-1", "spare-sentinel-2"}
+	tools := backing[:2:len(backing)]
+	stdout, stderr := newMockStdoutStderr()
+	opts := Options{
+		AgentName: "test-agent",
+		Workdir:   t.TempDir(),
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Tools:     tools,
+	}
+	beforeBacking := append([]string(nil), backing...)
+	if _, err := Run(context.Background(), opts); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if mock.RequestCount() != 2 {
+		t.Fatalf("LLM request count = %d, want 2 (tool call, final answer)", mock.RequestCount())
+	}
+	if !strings.Contains(mock.Requests[0].Body, `"list_directory"`) {
+		t.Error("first request lacks option tool list_directory")
+	}
+	if !reflect.DeepEqual(opts.Tools, []string{"list_directory", "write_file"}) {
+		t.Errorf("Options.Tools after Run = %v, want [list_directory write_file]", opts.Tools)
+	}
+	if len(opts.Tools) != 2 || cap(opts.Tools) != len(backing) {
+		t.Errorf("Options.Tools len/cap after Run = %d/%d, want 2/%d", len(opts.Tools), cap(opts.Tools), len(backing))
+	}
+	if !reflect.DeepEqual(backing, beforeBacking) {
+		t.Errorf("Run() wrote into the caller's Tools backing array: got %v, want %v", backing, beforeBacking)
 	}
 }
 
@@ -108,132 +138,6 @@ tools = []
 						t.Errorf("LLM request count = %d, want 0 before validation", got)
 					}
 				})
-			}
-		})
-	}
-}
-
-func TestTools_EmptyListNoToolsKey(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", `name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["read_file"]
-`)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   t.TempDir(),
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Tools:     []string{},
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if mock.RequestCount() != 1 {
-		t.Fatalf("LLM request count = %d, want 1", mock.RequestCount())
-	}
-	var body map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(mock.Requests[0].Body), &body); err != nil {
-		t.Fatalf("decode first request: %v", err)
-	}
-	if _, ok := body["tools"]; ok {
-		t.Error("first request has tools key, want no tools key for empty Options.Tools")
-	}
-}
-
-// [guard] A nil option preserves the TOML tool list.
-func TestTools_NilUsesTOMLList(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicResponse("Done"),
-	})
-	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", `name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["read_file"]
-`)
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
-		AgentName: "test-agent",
-		Workdir:   t.TempDir(),
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-		Tools:     nil,
-	})
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
-	}
-	if mock.RequestCount() != 1 {
-		t.Fatalf("LLM request count = %d, want 1", mock.RequestCount())
-	}
-	if !strings.Contains(mock.Requests[0].Body, `"read_file"`) {
-		t.Error("first request lacks TOML tool read_file with nil Options.Tools")
-	}
-}
-
-func TestTools_MCPShadowingFollowsEffectiveList(t *testing.T) {
-	for _, tt := range []struct {
-		name    string
-		tools   []string
-		wantMCP bool
-	}{
-		// [guard] Keeping the built-in continues to shadow the MCP tool.
-		{name: "a_builtin_kept", tools: []string{"read_file"}},
-		{name: "b_builtin_removed", tools: []string{"list_directory"}, wantMCP: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			server, _ := newMCPServersTestServer(t, "read_file")
-			responses := []testutil.MockLLMResponse{testutil.AnthropicResponse("Done")}
-			if tt.wantMCP {
-				responses = []testutil.MockLLMResponse{
-					testutil.AnthropicToolUseResponse("Call MCP tool", []testutil.MockToolCall{
-						{ID: "tool_1", Name: "read_file", Input: map[string]string{"name": "axe"}},
-					}),
-					testutil.AnthropicResponse("Done"),
-				}
-			}
-			mock := testutil.NewMockLLMServer(t, responses)
-			setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", `name = "test-agent"
-model = "anthropic/claude-sonnet-4-20250514"
-tools = ["read_file"]
-`)
-			t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-			stdout, stderr := newMockStdoutStderr()
-			_, err := Run(context.Background(), Options{
-				AgentName: "test-agent",
-				Workdir:   t.TempDir(),
-				Stdin:     strings.NewReader(""),
-				Stdout:    stdout,
-				Stderr:    stderr,
-				Tools:     tt.tools,
-				MCPServers: []MCPServer{
-					{Name: "code-mcp", URL: server.URL, Transport: "streamable-http"},
-				},
-			})
-			if err != nil {
-				t.Fatalf("Run() error = %v", err)
-			}
-			if mock.RequestCount() != len(responses) {
-				t.Fatalf("LLM request count = %d, want %d", mock.RequestCount(), len(responses))
-			}
-			body := mock.Requests[0].Body
-			if got := strings.Count(body, `"name":"read_file"`); got != 1 {
-				t.Errorf("first request read_file definition count = %d, want 1", got)
-			}
-			if tt.wantMCP {
-				if !strings.Contains(body, "Returns a greeting") {
-					t.Error("first request lacks MCP read_file description Returns a greeting")
-				}
-				if !strings.Contains(mock.Requests[1].Body, "hello") {
-					t.Error("second request lacks MCP read_file result hello")
-				}
-			} else if strings.Contains(body, "Returns a greeting") {
-				t.Error("first request contains shadowed MCP read_file description Returns a greeting")
 			}
 		})
 	}

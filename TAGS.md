@@ -14,7 +14,9 @@ This excludes Markdown documentation examples and binary files; exit 1 means no 
 
 ## Surfaces
 
-- **provider** — Provider selection, credential configuration, Bedrock region validation and safe Nested credential diagnostics, compatible API responses, and optional gateway cost policy. Lookup: `@anchor:provider:`.
+- **provider** — Provider setup through `Open` and the descriptor table, one setup call for Main and Nested runs and one for gc, credential configuration, Bedrock region validation and setup guidance (path-free for Nested results), cache placement, compatible API responses and tool schemas, and optional gateway cost policy. Lookup: `@anchor:provider:`.
+- **artifact** — One per-run artifact lifecycle in `internal/artifact`: resolve, create, remove or keep, and track one run's directory at any depth. Lookup: `@anchor:artifact:`.
+- **agentrun** — The internal Agent Run engine behind `runner.Run` and `call_agent`: Spec resolution, dry-run planning, the turn loop at every depth, Ceiling inheritance, context-end cause classification, MCP connect-error classification, the Options/Outcome adapter mapping and the Nested Outcome projection, one serialized stderr shared by the top-level Run and its descendants. Lookup: `@anchor:agentrun:`.
 
 Once a surface has its first anchor, register its name, a one-line meaning, and its exact `@anchor:<surface>:` lookup pattern with the actual surface name. Search by this stable pattern rather than cached line numbers. Update the entry when anchors are added or renamed, and remove it when the last anchor for that surface is removed.
 

@@ -94,6 +94,25 @@ Runcrate serves open-weight models through the OpenAI-compatible Chat Completion
 
 Standard Compute uses the OpenAI-compatible Chat Completions API. Set an agent model to `standardcompute/StandardCompute` to route each request to the cheapest enabled model that can handle it, with automatic fallback, or pin a model with any id from `GET https://api.stdcmpt.com/v1/models` (for example `standardcompute/<model-id>`). See https://standardcompute.com.
 
+## OpenRouter attribution
+
+Axe can send OpenRouter app attribution headers. Each value comes from its environment variable first, then from `config.toml`:
+
+| Header | Environment variable | `config.toml` entry |
+|---|---|---|
+| `HTTP-Referer` | `AXE_OPENROUTER_REFERER` | `[providers.openrouter] referer` |
+| `X-OpenRouter-Title` | `AXE_OPENROUTER_TITLE` | `[providers.openrouter] title` |
+| `X-OpenRouter-Categories` | `AXE_OPENROUTER_CATEGORIES` | `[providers.openrouter] categories` |
+
+```toml
+[providers.openrouter]
+referer = "https://example.com"
+title = "My App"
+categories = "..."
+```
+
+An empty value sends no header. Attribution applies to `axe run`, sub-agents and `axe gc`.
+
 ## LiteLLM
 
 [LiteLLM](https://github.com/BerriAI/litellm) is a self-hosted AI gateway: one OpenAI-compatible endpoint in front of 100+ providers (Anthropic, Bedrock, Vertex AI, Azure OpenAI, Mistral, and more), with virtual keys, budgets and fallbacks. Point axe at the proxy and use the proxy's model names:
@@ -123,5 +142,6 @@ See [Run Flags — Streaming](cli/run-flags.md#streaming) for usage details and 
 Main and Nested Runs use the same AWS setup; neither uses an ordinary API key or base URL override.
 
 - **Region resolution order:** `AWS_REGION` → `AWS_DEFAULT_REGION` → `AXE_BEDROCK_REGION` → `[providers.bedrock] region` in `config.toml`. A region is required and must be a single lowercase DNS label (1–63 lowercase ASCII letters, digits or hyphens, without a leading or trailing hyphen).
-- **Credentials:** A complete `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment pair takes precedence, with optional `AWS_SESSION_TOKEN`. Otherwise, Axe reads `AWS_SHARED_CREDENTIALS_FILE` or `~/.aws/credentials`, selecting `AWS_PROFILE` or `default`; the profile must contain both keys. This is not the full AWS SDK credential chain. Nested setup failures provide guidance without revealing local credential-file paths to the parent.
+- **Credentials:** A complete `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` environment pair takes precedence, with optional `AWS_SESSION_TOKEN`. Otherwise, Axe reads `AWS_SHARED_CREDENTIALS_FILE` or `~/.aws/credentials`, selecting `AWS_PROFILE` or `default`; the profile must contain both keys. This is not the full AWS SDK credential chain.
+- **Setup errors:** `axe run`, sub-agents and `axe gc` all show setup guidance when Bedrock setup fails. On `axe run` and `axe gc` the guidance is followed by the underlying error, which can name the credentials file. Sub-agent results give the guidance without local credential-file paths, because they go back to the parent agent.
 - **Model IDs:** Use full Bedrock model IDs (e.g., `bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0`).

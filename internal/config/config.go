@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/xdg"
 )
 
@@ -24,6 +25,9 @@ type ProviderConfig struct {
 type GlobalConfig struct {
 	Providers map[string]ProviderConfig `toml:"providers"`
 }
+
+// GlobalConfig resolves provider settings for provider.Open.
+var _ provider.Settings = (*GlobalConfig)(nil)
 
 // Load reads and parses the global config file at $XDG_CONFIG_HOME/axe/config.toml.
 // If the file does not exist, it returns a valid GlobalConfig with an empty Providers map.
@@ -55,31 +59,21 @@ func Load() (*GlobalConfig, error) {
 	return &cfg, nil
 }
 
-// knownAPIKeyEnvVars maps provider names to their canonical API key environment variables.
-// @anchor:provider:configuration Map provider model prefixes to canonical credential environment variables.
-var knownAPIKeyEnvVars = map[string]string{
-	"anthropic":        "ANTHROPIC_API_KEY",
-	"atlascloud":       "ATLASCLOUD_API_KEY",
-	"cheaperinference": "CHEAPER_INFERENCE_API_KEY",
-	"litellm":          "LITELLM_API_KEY",
-	"openai":           "OPENAI_API_KEY",
-	"opencode":         "OPENCODE_API_KEY",
-	"google":           "GEMINI_API_KEY",
-	"minimax":          "MINIMAX_API_KEY",
-	"openrouter":       "OPENROUTER_API_KEY",
-	"edenai":           "EDENAI_API_KEY",
-	"runcrate":         "RUNCRATE_API_KEY",
-	"standardcompute":  "STANDARDCOMPUTE_API_KEY",
-}
-
 // APIKeyEnvVar returns the environment variable name used to resolve the API key
 // for the given provider. Known providers use canonical names; unknown providers
 // use the convention <PROVIDER_UPPER>_API_KEY.
 func APIKeyEnvVar(providerName string) string {
-	if v, ok := knownAPIKeyEnvVars[providerName]; ok {
-		return v
+	return provider.APIKeyEnvVar(providerName)
+}
+
+// entry returns the config entry for providerName. A nil receiver has no
+// entries, so every Resolve* method still applies env values without panicking.
+func (c *GlobalConfig) entry(providerName string) (ProviderConfig, bool) {
+	if c == nil {
+		return ProviderConfig{}, false
 	}
-	return strings.ToUpper(providerName) + "_API_KEY"
+	pc, ok := c.Providers[providerName]
+	return pc, ok
 }
 
 // ResolveAPIKey returns the API key for the given provider.
@@ -91,10 +85,8 @@ func (c *GlobalConfig) ResolveAPIKey(providerName string) string {
 		return v
 	}
 
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.APIKey
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.APIKey
 	}
 
 	return ""
@@ -109,10 +101,8 @@ func (c *GlobalConfig) ResolveBaseURL(providerName string) string {
 		return v
 	}
 
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.BaseURL
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.BaseURL
 	}
 
 	return ""
@@ -136,10 +126,8 @@ func (c *GlobalConfig) ResolveRegion(providerName string) string {
 	}
 
 	// Check config file
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Region
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Region
 	}
 
 	return ""
@@ -152,10 +140,8 @@ func (c *GlobalConfig) ResolveReferer(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Referer
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Referer
 	}
 	return ""
 }
@@ -167,10 +153,8 @@ func (c *GlobalConfig) ResolveTitle(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Title
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Title
 	}
 	return ""
 }
@@ -182,10 +166,8 @@ func (c *GlobalConfig) ResolveCategories(providerName string) string {
 	if v := os.Getenv(envVar); v != "" {
 		return v
 	}
-	if c.Providers != nil {
-		if pc, exists := c.Providers[providerName]; exists {
-			return pc.Categories
-		}
+	if pc, ok := c.entry(providerName); ok {
+		return pc.Categories
 	}
 	return ""
 }
