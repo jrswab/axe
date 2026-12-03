@@ -23,8 +23,8 @@
 - Task states — checklist checkboxes render from this list:
 - T1: `checked`
 - Milestone checkbox: `checked`
-- Next safe action: Keep the branch local until the push hold is resolved.
-- Last completed phase/task/gate and timestamp: Factory closeout: push parked on conflicting instructions, 2026-12-02T22:04:29.592036+00:00
+- Next safe action: Sync and push the committed branch to the existing draft PR #114.
+- Last completed phase/task/gate and timestamp: P15 resolved; publish to existing draft PR, 2026-12-03T17:11:27.704311+00:00
 
 ## Gate evidence
 
@@ -448,8 +448,29 @@ Outer-loop factory-sync --wip exited 0 at cb36390f48e46069bcc60d4d16767a5bb3f46b
 
 - Next action: Keep the branch local until the push hold is resolved.
 
+### P15 resolved; publish to existing draft PR
+
+- Gate: P15 resolved; publish to existing draft PR
+- Commands/results:
+Jaron directed: 'commit and push to a pr (use the existing one if we have it)'. This resolves the prior push hold in P15 for the current branch. Checked clean local HEAD 037f3c3e0e9bf9a4dfdd4447a79a30d4f44d8e06, 23 ahead and 0 behind the upstream branch. GitHub confirmed draft PR #114 OPEN with same-repository head branch 20261126-arch-improve at 6afcf82919dc23bc86232ffcb42a066821447b2c. After committing this record, sync against origin/master and push with --require-open-pr. Milestones 005 and 006 stay parked and unchecked. No acceptance or cap changes.
+- HEAD commit SHA: `037f3c3e0e9bf9a4dfdd4447a79a30d4f44d8e06`
+- Relevant work: `committed` — stash ref `none` (tracked files except intent-to-add; never applied)
+- `git status --porcelain` (before checkpoint/checkbox writes):
+
+```text
+
+```
+
+- Untracked file Git objects (including intent-to-add; stored with hash-object -w, never applied):
+
+```text
+
+```
+
+- Next action: Sync and push the committed branch to the existing draft PR #114.
+
 ## Limitations & blockers
 
 - Limitations: writer-sandbox fetch failure (host key verification) is a writer-sandbox/credential limit, not the execution environment and not a blocker; orchestrator evidence records `factory-preflight` exit 0 (all seven checks with origin fetch) and `factory-sync --wip` exit 0 (ahead 170, behind 0, no conflicts, synced true). Detection recorded, not bypassed.
 - Blockers: `none` — the milestone itself is unblocked.
-- Next action: Keep the branch local until the push hold is resolved.
+- Next action: Sync and push the committed branch to the existing draft PR #114.
