@@ -112,6 +112,9 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	if opts.MaxTurns < 0 {
 		return nil, &ConfigError{Msg: fmt.Sprintf("Options.MaxTurns must be non-negative, got %d", opts.MaxTurns)}
 	}
+	if err := validateCommandEnv(opts.CommandEnv); err != nil {
+		return nil, err
+	}
 	effectiveTools := cfg.Tools
 	if opts.Tools != nil {
 		effectiveTools = append([]string{}, opts.Tools...)
@@ -717,7 +720,7 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 			}
 
 			// Execute tool calls
-			results, err := executeToolCalls(ctx, resp.ToolCalls, cfg, globalCfg, registry, mcpRouter, depth, effectiveMaxDepth, parallel, opts.Verbose, stderr, workdir, tracker, opts.AgentsDirs, workdir, artifactDir, artifactTracker, opts.ToolHook)
+			results, err := executeToolCalls(ctx, resp.ToolCalls, cfg, globalCfg, registry, mcpRouter, depth, effectiveMaxDepth, opts.CommandEnv, parallel, opts.Verbose, stderr, workdir, tracker, opts.AgentsDirs, workdir, artifactDir, artifactTracker, opts.ToolHook)
 			if err != nil {
 				return nil, err
 			}
@@ -993,7 +996,7 @@ func drainEventStream(stream *provider.EventStream, w io.Writer) (*provider.Resp
 
 // executeToolCalls decides all calls before dispatching any and returns results.
 // When parallel is true and there are multiple calls, allowed calls run concurrently.
-func executeToolCalls(ctx context.Context, toolCalls []provider.ToolCall, cfg *agent.AgentConfig, globalCfg *config.GlobalConfig, registry *tool.Registry, mcpRouter *mcpclient.Router, depth, maxDepth int, parallel, verbose bool, stderr io.Writer, workdir string, budgetTracker *budget.BudgetTracker, agentsDirs []string, agentsBase string, artifactDir string, artifactTracker *artifact.Tracker, hook ToolHook) ([]toolExecResult, error) {
+func executeToolCalls(ctx context.Context, toolCalls []provider.ToolCall, cfg *agent.AgentConfig, globalCfg *config.GlobalConfig, registry *tool.Registry, mcpRouter *mcpclient.Router, depth, maxDepth int, commandEnv []string, parallel, verbose bool, stderr io.Writer, workdir string, budgetTracker *budget.BudgetTracker, agentsDirs []string, agentsBase string, artifactDir string, artifactTracker *artifact.Tracker, hook ToolHook) ([]toolExecResult, error) {
 	results := make([]toolExecResult, len(toolCalls))
 
 	agentsDir := ""
@@ -1022,6 +1025,7 @@ func executeToolCalls(ctx context.Context, toolCalls []provider.ToolCall, cfg *a
 
 	ec := tool.ExecContext{
 		Workdir:              workdir,
+		CommandEnv:           commandEnv,
 		Stderr:               stderr,
 		Verbose:              verbose,
 		AllowedHosts:         cfg.AllowedHosts,

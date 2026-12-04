@@ -13,7 +13,10 @@ import (
 
 // ExecContext holds the minimal context needed by generic tool executors.
 type ExecContext struct {
-	Workdir              string
+	Workdir string
+	// CommandEnv holds KEY=VALUE pairs appended after sandboxEnv for tools that
+	// start processes. Values may be credentials and are never logged.
+	CommandEnv           []string
 	Stderr               io.Writer
 	Verbose              bool
 	AllowedHosts         []string

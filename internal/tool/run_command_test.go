@@ -3,7 +3,9 @@ package tool
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +338,82 @@ func TestRunCommand_StripsEnvVars(t *testing.T) {
 	}
 	if strings.TrimSpace(result.Content) != "" {
 		t.Errorf("Content %q should be empty (env var stripped)", result.Content)
+	}
+}
+
+func TestRunCommand_DefaultEnvMatchesV112Sandbox(t *testing.T) {
+	workdir := t.TempDir()
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-env-1",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "env"},
+	}, ExecContext{Workdir: workdir})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	// Reference: the v1.12.0 behavior, cmd.Env = sandboxEnv(workdir).
+	ref := exec.Command("sh", "-c", "env")
+	ref.Dir = workdir
+	ref.Env = sandboxEnv(workdir)
+	want, err := ref.CombinedOutput()
+	if err != nil {
+		t.Fatalf("reference command failed: %v", err)
+	}
+	if result.Content != string(want) {
+		t.Errorf("command environment changed with nil CommandEnv.\ngot:  %q\nwant: %q", result.Content, want)
+	}
+}
+
+func TestRunCommand_CommandEnvAppendedAfterSandbox(t *testing.T) {
+	workdir := t.TempDir()
+	commandEnv := []string{
+		"HTTPS_PROXY=http://user:pa=ss@proxy.example:8443/a=b?x=1",
+		"https_proxy=http://proxy.example:8443",
+		"NO_PROXY=localhost,127.0.0.1",
+	}
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-env-2",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "printenv HTTPS_PROXY https_proxy NO_PROXY HOME TMPDIR"},
+	}, ExecContext{Workdir: workdir, CommandEnv: commandEnv})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	want := strings.Join([]string{
+		"http://user:pa=ss@proxy.example:8443/a=b?x=1",
+		"http://proxy.example:8443",
+		"localhost,127.0.0.1",
+		workdir,
+		workdir,
+	}, "\n") + "\n"
+	if result.Content != want {
+		t.Errorf("command environment mismatch.\ngot:  %q\nwant: %q", result.Content, want)
+	}
+}
+
+func TestRunCommand_CommandEnvDoesNotMutateCallerSlice(t *testing.T) {
+	workdir := t.TempDir()
+	commandEnv := []string{"HTTPS_PROXY=http://proxy.example:8443"}
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-env-3",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "printenv HTTPS_PROXY"},
+	}, ExecContext{Workdir: workdir, CommandEnv: commandEnv})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if want := "http://proxy.example:8443\n"; result.Content != want {
+		t.Errorf("Content = %q, want %q", result.Content, want)
+	}
+	if !reflect.DeepEqual(commandEnv, []string{"HTTPS_PROXY=http://proxy.example:8443"}) {
+		t.Errorf("caller's CommandEnv slice mutated: %v", commandEnv)
 	}
 }

@@ -82,7 +82,8 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = ec.Workdir
-	cmd.Env = sandboxEnv(ec.Workdir)
+	// @anchor:command-env:boundary Append the host-supplied pairs after the sandbox so opt-in proxy, CA, git and gh settings reach model-chosen commands.
+	cmd.Env = append(sandboxEnv(ec.Workdir), ec.CommandEnv...)
 
 	output, err := cmd.CombinedOutput()
 

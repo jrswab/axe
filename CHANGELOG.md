@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-04
+
 ### Added
 - Morse provider using the OpenAI-compatible Chat Completions API
 - Cheaper Inference provider using the OpenAI-compatible Chat Completions API
@@ -15,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Eden AI provider (`edenai/<vendor>/<model>`) using the OpenAI-compatible Chat Completions API, with `EDENAI_API_KEY`, streaming, and HTTPS custom endpoints (HTTP is restricted to localhost and loopback/private IP literals).
 - Standard Compute provider using the OpenAI-compatible Chat Completions API
 - LLMTR provider using the OpenAI-compatible Chat Completions API
+- `Options.CommandEnv` in `pkg/runner` adds `KEY=VALUE` pairs (split at the first `=`) to the environment of each `run_command` execution, so embedding programs can pass proxy, CA and `git`/`gh` settings without exposing credentials. A nil value keeps the v1.12.0 environment unchanged; entries for sandbox-owned or inherited keys (`HOME`, `TMPDIR`, `PATH`, `LANG`, `LC_ALL`, `USER`, `LOGNAME`, `TERM`) are a `ConfigError`; values are never printed or logged; sub-agents do not inherit the pairs.
 
 ### Fixed
 - Sign Bedrock requests correctly for model IDs that contain `:` (such as `anthropic.claude-3-5-sonnet-20241022-v2:0`) by URI-encoding the SigV4 canonical path.
@@ -187,7 +190,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - staticcheck/errcheck lint issues
 - Duplicate error silencing, glob validation, and nil ExitError guard
 
-[unreleased]: https://github.com/jrswab/axe/compare/v1.12.0...HEAD
+[unreleased]: https://github.com/jrswab/axe/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/jrswab/axe/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/jrswab/axe/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/jrswab/axe/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/jrswab/axe/compare/v1.9.0...v1.10.0
