@@ -9,6 +9,7 @@
 | OpenAI | `openai` | `OPENAI_API_KEY` | `https://api.openai.com` |
 | Google Gemini | `google` | `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com` |
 | MiniMax | `minimax` | `MINIMAX_API_KEY` | `https://api.minimax.io/anthropic` |
+| Morse | `morse` | `MORSE_API_KEY` | `https://inference.trymorse.ai/v1` |
 | Eden AI | `edenai` | `EDENAI_API_KEY` | `https://api.edenai.run/v3` |
 | Ollama | `ollama` | (none required) | `http://localhost:11434` |
 | OpenCode | `opencode` | `OPENCODE_API_KEY` | Configurable |
@@ -69,6 +70,9 @@ api_key = "AIza..."
 [providers.minimax]
 api_key = "..."
 
+[providers.morse]
+api_key = "..."
+
 [providers.standardcompute]
 api_key = "..."
 
@@ -93,6 +97,8 @@ Atlas Cloud uses the OpenAI-compatible Chat Completions API. For example, set an
 Cheaper Inference uses the OpenAI-compatible Chat Completions API. For example, set an agent model to `cheaperinference/gpt-5.4-mini`.
 
 Eden AI is a gateway, so one key reaches models from several upstream vendors. Set an agent model to the plain model name, for example `edenai/mistral-large-4` or `edenai/claude-haiku-5.5`; the current catalog is at https://www.edenai.co/models. Older vendor-prefixed ids such as `edenai/openai/gpt-4o-mini` still work. Override the endpoint with `AXE_EDENAI_BASE_URL` or `[providers.edenai] base_url`. Custom URLs must be absolute, without credentials, a query, or a fragment. HTTPS is required except for `localhost` and loopback/private IP literals; for an HTTP private proxy, use its private IP rather than a DNS name. These explicit HTTP exceptions send the API key in plaintext, so use only trusted local networks. A trailing slash is optional.
+
+[Morse](https://trymorse.ai/inference?src=gh-axe) is a private inference API whose catalog includes uncensored open-weight models alongside standard ones, served through the OpenAI-compatible Chat Completions API. For example, set an agent model to `morse/z-ai/glm-5.3-flash-uncensored`; the public model list is at `https://inference.trymorse.ai/v1/models`.
 
 Runcrate serves open-weight models through the OpenAI-compatible Chat Completions API. For example, set an agent model to `runcrate/deepseek-ai/DeepSeek-V4.1-Flash`.
 

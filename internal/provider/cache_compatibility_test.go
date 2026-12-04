@@ -82,6 +82,7 @@ func cacheCompatibilityAdapters() []cacheCompatibilityAdapter {
 		{name: "AtlasCloud", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewAtlasCloud("local-key", url) }},
 		{name: "CheaperInference", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewCheaperInference("local-key", url) }},
 		{name: "EdenAI", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewEdenAI("local-key", url) }},
+		{name: "Morse", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewMorse("local-key", url) }},
 		{name: "LiteLLM", cost: true, path: "/v1/chat/completions", new: func(url string) (StreamProvider, error) { return NewLiteLLM("local-key", url) }},
 		{name: "Runcrate", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewRuncrate("local-key", url) }},
 		{name: "StandardCompute", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return NewStandardCompute("local-key", url) }},
