@@ -421,10 +421,10 @@ model = "provider/model-name"
 # stream = false
 
 # Tools this agent can use (optional)
-# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search
+# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search
 # tools = []
 
-# Restrict url_fetch to these hostnames (optional, omit to inherit parent's list)
+# Restrict url_fetch and context_search to these hostnames (optional, omit to inherit parent's list)
 # allowed_hosts = []
 
 # Sub-agents this agent can invoke (optional)
