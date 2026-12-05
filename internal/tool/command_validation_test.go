@@ -392,6 +392,7 @@ func TestValidateCommand_RelativePathsWithSlash(t *testing.T) {
 		{"quoted literal parens in filename", `cat 'build(v1)-linux/output.txt'`},
 		{"double-quoted literal parens in filename", `cat "build(v1)-linux/output.txt"`},
 		{"literal braces in filename", `cat {x}etc/passwd`},
+		{"single-quoted dollar is literal", `cat '$X/etc/passwd'`},
 		// Cases that were already allowed and must stay allowed.
 		{"dot slash", "go test ./..."},
 		{"dot slash nested", "ls ./a/b"},
@@ -444,6 +445,7 @@ func TestValidateCommand_AbsoluteAfterBoundaryOrExpansion(t *testing.T) {
 		{"expansion with literal suffix", "cat ${p}etc/passwd"},
 		{"command substitution with literal suffix", "cat $(echo)etc/passwd"},
 		{"quoted substitution with literal suffix", `cat "$(pwd)etc/passwd"`},
+		{"substitution with quoted paren argument", `cat "$(printf '\057' '(')etc/passwd"`},
 		{"variable then quoted fragment", `cat $p'etc/passwd'`},
 		{"octal slash via variable then literal suffix", `p=$(printf '\057'); cat ${p}etc/passwd`},
 	}
@@ -522,6 +524,10 @@ func TestValidateCommand_SymlinkEscape(t *testing.T) {
 	}{
 		{"existing file through symlink", "cat public/passwd"},
 		{"new file through symlink", "echo hi > public/newfile"},
+		// Lexical cleaning would collapse "public/.." before the symlink is
+		// resolved, hiding the escape; the check must walk components in
+		// filesystem order.
+		{"symlink then parent step", "cat public/../secret"},
 	}
 
 	for _, tt := range refused {
@@ -538,9 +544,28 @@ func TestValidateCommand_SymlinkEscape(t *testing.T) {
 	if err := os.MkdirAll(realDir, 0755); err != nil {
 		t.Fatalf("failed to create dir: %v", err)
 	}
-	for _, command := range []string{"cat sub/notes.txt", "mkdir -p sub/a/b"} {
+	for _, command := range []string{"cat sub/notes.txt", "mkdir -p sub/a/b", "cat sub/../file"} {
 		if err := validateCommand(workdir, command); err != nil {
 			t.Errorf("expected nil error for command %q with a real directory, got: %v", command, err)
 		}
+	}
+
+	// Quoted metacharacters stay part of one operand, so the symlink check
+	// inspects the same path the shell opens.
+	quoted := filepath.Join(workdir, "build(v1)-linux")
+	if err := os.Symlink(outside, quoted); err != nil {
+		t.Fatalf("failed to create quoted-name symlink: %v", err)
+	}
+	if err := validateCommand(workdir, `cat 'build(v1)-linux/output.txt'`); err == nil {
+		t.Error("expected error for relative path through quoted-name symlink, got nil")
+	}
+	if err := os.Remove(quoted); err != nil {
+		t.Fatalf("failed to remove quoted-name symlink: %v", err)
+	}
+	if err := os.MkdirAll(quoted, 0755); err != nil {
+		t.Fatalf("failed to create real quoted-name dir: %v", err)
+	}
+	if err := validateCommand(workdir, `cat 'build(v1)-linux/output.txt'`); err != nil {
+		t.Errorf("expected nil error for real quoted-name directory, got: %v", err)
 	}
 }

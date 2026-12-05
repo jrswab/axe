@@ -6,29 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
 )
-
-// absPathBoundaryChars are the characters after which a '/' begins an absolute
-// path: shell word separators (whitespace, quotes), operators (=, :, ;, |, &,
-// <, >, comma, brace), and the ends of shell expansions (')' for $(...), '}'
-// for ${...}, '`' for backtick substitution). A '/' right after one of these is
-// the start of an absolute path, so it is checked against the workdir.
-const absPathBoundaryChars = " \t\n\v\f\r'\"=:;|&(){}<>,`"
-
-// isPlainWordChar reports whether c is a plain word character: one that can
-// appear in a command token or relative path component (as in "src/main.go")
-// without being able to start or expand into an absolute path prefix.
-func isPlainWordChar(c byte) bool {
-	switch {
-	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
-		return true
-	case c == '_' || c == '.' || c == '@' || c == '+' || c == '-' || c == '%':
-		return true
-	default:
-		return false
-	}
-}
 
 // isPathChar reports whether c can appear in a path candidate, matching the
 // [\w./_-] character class the absolute-path scan has always extended across.
@@ -43,131 +21,168 @@ func isPathChar(c byte) bool {
 	}
 }
 
-// @anchor:command-validation:policy Treat a '/' as the start of an absolute path only when it begins a shell word or follows a shell expansion; a '/' after a plain word character is a relative path separator and stays allowed.
-// slashStartsAbsPath reports whether the '/' at s[i] starts an absolute path:
+// @anchor:command-validation:policy Treat a '/' as the start of an absolute path only when it begins a shell word or follows a shell expansion; a '/' elsewhere in a word is a relative path separator and stays allowed.
+// lexCommand scans a command string once, shell-quote aware, and returns:
 //
-//   - at the start of the command, or right after a boundary character
-//     (whitespace, quote, '=', ':', ';', '|', '&', parenthesis, redirect,
-//     brace, comma, or backtick) — so ">/tmp/x", "--out=/tmp/x",
-//     "PATH=/usr/bin:/bin", "x;/bin/sh" and "\"/etc\"" are still caught;
-//   - right after a shell expansion ('$NAME', '${...}', '$(...)', backtick
-//     substitution, '$1'-style parameters) — an expansion can be empty or
-//     absolute ("$X/etc/passwd" with X empty, "${p}etc/passwd" with p="/"), so
-//     these are refused.
+//   - operands: the shell words of the command with quotes removed and
+//     adjacent quoted and unquoted fragments joined, so "sub/'../file'" yields
+//     "sub/../file" and "'build(v1)-linux/output.txt'" stays a single operand
+//     with its parentheses intact. Word boundaries are unquoted whitespace and
+//     unquoted shell syntax; quoted metacharacters are plain operand content.
+//   - absCandidates: one entry per '/' that starts an absolute path, extended
+//     across path characters. A '/' starts an absolute path when it begins a
+//     shell word — at the start of the command, after unquoted whitespace or
+//     an operator ('=', ':', ';', '|', '&', '<', '>', '(', ')', '{', '}', ','
+//     or a backtick), possibly through an opening quote — or when the word
+//     prefix contains a shell expansion ('$NAME', '${...}', '$(...)', backtick
+//     substitution), which can be empty or absolute ("$X/etc/passwd" with X
+//     empty, "${p}etc/passwd" with p="/"). Any other '/' inside a word is a
+//     relative path separator ("src/main.go").
 //
-// A '/' that follows a plain word character that is not part of an expansion
-// is a relative path separator ("src/main.go") and is allowed. Literal
-// parentheses or braces that do not close a '$(' or '${' expansion — as in
-// "build(v1)-linux/output.txt" — are not expansion closers and stay allowed.
-// s must already be dequoted so quoted and unquoted fragments of a shell word
-// are joined.
-func slashStartsAbsPath(s string, i int) bool {
-	if i == 0 {
-		return true
+// Quoting is honored throughout: nothing expands inside single quotes, so
+// "'$X/etc/passwd'" is a literal relative filename, while '$' and backticks
+// still expand inside double quotes. '\' escapes the next character outside
+// single quotes.
+func lexCommand(s string) (operands []string, absCandidates []string) {
+	const (
+		quotedNone = iota
+		quotedSingle
+		quotedDouble
+	)
+	state := quotedNone
+	var operand []byte
+	atWordStart := true    // the next content character starts a new shell word
+	wordExpansion := false // the word so far contains a shell expansion
+
+	appendContent := func(c byte) {
+		operand = append(operand, c)
+		atWordStart = false
 	}
-	prev := s[i-1]
-	if strings.IndexByte(absPathBoundaryChars, prev) >= 0 {
-		return true
-	}
-	if !isPlainWordChar(prev) {
-		// Anything else ('$', '?', '*', '[', ...) means the preceding token
-		// could be or expand into an absolute prefix; treat it as absolute.
-		return true
-	}
-	// The '/' follows plain word characters. Scan back to the start of the
-	// shell word looking for anything that could make the word absolute:
-	// '$' (variable or parameter expansion, "$X/etc/passwd" with X empty or
-	// absolute), an expansion closer followed by literal text
-	// ("${p}etc/passwd", "$(cmd)etc/passwd"), or a backtick substitution.
-	for j := i - 1; j >= 0; j-- {
-		switch c := s[j]; c {
-		case '$':
-			return true
-		case '`':
-			// Any backtick in the run opens or closes a command substitution.
-			return true
-		case ')':
-			k := matchOpenBackward(s, j, '(', ')')
-			if k <= 0 || s[k-1] == '$' {
-				// Unmatched, or closing "$(...)": an expansion that can be empty
-				// or absolute, or text we cannot interpret — treat as absolute.
-				return true
-			}
-			// Literal parentheses (quoted text such as "build(v1)"): skip the
-			// group and keep scanning the word.
-			j = k
-		case '}':
-			k := matchOpenBackward(s, j, '{', '}')
-			if k <= 0 || s[k-1] == '$' {
-				return true
-			}
-			// Literal or brace-expansion braces ("{x}", "{a,b}"): skip them.
-			j = k
-		default:
-			if !isPlainWordChar(c) {
-				// A plain relative path separator run ("src/main.go",
-				// "{a,b}/c").
-				return false
-			}
+	flush := func() {
+		if len(operand) > 0 {
+			operands = append(operands, string(operand))
+			operand = operand[:0]
 		}
 	}
-	return false
-}
 
-// matchOpenBackward returns the index in s of the opener that the closer at
-// s[j] matches, counting nesting from s[j] backward, or -1 when no unmatched
-// opener exists.
-func matchOpenBackward(s string, j int, open, close byte) int {
-	depth := 0
-	for k := j; k >= 0; k-- {
-		switch s[k] {
-		case close:
-			depth++
-		case open:
-			depth--
-			if depth == 0 {
-				return k
-			}
-		}
-	}
-	return -1
-}
-
-// dequote removes quote characters so that quoted and unquoted fragments of a
-// shell word join into the operand the shell actually sees: "sub/'../file'"
-// becomes "sub/../file" and "$p'etc/passwd'" becomes "$petc/passwd". It runs
-// on the URL-masked text when used for the absolute-path scan and on the raw
-// command when used for operand extraction.
-func dequote(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\'' || r == '"' {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-// absPathCandidates returns absolute-path candidates from the (URL-masked)
-// command text: every '/' that starts a shell word or follows a shell
-// expansion, extended across path characters. A '/' inside a relative path
-// ("agent/run_123") is not returned.
-func absPathCandidates(s string) []string {
-	var candidates []string
 	for i := 0; i < len(s); i++ {
-		if s[i] != '/' {
+		c := s[i]
+
+		// '\' escapes the next character outside single quotes; the escaped
+		// character is literal operand content.
+		if c == '\\' && state != quotedSingle && i+1 < len(s) {
+			i++
+			appendContent(s[i])
 			continue
 		}
-		if !slashStartsAbsPath(s, i) {
+
+		// Quotes join with adjacent text into one shell word: they neither
+		// flush the operand nor consume atWordStart, so "'/etc/passwd'" and
+		// "''/etc/passwd" still begin with an absolute path.
+		switch {
+		case state == quotedNone && c == '\'':
+			state = quotedSingle
+			continue
+		case state == quotedNone && c == '"':
+			state = quotedDouble
+			continue
+		case state == quotedSingle && c == '\'':
+			state = quotedNone
+			continue
+		case state == quotedDouble && c == '"':
+			state = quotedNone
 			continue
 		}
-		j := i + 1
-		for j < len(s) && isPathChar(s[j]) {
-			j++
+
+		// Decide the '/' before other content: a '/' at a word start or with
+		// an expansion in the word prefix starts an absolute path; anywhere
+		// else in a word it is a relative path separator. The candidate is
+		// recorded but scanning continues, so the operand text keeps the '/'
+		// for the traversal and symlink checks.
+		if c == '/' {
+			if atWordStart || wordExpansion {
+				j := i + 1
+				for j < len(s) && isPathChar(s[j]) {
+					j++
+				}
+				absCandidates = append(absCandidates, s[i:j])
+			}
+			appendContent(c)
+			continue
 		}
-		candidates = append(candidates, s[i:j])
-		i = j
+
+		switch state {
+		case quotedSingle:
+			// Everything inside single quotes is literal; nothing expands.
+			appendContent(c)
+		case quotedDouble:
+			// '$' and backticks expand inside double quotes; other
+			// metacharacters, including parentheses and braces, are literal.
+			if c == '$' || c == '`' {
+				wordExpansion = true
+			}
+			appendContent(c)
+		default:
+			switch c {
+			case ' ', '\t', '\n', '\v', '\f', '\r', ';', '|', '&', '<', '>', '=':
+				// The word ends here; the next content character starts a new
+				// word with no expansion prefix.
+				flush()
+				atWordStart = true
+				wordExpansion = false
+			case '(', ')', '{', '}', '`':
+				// Word-internal shell syntax: "$(cmd)text", "${x}text" and
+				// "`cmd`text" are single words, so an expansion earlier in the
+				// word persists past these characters, and a '/' right after
+				// one of them still starts an absolute path.
+				flush()
+				atWordStart = true
+				if c == '`' {
+					wordExpansion = true
+				}
+			case ':', ',':
+				// Not a word boundary ("HEAD:ref", "{a,b}"), but a '/' right
+				// after one still starts an absolute path
+				// ("PATH=/usr/bin:/bin", "{a,/etc}"). An expansion earlier in
+				// the word persists.
+				appendContent(c)
+				atWordStart = true
+			case '$':
+				// Variable or parameter expansion begins the word.
+				wordExpansion = true
+				appendContent(c)
+			default:
+				appendContent(c)
+			}
+		}
 	}
-	return candidates
+	flush()
+	return operands, absCandidates
+}
+
+// resolveOperand walks the operand's '/'-separated components from base in
+// filesystem order, resolving symlinks as each component is reached, and
+// returns the resulting path. Components that do not exist yet are kept
+// lexically. Walking in order matters: lexical cleaning would collapse
+// "public/.." before the "public" symlink is resolved, hiding an escape the
+// shell still performs.
+func resolveOperand(base, operand string) string {
+	cur := base
+	for _, part := range strings.Split(operand, "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+		default:
+			next := filepath.Join(cur, part)
+			if resolved, err := filepath.EvalSymlinks(next); err == nil {
+				next = resolved
+			}
+			cur = next
+		}
+	}
+	return cur
 }
 
 // Regex to match HTTP/HTTPS URLs so their path segments can be masked before the
@@ -189,11 +204,15 @@ var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
 // validateCommand performs heuristic validation of a shell command string to detect
 // attempts to access files outside the given workdir. It scans the raw command string
 // for: (1) absolute paths not within workdir, (2) ".." path components that resolve
-// outside workdir, and (3) tilde "~" in shell expansion position.
+// outside workdir, (3) tilde "~" in shell expansion position, and (4) relative operands
+// that resolve through symlinks outside workdir.
 //
 // This is a heuristic guard — not airtight. Shell is Turing-complete, and sufficiently
 // creative constructs (variable expansion, command substitution, encoding tricks, eval,
-// aliases) can bypass this check. For full sandboxing, use Docker/container isolation.
+// aliases) can bypass this check. In particular, the scan does not track directory
+// changes within one command: "cd sub; cat x" validates x against the workdir, not
+// against sub, because the working directory at execution time cannot be derived from
+// command text alone. For full sandboxing, use Docker/container isolation.
 //
 // Returns nil if the command passes validation, or an error with an actionable message
 // including the pattern type, offending token, and workdir restriction note.
@@ -230,14 +249,16 @@ func validateCommand(workdir, command string) error {
 		return fmt.Errorf("command rejected: home directory expansion %q is not allowed; use relative paths from the working directory instead", offending)
 	}
 
-	// Check for .. traversal escaping workdir
-	// Split the dequoted command into shell operands and check each one that
-	// contains .. This runs on the unmasked, dequoted command so URL path
-	// segments stay subject to the same containment check as before, while
-	// quoted fragments such as "sub/'../file'" join into the operand the shell
-	// actually sees ("sub/../file").
-	tokens := extractTokens(dequote(command))
-	for _, token := range tokens {
+	// Shell-lex the unmasked command into operands for the traversal and
+	// symlink checks, and the URL-masked text into absolute-path candidates.
+	// The unmasked text keeps URL path segments subject to the same ".."
+	// containment check as earlier versions; the masked text keeps URL paths
+	// from looking like filesystem paths.
+	operands, _ := lexCommand(command)
+	_, candidates := lexCommand(masked)
+
+	// Check for .. traversal escaping workdir (lexically, as before)
+	for _, token := range operands {
 		if dotDotRe.MatchString(token) {
 			resolved := filepath.Clean(filepath.Join(cleanWorkdir, token))
 			if !isWithinDir(resolved, cleanWorkdir) {
@@ -246,42 +267,30 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
-	// Resolve relative operands containing '/' through symlinks and refuse
-	// those that leave the workdir: a symlink named "public" pointing at
-	// "/etc" makes "cat public/passwd" read "/etc/passwd". The blanket '/'
-	// refusal in earlier versions blocked this form; the relative-path
-	// allowance above requires the check. Absolute operands are handled by the
-	// absolute-path scan below, and operands without '/' were always allowed.
-	// Mirrors the EvalSymlinks containment check in path_validation.go.
+	// Resolve relative operands containing '/' through symlinks, component by
+	// component in filesystem order, and refuse those that leave the workdir:
+	// a symlink named "public" pointing outside makes both "cat public/passwd"
+	// and "cat public/../secret" read outside even though both look relative.
+	// The blanket '/' refusal in earlier versions blocked these forms; the
+	// relative-path allowance requires the check. Mirrors the EvalSymlinks
+	// containment approach in path_validation.go. Absolute operands are
+	// handled by the absolute-path scan below; operands without '/' were
+	// always allowed.
 	if evalWorkdir, err := filepath.EvalSymlinks(cleanWorkdir); err == nil {
-		for _, token := range tokens {
+		for _, token := range operands {
 			if !strings.Contains(token, "/") || filepath.IsAbs(token) {
 				continue
 			}
-			p := filepath.Clean(filepath.Join(cleanWorkdir, token))
-			for p != cleanWorkdir {
-				eval, err := filepath.EvalSymlinks(p)
-				if err == nil {
-					if !isWithinDir(eval, evalWorkdir) {
-						return fmt.Errorf("command rejected: path %q resolves through a symlink outside the working directory %q; use paths that stay within the workdir", token, workdir)
-					}
-					break
-				}
-				// The operand (or this ancestor) does not exist yet; walk up to
-				// the longest existing ancestor so "public/newfile" is still
-				// caught when only "public" exists.
-				p = filepath.Dir(p)
+			if resolved := resolveOperand(evalWorkdir, token); !isWithinDir(resolved, evalWorkdir) {
+				return fmt.Errorf("command rejected: path %q resolves through a symlink outside the working directory %q; use paths that stay within the workdir", token, workdir)
 			}
 		}
 	}
 
 	// Check for absolute paths outside workdir
-	// Skip tokens that contain ".." as they were already handled above
+	// Skip candidates that contain ".." as they were already handled above
 	// Allow /dev/ paths (device files are system resources, not file system traversal)
-	// Runs on the dequoted masked text so quoted fragments join into single
-	// words before the scan
-	matches := absPathCandidates(dequote(masked))
-	for _, match := range matches {
+	for _, match := range candidates {
 		// Skip if this match is part of a parent traversal
 		if strings.Contains(match, "..") {
 			continue
@@ -297,22 +306,6 @@ func validateCommand(workdir, command string) error {
 	}
 
 	return nil
-}
-
-// extractTokens splits a command string into shell operands. It splits on
-// whitespace and on shell syntax that can be attached to an operand: variable
-// assignment '=', quotes, redirection operators, pipes, separators, command
-// substitution parentheses, braces, and backticks. This exposes operands such
-// as "../secret" in "cat<../secret" and `cat "../secret"` to the parent
-// traversal check.
-func extractTokens(command string) []string {
-	return strings.FieldsFunc(command, func(r rune) bool {
-		switch r {
-		case '=', '\'', '"', '<', '>', '|', ';', '&', '(', ')', '{', '}', '`':
-			return true
-		}
-		return unicode.IsSpace(r)
-	})
 }
 
 const (
