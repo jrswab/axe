@@ -150,6 +150,7 @@ func TestCommandEnv_InvalidEntriesConfigError(t *testing.T) {
 		{name: "no separator", entry: sentinel, wantInMsg: "no '=' separator"},
 		{name: "empty key", entry: "=" + sentinel, wantInMsg: "empty key"},
 		{name: "NUL in key", entry: "TO\x00KEN=" + sentinel, wantInMsg: "NUL"},
+		{name: "NUL in value", entry: "GH_ENTERPRISE_TOKEN=abc\x00" + sentinel, wantInMsg: "NUL"},
 		{name: "HOME reserved", entry: "HOME=" + sentinel, wantInMsg: `"HOME"`},
 		{name: "TMPDIR reserved", entry: "TMPDIR=" + sentinel, wantInMsg: `"TMPDIR"`},
 		{name: "PATH reserved", entry: "PATH=/custom/bin:" + sentinel, wantInMsg: `"PATH"`},
@@ -276,6 +277,10 @@ model = "anthropic/claude-sonnet-4-20250514"
 func TestValidateCommandEnv_AcceptsExpectedKeys(t *testing.T) {
 	if err := validateCommandEnv(commandEnvPairs()); err != nil {
 		t.Fatalf("validateCommandEnv() error = %v", err)
+	}
+	// Values may contain '='; only the key is split off at the first '='.
+	if err := validateCommandEnv([]string{"GH_ENTERPRISE_TOKEN=abc=def"}); err != nil {
+		t.Errorf("validateCommandEnv() rejected a value containing '=': %v", err)
 	}
 	for _, pairs := range [][]string{nil, {}} {
 		if err := validateCommandEnv(pairs); err != nil {

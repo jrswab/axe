@@ -71,11 +71,12 @@ type Options struct {
 	// environment unchanged. Pairs are appended after the sandbox entries, so
 	// proxy, CA, git and gh settings reach model-chosen commands; each pair is
 	// split at the first '=', so values may contain '=', ':', '/' and '@'. An
-	// entry without '=', an empty key, a key containing '=' or NUL, or a key the
-	// sandbox owns or inherits (HOME, TMPDIR, PATH, LANG, LC_ALL, USER, LOGNAME,
-	// TERM) is a ConfigError in live and dry-run modes.
-	// Values are treated as secrets: they are never printed or logged, and
-	// validation errors name only the entry index or key. Sub-agents started
+	// entry without '=', an empty key, a key containing '=', a NUL byte, or a key
+	// the sandbox owns or inherits (HOME, TMPDIR, PATH, LANG, LC_ALL, USER,
+	// LOGNAME, TERM) is a ConfigError in live and dry-run modes.
+	// Values are treated as secrets. Validation errors name only the entry index
+	// or key, never a value. Command output, model requests and Result can
+	// contain values, so the runner does not redact them. Sub-agents started
 	// through call_agent do not inherit CommandEnv; only a Run the embedder
 	// starts receives its own Options.CommandEnv.
 	CommandEnv []string

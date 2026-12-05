@@ -15,7 +15,7 @@ import (
 type ExecContext struct {
 	Workdir string
 	// CommandEnv holds KEY=VALUE pairs appended after sandboxEnv for tools that
-	// start processes. Values may be credentials and are never logged.
+	// start processes. Values may be credentials; command output can contain them.
 	CommandEnv           []string
 	Stderr               io.Writer
 	Verbose              bool
