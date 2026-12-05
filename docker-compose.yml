@@ -8,6 +8,7 @@ services:
     environment:
       - ANTHROPIC_API_KEY
       - OPENAI_API_KEY
+      - CONTEXT_DEV_API_KEY
       - AXE_OLLAMA_BASE_URL=http://ollama:11434
     volumes:
       - ${AXE_CONFIG_PATH:-./axe-config}:/home/axe/.config/axe

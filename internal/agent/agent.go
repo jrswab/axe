@@ -424,7 +424,9 @@ model = "provider/model-name"
 # Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search
 # tools = []
 
-# Restrict url_fetch and context_search to these hostnames (optional, omit to inherit parent's list)
+# Restrict url_fetch hosts (optional, omit to inherit parent's list)
+# For context_search, include api.context.dev in a nonempty list.
+# This restricts the API destination, not returned citation hosts.
 # allowed_hosts = []
 
 # Sub-agents this agent can invoke (optional)
