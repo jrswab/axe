@@ -12,6 +12,7 @@ const (
 	RunCommand    = "run_command"
 	URLFetch      = "url_fetch"
 	WebSearch     = "web_search"
+	ContextSearch = "context_search" // @anchor:context-search:name Opt-in native tool name.
 )
 
 // ValidNames returns the set of tool names that can appear in an agent's
@@ -26,5 +27,6 @@ func ValidNames() map[string]bool {
 		RunCommand:    true,
 		URLFetch:      true,
 		WebSearch:     true,
+		ContextSearch: true,
 	}
 }
