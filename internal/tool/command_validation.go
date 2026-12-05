@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // absPathBoundaryChars are the characters after which a '/' begins an absolute
@@ -51,7 +52,8 @@ func isPathChar(c byte) bool {
 //     "PATH=/usr/bin:/bin", "x;/bin/sh" and "\"/etc\"" are still caught;
 //   - right after a shell expansion ('$NAME', '${...}', '$(...)', backtick
 //     substitution, '$1'-style parameters) — an expansion can be empty or
-//     absolute ("$X/etc/passwd" with X empty), so these are refused.
+//     absolute ("$X/etc/passwd" with X empty, "${p}etc/passwd" with p="/"), so
+//     these are refused.
 //
 // A '/' that follows a plain word character that is not part of an expansion
 // is a relative path separator ("src/main.go") and is allowed.
@@ -76,6 +78,13 @@ func slashStartsAbsPath(s string, i int) bool {
 			return true
 		}
 		if !isPlainWordChar(s[j]) {
+			// The word characters before the '/' end at an expansion closer
+			// ('}', ')' or '`') possibly followed by literal text
+			// ("${p}etc/passwd" with p="/"), so the '/' still follows an
+			// expansion that can be empty or absolute.
+			if s[j] == '}' || s[j] == ')' || s[j] == '`' {
+				return true
+			}
 			break
 		}
 	}
@@ -114,9 +123,12 @@ var urlRe = regexp.MustCompile(`https?://[^\s'` + "`" + `";<>|&()]+`)
 // Matches: standalone "..", "../something", "something/..", "something/../other"
 var dotDotRe = regexp.MustCompile(`(?:^|/)\.\.(?:/|$)`)
 
-// Regex to match tilde in shell expansion position
-// ~ at start of token (after whitespace, =, :, or start of string) followed by / or end of token
-var tildeRe = regexp.MustCompile(`(?:^|[\s=:])~(?:/|$|\s)`)
+// Regex to match tilde in shell expansion position: a bare "~" or a
+// named-user "~user", at the start of a token (after whitespace, a quote, '='
+// or ':', or at the start of the command) followed by '/', the end of the
+// token, or whitespace. A tilde inside a filename such as "file~backup" is not
+// in expansion position and is left alone.
+var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
 
 // validateCommand performs heuristic validation of a shell command string to detect
 // attempts to access files outside the given workdir. It scans the raw command string
@@ -138,16 +150,23 @@ func validateCommand(workdir, command string) error {
 		return nil
 	}
 
-	// Check for tilde expansion FIRST (before absolute path check)
-	// This catches cases like "~/secrets" which would otherwise be
-	// caught as absolute paths after shell expansion
-	if tildeRe.MatchString(command) {
+	// Mask HTTP/HTTPS URLs so their path segments are not mistaken for
+	// filesystem paths, and so tildes inside URLs (e.g. "?u=~alice") do not
+	// look like named-user tilde expansion.
+	masked := urlRe.ReplaceAllStringFunc(command, func(match string) string {
+		return strings.Repeat("_", len(match))
+	})
+
+	// Check for tilde expansion (before absolute path check)
+	// This catches cases like "~/secrets" and "~user/.profile" which would
+	// otherwise be missed as absolute paths until after shell expansion
+	if tildeRe.MatchString(masked) {
 		// Find the offending token
-		loc := tildeRe.FindStringIndex(command)
+		loc := tildeRe.FindStringIndex(masked)
 		// Extract context around the match
 		start := loc[0]
 		end := loc[1]
-		offending := strings.TrimSpace(command[start:end])
+		offending := strings.TrimSpace(masked[start:end])
 		// Strip leading non-tilde prefix character (e.g., '=' from '=~/')
 		if idx := strings.Index(offending, "~"); idx > 0 {
 			offending = offending[idx:]
@@ -156,7 +175,9 @@ func validateCommand(workdir, command string) error {
 	}
 
 	// Check for .. traversal escaping workdir
-	// Split into tokens and check each one that contains ..
+	// Split into shell operands and check each one that contains ..
+	// This runs on the unmasked command so URL path segments are still
+	// subject to the same containment check as before
 	tokens := extractTokens(command)
 	for _, token := range tokens {
 		if dotDotRe.MatchString(token) {
@@ -166,11 +187,6 @@ func validateCommand(workdir, command string) error {
 			}
 		}
 	}
-
-	// Mask HTTP/HTTPS URLs so their path segments are not mistaken for filesystem paths
-	masked := urlRe.ReplaceAllStringFunc(command, func(match string) string {
-		return strings.Repeat("_", len(match))
-	})
 
 	// Check for absolute paths outside workdir
 	// Skip tokens that contain ".." as they were already handled above
@@ -194,21 +210,20 @@ func validateCommand(workdir, command string) error {
 	return nil
 }
 
-// extractTokens splits a command string into tokens by whitespace and shell metacharacters.
+// extractTokens splits a command string into shell operands. It splits on
+// whitespace and on shell syntax that can be attached to an operand: variable
+// assignment '=', quotes, redirection operators, pipes, separators, command
+// substitution parentheses, braces, and backticks. This exposes operands such
+// as "../secret" in "cat<../secret" and `cat "../secret"` to the parent
+// traversal check.
 func extractTokens(command string) []string {
-	// Split by whitespace, then further split by shell operators
-	fields := strings.Fields(command)
-	var tokens []string
-	for _, f := range fields {
-		// Split on = for env var assignments like FOO=/etc/passwd
-		parts := strings.SplitN(f, "=", 2)
-		for _, p := range parts {
-			if p != "" {
-				tokens = append(tokens, p)
-			}
+	return strings.FieldsFunc(command, func(r rune) bool {
+		switch r {
+		case '=', '\'', '"', '<', '>', '|', ';', '&', '(', ')', '{', '}', '`':
+			return true
 		}
-	}
-	return tokens
+		return unicode.IsSpace(r)
+	})
 }
 
 const (

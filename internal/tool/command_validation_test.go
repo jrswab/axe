@@ -344,6 +344,7 @@ func TestValidateCommand_URLs(t *testing.T) {
 		{"http localhost URL", `curl http://localhost:8080/graphql`, false},
 		{"URL inside quotes", `node -e 'fetch("https://youtube.com/api/v2/transcripts")'`, false},
 		{"URL with sensitive-looking path", `curl https://example.com/etc/passwd`, false},
+		{"URL with query tilde and slash", `curl 'https://example.com/?u=~alice/x'`, false},
 		{"URL then spaced redirect to bad path", `curl https://example.com/api/v2 > /tmp/out`, true},
 		{"no-space redirect after URL", `curl https://example.com/api>/tmp/out`, true},
 		{"ftp scheme not masked", `curl ftp://example.com/etc/passwd`, true},
@@ -384,6 +385,8 @@ func TestValidateCommand_RelativePathsWithSlash(t *testing.T) {
 		{"npm scoped package", "npm install @scope/pkg"},
 		{"tar with relative dir", "tar -C sub/dir -xf a.tgz"},
 		{"cp relative paths", "cp a/x.txt b/y.txt"},
+		{"redirect attached to relative dir", "cat<src/main.go"},
+		{"quoted traversal that stays inside", `echo "subdir/../file"`},
 		// Cases that were already allowed and must stay allowed.
 		{"dot slash", "go test ./..."},
 		{"dot slash nested", "ls ./a/b"},
@@ -427,7 +430,15 @@ func TestValidateCommand_AbsoluteAfterBoundaryOrExpansion(t *testing.T) {
 		{"command substitution", "cat $(echo)/etc/passwd"},
 		{"backtick substitution", "cat `echo`/etc/passwd"},
 		{"parent traversal in relative path", "cat agent/../../etc/passwd"},
+		{"parent traversal after redirect operator", "cat<../secret"},
+		{"parent traversal in double quotes", `cat "../secret"`},
+		{"parent traversal after redirect without space", "echo x >../out"},
 		{"tilde", "cat ~/x"},
+		{"named-user tilde", "cat ~alice/.profile"},
+		{"named-user tilde at end", "cat ~root"},
+		{"expansion with literal suffix", "cat ${p}etc/passwd"},
+		{"command substitution with literal suffix", "cat $(echo)etc/passwd"},
+		{"octal slash via variable then literal suffix", `p=$(printf '\057'); cat ${p}etc/passwd`},
 	}
 
 	for _, tt := range tests {
