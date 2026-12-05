@@ -2,6 +2,7 @@ package tool
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -387,6 +388,10 @@ func TestValidateCommand_RelativePathsWithSlash(t *testing.T) {
 		{"cp relative paths", "cp a/x.txt b/y.txt"},
 		{"redirect attached to relative dir", "cat<src/main.go"},
 		{"quoted traversal that stays inside", `echo "subdir/../file"`},
+		{"quoted fragment traversal that stays inside", `cat sub/'../file'`},
+		{"quoted literal parens in filename", `cat 'build(v1)-linux/output.txt'`},
+		{"double-quoted literal parens in filename", `cat "build(v1)-linux/output.txt"`},
+		{"literal braces in filename", `cat {x}etc/passwd`},
 		// Cases that were already allowed and must stay allowed.
 		{"dot slash", "go test ./..."},
 		{"dot slash nested", "ls ./a/b"},
@@ -438,6 +443,8 @@ func TestValidateCommand_AbsoluteAfterBoundaryOrExpansion(t *testing.T) {
 		{"named-user tilde at end", "cat ~root"},
 		{"expansion with literal suffix", "cat ${p}etc/passwd"},
 		{"command substitution with literal suffix", "cat $(echo)etc/passwd"},
+		{"quoted substitution with literal suffix", `cat "$(pwd)etc/passwd"`},
+		{"variable then quoted fragment", `cat $p'etc/passwd'`},
 		{"octal slash via variable then literal suffix", `p=$(printf '\057'); cat ${p}etc/passwd`},
 	}
 
@@ -490,6 +497,50 @@ func TestSandboxEnvKeys_CoversSandboxEnv(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("sandboxEnv emits %q which SandboxEnvKeys does not list", key)
+		}
+	}
+}
+
+// TestValidateCommand_SymlinkEscape verifies that relative operands containing
+// '/' are refused when they resolve through a symlink outside the workdir,
+// mirroring the EvalSymlinks containment check used by the file tools.
+func TestValidateCommand_SymlinkEscape(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+
+	// A symlink inside the workdir pointing to a directory outside it.
+	if err := os.Symlink(outside, filepath.Join(workdir, "public")); err != nil {
+		t.Fatalf("failed to create symlink: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "passwd"), []byte("x"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+
+	refused := []struct {
+		name    string
+		command string
+	}{
+		{"existing file through symlink", "cat public/passwd"},
+		{"new file through symlink", "echo hi > public/newfile"},
+	}
+
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Errorf("expected error for command %q, got nil", tt.command)
+			}
+		})
+	}
+
+	// A real directory inside the workdir keeps relative paths allowed.
+	realDir := filepath.Join(workdir, "sub")
+	if err := os.MkdirAll(realDir, 0755); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
+	for _, command := range []string{"cat sub/notes.txt", "mkdir -p sub/a/b"} {
+		if err := validateCommand(workdir, command); err != nil {
+			t.Errorf("expected nil error for command %q with a real directory, got: %v", command, err)
 		}
 	}
 }

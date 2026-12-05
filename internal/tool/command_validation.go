@@ -56,7 +56,11 @@ func isPathChar(c byte) bool {
 //     these are refused.
 //
 // A '/' that follows a plain word character that is not part of an expansion
-// is a relative path separator ("src/main.go") and is allowed.
+// is a relative path separator ("src/main.go") and is allowed. Literal
+// parentheses or braces that do not close a '$(' or '${' expansion — as in
+// "build(v1)-linux/output.txt" — are not expansion closers and stay allowed.
+// s must already be dequoted so quoted and unquoted fragments of a shell word
+// are joined.
 func slashStartsAbsPath(s string, i int) bool {
 	if i == 0 {
 		return true
@@ -70,25 +74,77 @@ func slashStartsAbsPath(s string, i int) bool {
 		// could be or expand into an absolute prefix; treat it as absolute.
 		return true
 	}
-	// The '/' follows plain word characters. A '$' earlier in that run means
-	// the '/' comes right after a variable or parameter expansion ($NAME, $1),
-	// which can be empty or absolute, so treat it as absolute too.
+	// The '/' follows plain word characters. Scan back to the start of the
+	// shell word looking for anything that could make the word absolute:
+	// '$' (variable or parameter expansion, "$X/etc/passwd" with X empty or
+	// absolute), an expansion closer followed by literal text
+	// ("${p}etc/passwd", "$(cmd)etc/passwd"), or a backtick substitution.
 	for j := i - 1; j >= 0; j-- {
-		if s[j] == '$' {
+		switch c := s[j]; c {
+		case '$':
 			return true
-		}
-		if !isPlainWordChar(s[j]) {
-			// The word characters before the '/' end at an expansion closer
-			// ('}', ')' or '`') possibly followed by literal text
-			// ("${p}etc/passwd" with p="/"), so the '/' still follows an
-			// expansion that can be empty or absolute.
-			if s[j] == '}' || s[j] == ')' || s[j] == '`' {
+		case '`':
+			// Any backtick in the run opens or closes a command substitution.
+			return true
+		case ')':
+			k := matchOpenBackward(s, j, '(', ')')
+			if k <= 0 || s[k-1] == '$' {
+				// Unmatched, or closing "$(...)": an expansion that can be empty
+			// or absolute, or text we cannot interpret — treat as absolute.
 				return true
 			}
-			break
+			// Literal parentheses (quoted text such as "build(v1)"): skip the
+			// group and keep scanning the word.
+			j = k
+		case '}':
+			k := matchOpenBackward(s, j, '{', '}')
+			if k <= 0 || s[k-1] == '$' {
+				return true
+			}
+			// Literal or brace-expansion braces ("{x}", "{a,b}"): skip them.
+			j = k
+		default:
+			if !isPlainWordChar(c) {
+				// A plain relative path separator run ("src/main.go",
+			// "{a,b}/c").
+				return false
+			}
 		}
 	}
 	return false
+}
+
+// matchOpenBackward returns the index in s of the opener that the closer at
+// s[j] matches, counting nesting from s[j] backward, or -1 when no unmatched
+// opener exists.
+func matchOpenBackward(s string, j int, open, close byte) int {
+	depth := 0
+	for k := j; k >= 0; k-- {
+		switch s[k] {
+		case close:
+			depth++
+		case open:
+			depth--
+			if depth == 0 {
+				return k
+			}
+		}
+	}
+	return -1
+}
+
+// dequote removes quote characters so that quoted and unquoted fragments of a
+// shell word join into the operand the shell actually sees: "sub/'../file'"
+// becomes "sub/../file" and "$p'etc/passwd'" becomes "$petc/passwd". It runs
+// on the URL-masked text when used for the absolute-path scan and on the raw
+// command when used for operand extraction.
+func dequote(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\'' || r == '"' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // absPathCandidates returns absolute-path candidates from the (URL-masked)
@@ -175,10 +231,12 @@ func validateCommand(workdir, command string) error {
 	}
 
 	// Check for .. traversal escaping workdir
-	// Split into shell operands and check each one that contains ..
-	// This runs on the unmasked command so URL path segments are still
-	// subject to the same containment check as before
-	tokens := extractTokens(command)
+	// Split the dequoted command into shell operands and check each one that
+	// contains .. This runs on the unmasked, dequoted command so URL path
+	// segments stay subject to the same containment check as before, while
+	// quoted fragments such as "sub/'../file'" join into the operand the shell
+	// actually sees ("sub/../file").
+	tokens := extractTokens(dequote(command))
 	for _, token := range tokens {
 		if dotDotRe.MatchString(token) {
 			resolved := filepath.Clean(filepath.Join(cleanWorkdir, token))
@@ -188,10 +246,41 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
+	// Resolve relative operands containing '/' through symlinks and refuse
+	// those that leave the workdir: a symlink named "public" pointing at
+	// "/etc" makes "cat public/passwd" read "/etc/passwd". The blanket '/'
+	// refusal in earlier versions blocked this form; the relative-path
+	// allowance above requires the check. Absolute operands are handled by the
+	// absolute-path scan below, and operands without '/' were always allowed.
+	// Mirrors the EvalSymlinks containment check in path_validation.go.
+	if evalWorkdir, err := filepath.EvalSymlinks(cleanWorkdir); err == nil {
+		for _, token := range tokens {
+			if !strings.Contains(token, "/") || filepath.IsAbs(token) {
+				continue
+			}
+			p := filepath.Clean(filepath.Join(cleanWorkdir, token))
+			for p != cleanWorkdir {
+				eval, err := filepath.EvalSymlinks(p)
+				if err == nil {
+					if !isWithinDir(eval, evalWorkdir) {
+						return fmt.Errorf("command rejected: path %q resolves through a symlink outside the working directory %q; use paths that stay within the workdir", token, workdir)
+					}
+					break
+				}
+				// The operand (or this ancestor) does not exist yet; walk up to
+				// the longest existing ancestor so "public/newfile" is still
+				// caught when only "public" exists.
+				p = filepath.Dir(p)
+			}
+		}
+	}
+
 	// Check for absolute paths outside workdir
 	// Skip tokens that contain ".." as they were already handled above
 	// Allow /dev/ paths (device files are system resources, not file system traversal)
-	matches := absPathCandidates(masked)
+	// Runs on the dequoted masked text so quoted fragments join into single
+	// words before the scan
+	matches := absPathCandidates(dequote(masked))
 	for _, match := range matches {
 		// Skip if this match is part of a parent traversal
 		if strings.Contains(match, "..") {
