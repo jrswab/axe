@@ -90,7 +90,7 @@ func slashStartsAbsPath(s string, i int) bool {
 			k := matchOpenBackward(s, j, '(', ')')
 			if k <= 0 || s[k-1] == '$' {
 				// Unmatched, or closing "$(...)": an expansion that can be empty
-			// or absolute, or text we cannot interpret — treat as absolute.
+				// or absolute, or text we cannot interpret — treat as absolute.
 				return true
 			}
 			// Literal parentheses (quoted text such as "build(v1)"): skip the
@@ -106,7 +106,7 @@ func slashStartsAbsPath(s string, i int) bool {
 		default:
 			if !isPlainWordChar(c) {
 				// A plain relative path separator run ("src/main.go",
-			// "{a,b}/c").
+				// "{a,b}/c").
 				return false
 			}
 		}
