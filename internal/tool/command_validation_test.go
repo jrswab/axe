@@ -2,6 +2,7 @@ package tool
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -344,6 +345,7 @@ func TestValidateCommand_URLs(t *testing.T) {
 		{"http localhost URL", `curl http://localhost:8080/graphql`, false},
 		{"URL inside quotes", `node -e 'fetch("https://youtube.com/api/v2/transcripts")'`, false},
 		{"URL with sensitive-looking path", `curl https://example.com/etc/passwd`, false},
+		{"URL with query tilde and slash", `curl 'https://example.com/?u=~alice/x'`, false},
 		{"URL then spaced redirect to bad path", `curl https://example.com/api/v2 > /tmp/out`, true},
 		{"no-space redirect after URL", `curl https://example.com/api>/tmp/out`, true},
 		{"ftp scheme not masked", `curl ftp://example.com/etc/passwd`, true},
@@ -357,6 +359,102 @@ func TestValidateCommand_URLs(t *testing.T) {
 			}
 			if !tt.wantErr && err != nil {
 				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestValidateCommand_RelativePathsWithSlash covers commands whose relative
+// paths contain '/'. In axe v1.13.0 every one of these was refused because the
+// absolute-path scan treated the text after any '/' as an absolute path.
+func TestValidateCommand_RelativePathsWithSlash(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"git checkout branch with slash", "git checkout -b agent/run_123"},
+		{"git push refspec", "git push origin HEAD:agent/run_123"},
+		{"git push branch", "git push origin agent/run_123"},
+		{"git log remote branch", "git log origin/main"},
+		{"gh api repo path", "gh api repos/owner/repo/pulls"},
+		{"gh api with flags", "gh api -X POST repos/o/r/pulls -f head=agent/run_1 -f base=main"},
+		{"cat source file", "cat src/main.go"},
+		{"redirect into relative dir", "echo hi > out/notes.txt"},
+		{"mkdir nested dirs", "mkdir -p a/b/c"},
+		{"npm scoped package", "npm install @scope/pkg"},
+		{"tar with relative dir", "tar -C sub/dir -xf a.tgz"},
+		{"cp relative paths", "cp a/x.txt b/y.txt"},
+		{"redirect attached to relative dir", "cat<src/main.go"},
+		{"quoted traversal that stays inside", `echo "subdir/../file"`},
+		{"quoted fragment traversal that stays inside", `cat sub/'../file'`},
+		{"quoted literal parens in filename", `cat 'build(v1)-linux/output.txt'`},
+		{"double-quoted literal parens in filename", `cat "build(v1)-linux/output.txt"`},
+		{"literal braces in filename", `cat {x}etc/passwd`},
+		{"single-quoted dollar is literal", `cat '$X/etc/passwd'`},
+		// Cases that were already allowed and must stay allowed.
+		{"dot slash", "go test ./..."},
+		{"dot slash nested", "ls ./a/b"},
+		{"https URL", "curl -fsS https://example.com/a/b"},
+		{"dev null", "cat /dev/null"},
+		{"absolute path inside workdir", fmt.Sprintf("cat %s/file", workdir)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err != nil {
+				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestValidateCommand_AbsoluteAfterBoundaryOrExpansion covers '/' that still
+// starts an absolute path: at a shell word boundary or right after a shell
+// expansion. These must stay refused.
+func TestValidateCommand_AbsoluteAfterBoundaryOrExpansion(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"absolute path", "cat /etc/passwd"},
+		{"root directory", "ls /"},
+		{"cd absolute", "cd /tmp"},
+		{"redirect without space", "echo x >/tmp/out"},
+		{"flag value", "cmd --out=/tmp/x"},
+		{"env assignment", "PATH=/usr/bin:/bin ls"},
+		{"semicolon", "x;/bin/sh"},
+		{"pipe", "a|/bin/cat"},
+		{"double quoted", `cat "/etc/passwd"`},
+		{"single quoted", `cat '/etc/passwd'`},
+		{"variable expansion", "cat $X/etc/passwd"},
+		{"braced variable expansion", "cat ${X}/etc/passwd"},
+		{"command substitution", "cat $(echo)/etc/passwd"},
+		{"backtick substitution", "cat `echo`/etc/passwd"},
+		{"parent traversal in relative path", "cat agent/../../etc/passwd"},
+		{"parent traversal after redirect operator", "cat<../secret"},
+		{"parent traversal in double quotes", `cat "../secret"`},
+		{"parent traversal after redirect without space", "echo x >../out"},
+		{"tilde", "cat ~/x"},
+		{"named-user tilde", "cat ~alice/.profile"},
+		{"named-user tilde at end", "cat ~root"},
+		{"expansion with literal suffix", "cat ${p}etc/passwd"},
+		{"command substitution with literal suffix", "cat $(echo)etc/passwd"},
+		{"quoted substitution with literal suffix", `cat "$(pwd)etc/passwd"`},
+		{"substitution with quoted paren argument", `cat "$(printf '\057' '(')etc/passwd"`},
+		{"variable then quoted fragment", `cat $p'etc/passwd'`},
+		{"octal slash via variable then literal suffix", `p=$(printf '\057'); cat ${p}etc/passwd`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Errorf("expected error for command %q, got nil", tt.command)
 			}
 		})
 	}
@@ -402,5 +500,72 @@ func TestSandboxEnvKeys_CoversSandboxEnv(t *testing.T) {
 		if !found {
 			t.Errorf("sandboxEnv emits %q which SandboxEnvKeys does not list", key)
 		}
+	}
+}
+
+// TestValidateCommand_SymlinkEscape verifies that relative operands containing
+// '/' are refused when they resolve through a symlink outside the workdir,
+// mirroring the EvalSymlinks containment check used by the file tools.
+func TestValidateCommand_SymlinkEscape(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+
+	// A symlink inside the workdir pointing to a directory outside it.
+	if err := os.Symlink(outside, filepath.Join(workdir, "public")); err != nil {
+		t.Fatalf("failed to create symlink: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "passwd"), []byte("x"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+
+	refused := []struct {
+		name    string
+		command string
+	}{
+		{"existing file through symlink", "cat public/passwd"},
+		{"new file through symlink", "echo hi > public/newfile"},
+		// Lexical cleaning would collapse "public/.." before the symlink is
+		// resolved, hiding the escape; the check must walk components in
+		// filesystem order.
+		{"symlink then parent step", "cat public/../secret"},
+	}
+
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Errorf("expected error for command %q, got nil", tt.command)
+			}
+		})
+	}
+
+	// A real directory inside the workdir keeps relative paths allowed.
+	realDir := filepath.Join(workdir, "sub")
+	if err := os.MkdirAll(realDir, 0755); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
+	for _, command := range []string{"cat sub/notes.txt", "mkdir -p sub/a/b", "cat sub/../file"} {
+		if err := validateCommand(workdir, command); err != nil {
+			t.Errorf("expected nil error for command %q with a real directory, got: %v", command, err)
+		}
+	}
+
+	// Quoted metacharacters stay part of one operand, so the symlink check
+	// inspects the same path the shell opens.
+	quoted := filepath.Join(workdir, "build(v1)-linux")
+	if err := os.Symlink(outside, quoted); err != nil {
+		t.Fatalf("failed to create quoted-name symlink: %v", err)
+	}
+	if err := validateCommand(workdir, `cat 'build(v1)-linux/output.txt'`); err == nil {
+		t.Error("expected error for relative path through quoted-name symlink, got nil")
+	}
+	if err := os.Remove(quoted); err != nil {
+		t.Fatalf("failed to remove quoted-name symlink: %v", err)
+	}
+	if err := os.MkdirAll(quoted, 0755); err != nil {
+		t.Fatalf("failed to create real quoted-name dir: %v", err)
+	}
+	if err := validateCommand(workdir, `cat 'build(v1)-linux/output.txt'`); err != nil {
+		t.Errorf("expected nil error for real quoted-name directory, got: %v", err)
 	}
 }

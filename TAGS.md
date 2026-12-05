@@ -16,6 +16,7 @@ This excludes Markdown documentation examples and binary files; exit 1 means no 
 
 - **provider** — Provider selection, credential configuration, Bedrock region validation and safe Nested credential diagnostics, compatible API responses, and optional gateway cost policy. Lookup: `@anchor:provider:`.
 - **command-env** — Host-supplied extra environment for model-chosen commands: policy for rejecting malformed or sandbox-owned `Options.CommandEnv` keys and the boundary where validated pairs join the run_command sandbox. Lookup: `@anchor:command-env:`.
+- **command-validation** — Heuristic shell command validation for run_command: which `/` occurrences count as absolute path starts versus relative path separators. Lookup: `@anchor:command-validation:`.
 
 Once a surface has its first anchor, register its name, a one-line meaning, and its exact `@anchor:<surface>:` lookup pattern with the actual surface name. Search by this stable pattern rather than cached line numbers. Update the entry when anchors are added or renamed, and remove it when the last anchor for that surface is removed.
 

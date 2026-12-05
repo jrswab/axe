@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -3028,5 +3029,63 @@ func TestToolHookCancelDuringDecision(t *testing.T) {
 	}
 	if result != nil {
 		t.Errorf("Run() returned a Result after cancellation, want nil")
+	}
+}
+
+// TestRunCommandRelativePathWithSlash verifies end to end that an agent can
+// run a command containing a relative path with '/'. In axe v1.13.0 the
+// heuristic absolute-path scan refused "git checkout -b agent/run_1" because
+// it treated "/run_1" as an absolute path.
+func TestRunCommandRelativePathWithSlash(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+
+	workdir := t.TempDir()
+	if out, err := exec.Command("git", "-C", workdir, "init").CombinedOutput(); err != nil {
+		t.Fatalf("git init failed: %v\n%s", err, out)
+	}
+
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("creating a branch", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "run_command", Input: map[string]string{"command": "git checkout -b agent/run_1"}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t,
+		"[providers.anthropic]\napi_key = \"fake-key\"\n",
+		"test-agent",
+		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"run_command\"]\n",
+	)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	stdout, stderr := newMockStdoutStderr()
+
+	result, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   workdir,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.ToolCalls != 1 {
+		t.Fatalf("ToolCalls = %d, want 1", result.ToolCalls)
+	}
+	if mock.RequestCount() != 2 {
+		t.Fatalf("RequestCount = %d, want 2", mock.RequestCount())
+	}
+
+	// The tool result carried back to the model must not be a rejection.
+	if body := mock.Requests[1].Body; strings.Contains(body, "command rejected") {
+		t.Errorf("run_command result reported a rejection: %s", body)
+	}
+
+	// The branch must actually exist: the command ran.
+	if out, err := exec.Command("git", "-C", workdir, "branch", "--show-current").CombinedOutput(); err != nil {
+		t.Fatalf("git branch --show-current failed: %v\n%s", err, out)
+	} else if got := strings.TrimSpace(string(out)); got != "agent/run_1" {
+		t.Errorf("current branch = %q, want %q", got, "agent/run_1")
 	}
 }
