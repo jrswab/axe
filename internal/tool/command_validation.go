@@ -8,8 +8,102 @@ import (
 	"strings"
 )
 
-// Regex to match absolute paths: / followed by one or more path characters
-var absPathRe = regexp.MustCompile(`(/[\w./_-]*)`)
+// absPathBoundaryChars are the characters after which a '/' begins an absolute
+// path: shell word separators (whitespace, quotes), operators (=, :, ;, |, &,
+// <, >, comma, brace), and the ends of shell expansions (')' for $(...), '}'
+// for ${...}, '`' for backtick substitution). A '/' right after one of these is
+// the start of an absolute path, so it is checked against the workdir.
+const absPathBoundaryChars = " \t\n\v\f\r'\"=:;|&(){}<>,`"
+
+// isPlainWordChar reports whether c is a plain word character: one that can
+// appear in a command token or relative path component (as in "src/main.go")
+// without being able to start or expand into an absolute path prefix.
+func isPlainWordChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '_' || c == '.' || c == '@' || c == '+' || c == '-' || c == '%':
+		return true
+	default:
+		return false
+	}
+}
+
+// isPathChar reports whether c can appear in a path candidate, matching the
+// [\w./_-] character class the absolute-path scan has always extended across.
+func isPathChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '_' || c == '.' || c == '-' || c == '/':
+		return true
+	default:
+		return false
+	}
+}
+
+// @anchor:command-validation:policy Treat a '/' as the start of an absolute path only when it begins a shell word or follows a shell expansion; a '/' after a plain word character is a relative path separator and stays allowed.
+// slashStartsAbsPath reports whether the '/' at s[i] starts an absolute path:
+//
+//   - at the start of the command, or right after a boundary character
+//     (whitespace, quote, '=', ':', ';', '|', '&', parenthesis, redirect,
+//     brace, comma, or backtick) — so ">/tmp/x", "--out=/tmp/x",
+//     "PATH=/usr/bin:/bin", "x;/bin/sh" and "\"/etc\"" are still caught;
+//   - right after a shell expansion ('$NAME', '${...}', '$(...)', backtick
+//     substitution, '$1'-style parameters) — an expansion can be empty or
+//     absolute ("$X/etc/passwd" with X empty), so these are refused.
+//
+// A '/' that follows a plain word character that is not part of an expansion
+// is a relative path separator ("src/main.go") and is allowed.
+func slashStartsAbsPath(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	prev := s[i-1]
+	if strings.IndexByte(absPathBoundaryChars, prev) >= 0 {
+		return true
+	}
+	if !isPlainWordChar(prev) {
+		// Anything else ('$', '?', '*', '[', ...) means the preceding token
+		// could be or expand into an absolute prefix; treat it as absolute.
+		return true
+	}
+	// The '/' follows plain word characters. A '$' earlier in that run means
+	// the '/' comes right after a variable or parameter expansion ($NAME, $1),
+	// which can be empty or absolute, so treat it as absolute too.
+	for j := i - 1; j >= 0; j-- {
+		if s[j] == '$' {
+			return true
+		}
+		if !isPlainWordChar(s[j]) {
+			break
+		}
+	}
+	return false
+}
+
+// absPathCandidates returns absolute-path candidates from the (URL-masked)
+// command text: every '/' that starts a shell word or follows a shell
+// expansion, extended across path characters. A '/' inside a relative path
+// ("agent/run_123") is not returned.
+func absPathCandidates(s string) []string {
+	var candidates []string
+	for i := 0; i < len(s); i++ {
+		if s[i] != '/' {
+			continue
+		}
+		if !slashStartsAbsPath(s, i) {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && isPathChar(s[j]) {
+			j++
+		}
+		candidates = append(candidates, s[i:j])
+		i = j
+	}
+	return candidates
+}
 
 // Regex to match HTTP/HTTPS URLs so their path segments can be masked before the
 // absolute-path scan. Stops at whitespace, quotes, and shell metacharacters so
@@ -81,7 +175,7 @@ func validateCommand(workdir, command string) error {
 	// Check for absolute paths outside workdir
 	// Skip tokens that contain ".." as they were already handled above
 	// Allow /dev/ paths (device files are system resources, not file system traversal)
-	matches := absPathRe.FindAllString(masked, -1)
+	matches := absPathCandidates(masked)
 	for _, match := range matches {
 		// Skip if this match is part of a parent traversal
 		if strings.Contains(match, "..") {

@@ -362,6 +362,84 @@ func TestValidateCommand_URLs(t *testing.T) {
 	}
 }
 
+// TestValidateCommand_RelativePathsWithSlash covers commands whose relative
+// paths contain '/'. In axe v1.13.0 every one of these was refused because the
+// absolute-path scan treated the text after any '/' as an absolute path.
+func TestValidateCommand_RelativePathsWithSlash(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"git checkout branch with slash", "git checkout -b agent/run_123"},
+		{"git push refspec", "git push origin HEAD:agent/run_123"},
+		{"git push branch", "git push origin agent/run_123"},
+		{"git log remote branch", "git log origin/main"},
+		{"gh api repo path", "gh api repos/owner/repo/pulls"},
+		{"gh api with flags", "gh api -X POST repos/o/r/pulls -f head=agent/run_1 -f base=main"},
+		{"cat source file", "cat src/main.go"},
+		{"redirect into relative dir", "echo hi > out/notes.txt"},
+		{"mkdir nested dirs", "mkdir -p a/b/c"},
+		{"npm scoped package", "npm install @scope/pkg"},
+		{"tar with relative dir", "tar -C sub/dir -xf a.tgz"},
+		{"cp relative paths", "cp a/x.txt b/y.txt"},
+		// Cases that were already allowed and must stay allowed.
+		{"dot slash", "go test ./..."},
+		{"dot slash nested", "ls ./a/b"},
+		{"https URL", "curl -fsS https://example.com/a/b"},
+		{"dev null", "cat /dev/null"},
+		{"absolute path inside workdir", fmt.Sprintf("cat %s/file", workdir)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err != nil {
+				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestValidateCommand_AbsoluteAfterBoundaryOrExpansion covers '/' that still
+// starts an absolute path: at a shell word boundary or right after a shell
+// expansion. These must stay refused.
+func TestValidateCommand_AbsoluteAfterBoundaryOrExpansion(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"absolute path", "cat /etc/passwd"},
+		{"root directory", "ls /"},
+		{"cd absolute", "cd /tmp"},
+		{"redirect without space", "echo x >/tmp/out"},
+		{"flag value", "cmd --out=/tmp/x"},
+		{"env assignment", "PATH=/usr/bin:/bin ls"},
+		{"semicolon", "x;/bin/sh"},
+		{"pipe", "a|/bin/cat"},
+		{"double quoted", `cat "/etc/passwd"`},
+		{"single quoted", `cat '/etc/passwd'`},
+		{"variable expansion", "cat $X/etc/passwd"},
+		{"braced variable expansion", "cat ${X}/etc/passwd"},
+		{"command substitution", "cat $(echo)/etc/passwd"},
+		{"backtick substitution", "cat `echo`/etc/passwd"},
+		{"parent traversal in relative path", "cat agent/../../etc/passwd"},
+		{"tilde", "cat ~/x"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Errorf("expected error for command %q, got nil", tt.command)
+			}
+		})
+	}
+}
+
 func TestValidateCommand_QuotedAbsolutePathRejected(t *testing.T) {
 	workdir := t.TempDir()
 
