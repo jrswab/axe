@@ -66,6 +66,21 @@ type Options struct {
 	// sub-agents do not inherit the value.
 	MaxTurns int
 
+	// CommandEnv adds KEY=VALUE pairs to the environment of every command the
+	// run_command tool executes. A nil or empty value keeps the v1.12.0 sandbox
+	// environment unchanged. Pairs are appended after the sandbox entries, so
+	// proxy, CA, git and gh settings reach model-chosen commands; each pair is
+	// split at the first '=', so values may contain '=', ':', '/' and '@'. An
+	// entry without '=', an empty key, a key containing '=', a NUL byte, or a key
+	// the sandbox owns or inherits (HOME, TMPDIR, PATH, LANG, LC_ALL, USER,
+	// LOGNAME, TERM) is a ConfigError in live and dry-run modes.
+	// Values are treated as secrets. Validation errors name only the entry index
+	// or key, never a value. Command output, model requests and Result can
+	// contain values, so the runner does not redact them. Sub-agents started
+	// through call_agent do not inherit CommandEnv; only a Run the embedder
+	// starts receives its own Options.CommandEnv.
+	CommandEnv []string
+
 	// APIKey, when non-empty, is used instead of the ResolveAPIKey lookup.
 	// Precedence is Options > env var > config.toml. An empty value means unset.
 	// The value is never printed; sub-agents do not inherit the value.

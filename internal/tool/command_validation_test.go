@@ -372,3 +372,35 @@ func TestValidateCommand_QuotedAbsolutePathRejected(t *testing.T) {
 		t.Error("expected error for quoted absolute path (conservative rejection per spec), got nil")
 	}
 }
+
+func TestSandboxEnvKeys_CoversSandboxEnv(t *testing.T) {
+	// Set every inherited key so sandboxEnv emits it.
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("LANG", "C.UTF-8")
+	t.Setenv("LC_ALL", "C.UTF-8")
+	t.Setenv("USER", "tester")
+	t.Setenv("LOGNAME", "tester")
+	t.Setenv("TERM", "xterm")
+
+	workdir := t.TempDir()
+	env := sandboxEnv(workdir)
+
+	for _, key := range SandboxEnvKeys() {
+		if !envHasPrefix(env, key+"=") {
+			t.Errorf("SandboxEnvKeys lists %q but sandboxEnv does not emit it: %v", key, env)
+		}
+	}
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		found := false
+		for _, k := range SandboxEnvKeys() {
+			if k == key {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("sandboxEnv emits %q which SandboxEnvKeys does not list", key)
+		}
+	}
+}

@@ -117,18 +117,36 @@ func extractTokens(command string) []string {
 	return tokens
 }
 
+const (
+	envHome   = "HOME"
+	envTmpdir = "TMPDIR"
+)
+
+// sandboxFixedEnvKeys are always set by sandboxEnv, to the work directory.
+var sandboxFixedEnvKeys = []string{envHome, envTmpdir}
+
+// sandboxInheritedEnvKeys are copied from the parent process when non-empty.
+var sandboxInheritedEnvKeys = []string{"PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "TERM"}
+
+// SandboxEnvKeys returns every key sandboxEnv sets or inherits. Callers use it
+// to reject extra command environment that would duplicate a sandbox entry.
+func SandboxEnvKeys() []string {
+	keys := make([]string, 0, len(sandboxFixedEnvKeys)+len(sandboxInheritedEnvKeys))
+	keys = append(keys, sandboxFixedEnvKeys...)
+	return append(keys, sandboxInheritedEnvKeys...)
+}
+
 // sandboxEnv builds an explicit environment variable list for sandboxed command execution.
 // It sets HOME and TMPDIR to the workdir, inherits PATH and locale/identity/terminal
 // variables from the parent process (if set), and strips all other variables.
 func sandboxEnv(workdir string) []string {
 	env := []string{
-		"HOME=" + workdir,
-		"TMPDIR=" + workdir,
+		envHome + "=" + workdir,
+		envTmpdir + "=" + workdir,
 	}
 
 	// Inherit these from parent process if they are set and non-empty
-	inherit := []string{"PATH", "LANG", "LC_ALL", "USER", "LOGNAME", "TERM"}
-	for _, key := range inherit {
+	for _, key := range sandboxInheritedEnvKeys {
 		if val := os.Getenv(key); val != "" {
 			env = append(env, key+"="+val)
 		}

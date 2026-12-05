@@ -482,7 +482,10 @@ func dispatchToolCall(ctx context.Context, tc provider.ToolCall, registry *Regis
 	}
 
 	execCtx := ExecContext{
-		Workdir:              toolWorkdir,
+		Workdir: toolWorkdir,
+		// CommandEnv is deliberately unset: a sub-agent never inherits the parent
+		// run's host-supplied command environment; only a Run started by the
+		// embedder receives Options.CommandEnv.
 		Stderr:               opts.Stderr,
 		Verbose:              opts.Verbose,
 		AllowedHosts:         opts.AllowedHosts,

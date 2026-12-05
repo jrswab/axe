@@ -37,6 +37,12 @@ All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sa
 
 > **Note:** This is a heuristic guard, not airtight sandboxing. Shell is Turing-complete, and sufficiently creative constructs (variable expansion, command substitution, `eval`, aliases) can bypass it. For full sandboxing, run axe inside Docker.
 
+### Command environment
+
+`run_command` builds an explicit environment: `HOME` and `TMPDIR` are set to the working directory, `PATH` and locale/identity/terminal variables (`LANG`, `LC_ALL`, `USER`, `LOGNAME`, `TERM`) are inherited from the parent process, and everything else is stripped.
+
+Embedding programs can add pairs to this environment with `runner.Options.CommandEnv` (`KEY=VALUE`, split at the first `=`), so proxy, CA, `git` and `gh` settings reach the commands an agent runs. A nil or empty list keeps the environment unchanged. Entries for keys the sandbox sets or inherits (`HOME`, `TMPDIR`, `PATH`, `LANG`, `LC_ALL`, `USER`, `LOGNAME`, `TERM`) are rejected. Values are treated as secrets: the runner's own diagnostics and config errors never print them, but command output, model requests and `Result` can contain them. Sub-agents started through `call_agent` do not inherit the pairs.
+
 ## Tool Output Truncation
 
 Tool call outputs are truncated to **1024 bytes**. Truncated outputs end with `... (truncated)`. This affects the `tool_call_details` array in JSON output — plan accordingly if you're scripting against it.
