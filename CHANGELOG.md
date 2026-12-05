@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-05
+
+### Fixed
+- Allow relative paths in `run_command` validation: a `/` inside a shell word is now treated as a relative path separator instead of the start of an absolute path, so commands such as `git checkout -b agent/run_1`, `gh api repos/owner/repo/pulls`, and `cat src/main.go` are no longer refused (#117). Absolute paths at a word start or after a shell expansion ("$X/etc/passwd"), quoted fragments, and traversal or symlink escapes out of the working directory are still rejected.
+
 ## [1.13.0] - 2026-12-04
 
 ### Added
@@ -190,7 +195,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - staticcheck/errcheck lint issues
 - Duplicate error silencing, glob validation, and nil ExitError guard
 
-[unreleased]: https://github.com/jrswab/axe/compare/v1.13.0...HEAD
+[unreleased]: https://github.com/jrswab/axe/compare/v1.13.1...HEAD
+[1.13.1]: https://github.com/jrswab/axe/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/jrswab/axe/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/jrswab/axe/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/jrswab/axe/compare/v1.10.0...v1.11.0
