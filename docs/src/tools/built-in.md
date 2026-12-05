@@ -19,9 +19,18 @@ tools = ["read_file", "list_directory", "run_command"]
 | `run_command` | Execute a shell command via `sh -c` and return combined output |
 | `url_fetch` | Fetch URL content with HTML stripping and truncation |
 | `web_search` | Search the web and return results |
+| `context_search` | Search Context.dev with Highlights and source URLs; requires `CONTEXT_DEV_API_KEY` |
 | `call_agent` | Delegate a task to a sub-agent (controlled via `sub_agents`, not `tools`) |
 
 > **Note:** The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached.
+
+## Context search
+
+Select `tools = ["context_search"]` to use Context.dev; the existing Tavily `web_search` is unchanged. Set `CONTEXT_DEV_API_KEY` in the environment. Requests consume Context API credits.
+
+Queries accept 1–500 characters and return up to ten results with Highlights enabled. Missing or unsuccessful Highlights use labelled search descriptions. Empty results are reported explicitly; malformed or partial responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically.
+
+If `allowed_hosts` is configured, include `api.context.dev` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
 
 ## Path Security
 

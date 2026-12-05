@@ -15,6 +15,8 @@ This excludes Markdown documentation examples and binary files; exit 1 means no 
 ## Surfaces
 
 - **provider** — Provider selection, credential configuration, Bedrock region validation and safe Nested credential diagnostics, compatible API responses, and optional gateway cost policy. Lookup: `@anchor:provider:`.
+- **context-search** — Optional native Context.dev search entry, tool name and registration. Lookup: `@anchor:context-search:`.
+
 - **command-env** — Host-supplied extra environment for model-chosen commands: policy for rejecting malformed or sandbox-owned `Options.CommandEnv` keys and the boundary where validated pairs join the run_command sandbox. Lookup: `@anchor:command-env:`.
 - **command-validation** — Heuristic shell command validation for run_command: which `/` occurrences count as absolute path starts versus relative path separators. Lookup: `@anchor:command-validation:`.
 
