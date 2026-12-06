@@ -16,6 +16,7 @@
 | Runcrate | `runcrate` | `RUNCRATE_API_KEY` | `https://api.runcrate.ai/v1` |
 | Standard Compute | `standardcompute` | `STANDARDCOMPUTE_API_KEY` | `https://api.stdcmpt.com/v1` |
 | LLMTR | `llmtr` | `LLMTR_API_KEY` | `https://llmtr.com/v1` |
+| MartLLM | `martllm` | `MARTLLM_API_KEY` | `https://api.martllm.com/v1` |
 | AWS Bedrock | `bedrock` | (uses AWS credentials) | Region-based |
 
 The "Provider Name" column is the value used in the `model` field of your agent TOML — e.g., `model = "google/gemini-2.0-flash"`.
@@ -79,6 +80,9 @@ api_key = "..."
 [providers.llmtr]
 api_key = "..."
 
+[providers.martllm]
+api_key = "..."
+
 [providers.openai]
 api_key = "sk-..."
 base_url = "https://your-openai-proxy.example.com"
@@ -105,6 +109,8 @@ Runcrate serves open-weight models through the OpenAI-compatible Chat Completion
 Standard Compute uses the OpenAI-compatible Chat Completions API. Set an agent model to `standardcompute/StandardCompute` to route each request to the cheapest enabled model that can handle it, with automatic fallback, or pin a model with any id from `GET https://api.stdcmpt.com/v1/models` (for example `standardcompute/<model-id>`). See https://standardcompute.com.
 
 LLMTR is a prepaid gateway with an OpenAI-compatible Chat Completions API. Set an agent model to `llmtr/<vendor>/<model>`, for example `llmtr/qwen/qwen3.8-flash`; the model ids are listed by `GET https://llmtr.com/v1/models`. A few newer models only accept the Responses API and will not work with Axe. See https://llmtr.com.
+
+MartLLM is a prepaid model API with an OpenAI-compatible Chat Completions API: one key for Claude, GPT, Gemini, DeepSeek, Qwen and other models. Set an agent model to `martllm/<vendor>/<model>`, for example `martllm/deepseek/deepseek-v4.1-flash` or `martllm/anthropic/claude-sonnet-5.5`; the model ids are listed by `GET https://api.martllm.com/v1/models` (no key needed). See https://martllm.com.
 
 ## LiteLLM
 
