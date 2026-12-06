@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Eden AI provider (`edenai/<vendor>/<model>`) using the OpenAI-compatible Chat Completions API, with `EDENAI_API_KEY`, streaming, and HTTPS custom endpoints (HTTP is restricted to localhost and loopback/private IP literals).
 - Standard Compute provider using the OpenAI-compatible Chat Completions API
 - LLMTR provider using the OpenAI-compatible Chat Completions API
+- MartLLM provider using the OpenAI-compatible Chat Completions API
 - `Options.CommandEnv` in `pkg/runner` adds `KEY=VALUE` pairs (split at the first `=`) to the environment of each `run_command` execution, so embedding programs can pass proxy, CA and `git`/`gh` settings to those commands. A nil value keeps the v1.12.0 environment unchanged; entries for sandbox-owned or inherited keys (`HOME`, `TMPDIR`, `PATH`, `LANG`, `LC_ALL`, `USER`, `LOGNAME`, `TERM`) are a `ConfigError`; the runner's own diagnostics and config errors never print values, but command output, model requests and `Result` can contain them; sub-agents do not inherit the pairs.
 
 ### Fixed
