@@ -19,6 +19,7 @@ var supportedProviders = map[string]bool{
 	"runcrate":         true,
 	"standardcompute":  true,
 	"morse":            true,
+	"impactrelay":      true,
 	"llmtr":            true,
 }
 
@@ -106,11 +107,14 @@ func New(providerName, apiKey, baseURL string) (Provider, error) {
 	case "morse":
 		return NewMorse(apiKey, baseURL)
 
+	case "impactrelay":
+		return NewImpactRelay(apiKey, baseURL)
+
 	case "llmtr":
 		return NewLLMTR(apiKey, baseURL)
 
 	default:
-		return nil, fmt.Errorf("unsupported provider %q: supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse", providerName)
+		return nil, fmt.Errorf("unsupported provider %q: supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, impactrelay", providerName)
 	}
 }
 
