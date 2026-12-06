@@ -71,6 +71,7 @@ var knownAPIKeyEnvVars = map[string]string{
 	"runcrate":         "RUNCRATE_API_KEY",
 	"standardcompute":  "STANDARDCOMPUTE_API_KEY",
 	"morse":            "MORSE_API_KEY",
+	"impactrelay":      "IMPACT_API_KEY",
 	"llmtr":            "LLMTR_API_KEY",
 }
 
