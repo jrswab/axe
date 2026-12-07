@@ -110,6 +110,7 @@ type ollamaResponse struct {
 	DoneReason      string `json:"done_reason"`
 	PromptEvalCount int    `json:"prompt_eval_count"`
 	EvalCount       int    `json:"eval_count"`
+	Error           string `json:"error"`
 }
 
 // ollamaErrorResponse represents an Ollama API error response.
@@ -469,6 +470,12 @@ func (o *Ollama) SendStream(ctx context.Context, req *Request) (*EventStream, er
 					Category: ErrCategoryServer,
 					Message:  fmt.Sprintf("failed to parse streaming chunk: %s", err),
 					Err:      err,
+				}
+			}
+			if chunk.Error != "" {
+				return StreamEvent{}, &ProviderError{
+					Category: ErrCategoryServer,
+					Message:  chunk.Error,
 				}
 			}
 
