@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Opt-in retry of empty final replies: `params.empty_reply_retries` and `params.empty_reply_max_tokens` in agent TOML, and `Options.EmptyReplyRetries` and `Options.EmptyReplyMaxTokens` in `pkg/runner`. A final reply with no content and no tool calls, typical of a reasoning model that spent its output on reasoning, is retried with a short nudge; a reply cut off at its output-token limit is also retried with a larger cap. When retries are spent and the reply is still empty, the run fails with a runtime error. Retries count toward `max_turns` and the token budget, sub-agents read their own TOML, and `--json` reports `empty_reply_retries` when non-zero. The default, 0, keeps today's behaviour.
+
 ## [1.13.1] - 2026-12-05
 
 ### Fixed

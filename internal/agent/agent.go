@@ -81,6 +81,13 @@ type ParamsConfig struct {
 	ReasoningEffort string               `toml:"reasoning_effort"`
 	CacheEnabled    *bool                `toml:"cache_enabled"`
 	ResponseFormat  ResponseFormatConfig `toml:"response_format"`
+	// EmptyReplyRetries is how many times a run retries a reply with no
+	// content and no tool calls before failing. 0 (the default) keeps the
+	// pre-1.14 behaviour: such a reply ends the run successfully.
+	EmptyReplyRetries int `toml:"empty_reply_retries"`
+	// EmptyReplyMaxTokens is the output cap for a retry after a reply cut off
+	// at its token limit. 0 means double max_tokens, or 16384 when unset.
+	EmptyReplyMaxTokens int `toml:"empty_reply_max_tokens"`
 }
 
 // RetryConfig holds retry sub-configuration for an agent.
@@ -202,6 +209,13 @@ func Validate(cfg *AgentConfig) error {
 
 	if cfg.Budget.MaxTokens < 0 {
 		return &ValidationError{msg: "budget.max_tokens must be non-negative"}
+	}
+
+	if cfg.Params.EmptyReplyRetries < 0 {
+		return &ValidationError{msg: "params.empty_reply_retries must be non-negative"}
+	}
+	if cfg.Params.EmptyReplyMaxTokens < 0 {
+		return &ValidationError{msg: "params.empty_reply_max_tokens must be non-negative"}
 	}
 
 	if len(cfg.Params.ResponseFormat.Schema) > 0 && cfg.Params.ResponseFormat.Type == "" {
@@ -452,6 +466,8 @@ model = "provider/model-name"
 # temperature = 0.3
 # max_tokens = 4096
 # reasoning_effort = "low" # Optional, passed through unchanged. Empty means omit.
+# empty_reply_retries = 0 # Retries of a reply with no content and no tool calls. 0 = off.
+# empty_reply_max_tokens = 0 # Output cap for a retry after a cut-off reply. 0 = double max_tokens, or 16384.
 # response_format = "json_object"
 # For json_schema with validation, use the table form instead:
 # [params.response_format]
