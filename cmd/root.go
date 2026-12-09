@@ -9,7 +9,7 @@ import (
 )
 
 // Version is the hardcoded version constant for the CLI.
-const Version = "1.13.1"
+const Version = "1.14.0"
 
 var rootCmd = &cobra.Command{
 	Use:   "axe",
