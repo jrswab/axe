@@ -3,6 +3,7 @@
 | Provider | Provider Name | API Key Env Var | Default Base URL |
 |---|---|---|---|
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com` |
+| Atlara | `atlara` | `ATLARA_API_KEY` | `https://api.atlara.ai/v1` |
 | Atlas Cloud | `atlascloud` | `ATLASCLOUD_API_KEY` | `https://api.atlascloud.ai/v1` |
 | Cheaper Inference | `cheaperinference` | `CHEAPER_INFERENCE_API_KEY` | `https://api.cheaperinference.com/v1` |
 | LiteLLM (proxy) | `litellm` | `LITELLM_API_KEY` | `http://localhost:4000/v1` |
@@ -79,6 +80,9 @@ api_key = "..."
 [providers.llmtr]
 api_key = "..."
 
+[providers.atlara]
+api_key = "..."
+
 [providers.openai]
 api_key = "sk-..."
 base_url = "https://your-openai-proxy.example.com"
@@ -91,6 +95,8 @@ region = "us-east-1"
 ```
 
 For providers other than Bedrock, base URLs can also be overridden with `AXE_<PROVIDER>_BASE_URL` environment variables (takes precedence over `config.toml`).
+
+[Atlara](https://atlara.ai) is a local-first, OpenAI-compatible AI API: the Atlara desktop app runs open models on your own computer, and the same API serves them in the cloud, through the OpenAI-compatible Chat Completions API. For example, set an agent model to `atlara/DeepSeek-V4.1-Flash`; model ids are case-sensitive and listed by `GET https://api.atlara.ai/v1/models` (needs the key).
 
 Atlas Cloud uses the OpenAI-compatible Chat Completions API. For example, set an agent model to `atlascloud/qwen/qwen3.8-max`.
 

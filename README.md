@@ -369,11 +369,11 @@ All fields except `name` and `model` are optional.
 
 ### Parameters
 
-`reasoning_effort` is an optional string. Axe passes it through unchanged without value validation. Empty or omitted values mean the key is not sent. Only OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send it as top-level `reasoning_effort`. Anthropic, MiniMax, Ollama, OpenCode, Gemini, Bedrock, and OpenRouter ignore it. Supported values depend on the model, for example `low`, `none`, `high`, or `max`.
+`reasoning_effort` is an optional string. Axe passes it through unchanged without value validation. Empty or omitted values mean the key is not sent. Only OpenAI, Atlara, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send it as top-level `reasoning_effort`. Anthropic, MiniMax, Ollama, OpenCode, Gemini, Bedrock, and OpenRouter ignore it. Supported values depend on the model, for example `low`, `none`, `high`, or `max`.
 
 `empty_reply_retries` makes a run retry a final reply that has no content and no tool calls, up to that many times. Reasoning models produce such replies when they spend their whole output on reasoning. A retry drops the empty reply and adds a short user message asking for the answer. When the reply ended at its output-token limit (`length`, `max_tokens` or `MAX_TOKENS`), the retry also raises the output cap to `empty_reply_max_tokens`, or, when that is 0, to double `max_tokens`, or 16384 when `max_tokens` is unset. Each retry counts as a turn toward `max_turns` and its tokens toward the budget. When the retries are spent and the reply is still empty, the run fails with a runtime error instead of returning an empty answer. The default, 0, keeps the earlier behaviour: an empty reply ends the run successfully. `Options.EmptyReplyRetries` and `Options.EmptyReplyMaxTokens` override both keys for embedders. `--json` output reports `empty_reply_retries` when a retry happened.
 
-OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send `temperature` when TOML explicitly sets it, including `"temperature": 0`. When TOML omits `temperature`, these providers omit the key. Other providers still omit zero temperatures.
+OpenAI, Atlara, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send `temperature` when TOML explicitly sets it, including `"temperature": 0`. When TOML omits `temperature`, these providers omit the key. Other providers still omit zero temperatures.
 
 `params.cache_enabled` defaults to `true` when omitted; set it to `true` or `false` explicitly to choose whether Axe uses applicable cache hints. Each run uses its own agent definition, so a sub-agent does not inherit its parent's choice. OpenAI Chat caching is provider-managed and automatic; setting this to `false` does not disable it.
 
@@ -443,7 +443,7 @@ With `--verbose`, each turn logs cumulative usage to stderr. With `--json`, the 
 
 ### Response Format
 
-Constrain LLM output to a specific format via the `[params]` section. Forwarded by OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
+Constrain LLM output to a specific format via the `[params]` section. Forwarded by OpenAI, Atlara, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
 
 ```toml
 # String shorthand
@@ -604,6 +604,7 @@ The first directory containing a matching `<name>.toml` wins.
 | Provider | API Key Env Var | Default Base URL |
 |---|---|---|
 | Anthropic | `ANTHROPIC_API_KEY` | `https://api.anthropic.com` |
+| Atlara | `ATLARA_API_KEY` | `https://api.atlara.ai/v1` |
 | Atlas Cloud | `ATLASCLOUD_API_KEY` | `https://api.atlascloud.ai/v1` |
 | Cheaper Inference | `CHEAPER_INFERENCE_API_KEY` | `https://api.cheaperinference.com/v1` |
 | Eden AI | `EDENAI_API_KEY` | `https://api.edenai.run/v3` |
@@ -626,6 +627,8 @@ Main and Nested Runs use the same AWS setup; neither uses an ordinary API key or
 - Model IDs: Use full Bedrock model IDs (e.g., `bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0`).
 
 For providers other than Bedrock, base URLs can be overridden with `AXE_<PROVIDER>_BASE_URL` environment variables or in `config.toml`.
+
+[Atlara](https://atlara.ai) is a local-first, OpenAI-compatible AI API: the Atlara desktop app runs open models on your own computer, and the same API serves them in the cloud. Use model names such as `atlara/DeepSeek-V4.1-Flash` in agent TOML; model ids are case-sensitive and listed by `GET https://api.atlara.ai/v1/models` (needs the key).
 
 For Atlas Cloud, use model names such as `atlascloud/qwen/qwen3.8-max` in agent TOML.
 

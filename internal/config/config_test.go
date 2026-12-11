@@ -255,6 +255,7 @@ func TestAPIKeyEnvVar_KnownProvider(t *testing.T) {
 		{name: "Standard Compute", input: "standardcompute", want: "STANDARDCOMPUTE_API_KEY"},
 		{name: "Morse", input: "morse", want: "MORSE_API_KEY"},
 		{name: "LLMTR", input: "llmtr", want: "LLMTR_API_KEY"},
+		{name: "Atlara", input: "atlara", want: "ATLARA_API_KEY"},
 	}
 
 	for _, tt := range tests {
