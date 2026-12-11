@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Report mid-stream Ollama errors instead of treating partial output as a successful response.
+
 ## [1.14.0] - 2026-12-09
 
 ### Added

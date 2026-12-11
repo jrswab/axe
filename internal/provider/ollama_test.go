@@ -1296,6 +1296,43 @@ func TestOllama_SendStream_ErrorResponse(t *testing.T) {
 	}
 }
 
+func TestOllama_SendStream_MidstreamError(t *testing.T) {
+	const message = "an error occurred while streaming"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = fmt.Fprintln(w, `{"message":{"content":"Partial answer"},"done":false}`)
+		_, _ = fmt.Fprintf(w, "{\"error\":%q}\n", message)
+	}))
+	defer server.Close()
+
+	o, err := NewOllama(WithOllamaBaseURL(server.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := o.SendStream(t.Context(), &Request{
+		Model:    "llama3",
+		Messages: []Message{{Role: "user", Content: "Hi"}},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error from SendStream: %v", err)
+	}
+	defer func() { _ = stream.Close() }()
+
+	event, err := stream.Next()
+	if err != nil || event.Type != StreamEventText || event.Text != "Partial answer" {
+		t.Fatalf("expected the text delta before the error, got %+v, %v", event, err)
+	}
+
+	_, err = stream.Next()
+	var providerErr *ProviderError
+	if !errors.As(err, &providerErr) {
+		t.Fatalf("expected ProviderError, got %T: %v", err, err)
+	}
+	if providerErr.Category != ErrCategoryServer || providerErr.Message != message {
+		t.Errorf("expected a server error with %q, got %+v", message, providerErr)
+	}
+}
+
 func TestOllama_SendStream_MalformedJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintln(w, `not valid json at all`)
