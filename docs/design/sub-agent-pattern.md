@@ -91,13 +91,14 @@ If the parent LLM returns multiple `call_agent` tool calls in one response, axe 
 ## Failure Handling
 
 If a sub-agent fails (API error, timeout, crash):
-- Return an error message as the tool result
+- Return an error message as the tool result, naming a closed cause — `ceiling` (spent token budget, depth limit or per-level deadline), `config`, `runtime` or `cancelled`
+- A budget spent mid-run keeps the partial text under a `Partial result:` marker instead of replacing it
 - Do NOT crash the parent agent
 - Let the parent LLM decide how to proceed (retry, skip, report)
 
 Example error tool response:
 ```
-Error: sub-agent "test-runner" failed — API timeout after 120s. You may retry or proceed without this result.
+Error [runtime]: sub-agent "test-runner" failed - server: 500 internal server error. You may retry or proceed without this result.
 ```
 
 ## v2 Considerations

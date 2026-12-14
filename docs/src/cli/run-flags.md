@@ -16,6 +16,8 @@
 | `--artifact-dir <path>` | (none) | Override or set the artifact directory |
 | `--keep-artifacts` | false | Preserve auto-generated artifact directories after the run |
 
+`--artifact-dir` and `--keep-artifacts` apply to the top-level Agent Run. A Nested Run resolves artifacts from its own `[artifacts]` block; see [Agent Configuration](../configuration/agent-config.md#artifacts).
+
 ## User Message Precedence
 
 The user message sent to the LLM is resolved in this order:
@@ -39,7 +41,7 @@ The `--stream` flag enables real-time token streaming from the LLM provider. Tex
 axe run my-agent --stream
 ```
 
-The flag overrides the TOML `stream` field. If the provider does not support streaming, the flag is silently ignored and the request falls back to non-streaming.
+The flag overrides the TOML `stream` field for the top-level Agent Run. A sub-agent uses its own TOML `stream` field. If the provider does not support streaming, the flag is silently ignored and the request falls back to non-streaming.
 
 ### Streaming with `--json`
 

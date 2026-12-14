@@ -105,7 +105,7 @@ func (r *Registry) Dispatch(ctx context.Context, call provider.ToolCall, ec Exec
 }
 
 // RegisterAll registers all implemented tool entries into the given registry.
-// Both cmd/run.go and ExecuteCallAgent call this after NewRegistry().
+// The runner calls this after NewRegistry() for every Agent Run.
 // Future milestones add lines here — no call-site changes needed.
 // Safe to call multiple times (Register silently replaces duplicates).
 func RegisterAll(r *Registry) {

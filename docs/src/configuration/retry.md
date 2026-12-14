@@ -11,6 +11,8 @@ Agents can retry on transient LLM provider errors — rate limits (429), server 
 
 Only transient errors are retried. Authentication errors (401/403) and bad requests (400) are never retried.
 
+Each Agent Run resolves its own `[retry]` block from its agent definition. A sub-agent retries according to its own settings; it does not inherit its parent's, and a sub-agent with `stream = true` does not retry stream failures.
+
 When `--verbose` is enabled, each retry attempt is logged to stderr. The `--json` envelope includes a `retry_attempts` field for observability.
 
 ```toml

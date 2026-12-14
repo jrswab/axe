@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Honour a sub-agent's own `[retry]`, `params.response_format` and `stream` settings. A Nested Run now retries transient provider errors, sends its configured response format, and streams internally exactly as a top-level Agent Run with the same TOML does. Streamed text stays inside the Nested Run and the Nested Outcome remains the final text.
+- A Nested Run now resolves its own artifact lifecycle. An explicitly configured `artifacts.dir` persists and its files appear in the parent `Result` attributed to the sub-agent; an auto-created nested artifact directory is removed before the Nested Outcome returns. Artifact routing works at any nesting depth, and a sub-agent no longer writes into its parent's artifact directory.
+- The `call_agent` tool result now names a closed cause: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline, `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context. A token-ceiling stop is no longer reported as success; a mid-run budget stop keeps the partial text under a `Partial result:` marker. Top-level Agent Runs and `--json` field names, types and meanings are unchanged.
+
 ## [1.14.0] - 2026-12-09
 
 ### Added

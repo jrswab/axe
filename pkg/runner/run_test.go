@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -977,20 +976,19 @@ enabled = true
 }
 
 func TestRun_SubAgent(t *testing.T) {
-	// Parent calls child; child returns text; parent returns final text.
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+	// Parent calls child; child returns text; parent returns final text. Both
+	// runs resolve the injected provider, so no HTTP server is involved.
+	prov := &seamProvider{replies: []seamReply{
 		// Request 1: parent sees call_agent tool, returns tool_use
-		testutil.AnthropicToolUseResponse("Delegating to child", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{
-				"agent": "child-agent",
-				"task":  "say hello",
-			}},
+		toolReply("Delegating to child", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
 		// Request 2: child has no tools, returns text
-		testutil.AnthropicResponse("hello from child"),
+		textReply("hello from child"),
 		// Request 3: parent receives tool result, returns final text
-		testutil.AnthropicResponse("Child said hello from child"),
-	})
+		textReply("Child said hello from child"),
+	}}
 
 	tmpDir := setupTestEnv(t,
 		`[providers.anthropic]
@@ -1012,19 +1010,18 @@ model = "anthropic/claude-sonnet-4-20250514"
 		t.Fatalf("failed to write child agent: %v", err)
 	}
 
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
 	stdout, stderr := newMockStdoutStderr()
 
 	opts := Options{
 		AgentName: "parent-agent",
+		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
 	}
 
-	result, err := Run(context.Background(), opts)
+	result, err := run(context.Background(), opts, nestedSeam(t, prov))
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("run() error = %v", err)
 	}
 
 	if result.Content != "Child said hello from child" {
@@ -1033,25 +1030,22 @@ model = "anthropic/claude-sonnet-4-20250514"
 	if result.ToolCalls != 1 {
 		t.Errorf("ToolCalls = %d, want 1", result.ToolCalls)
 	}
-	if mock.RequestCount() != 3 {
-		t.Errorf("RequestCount = %d, want 3", mock.RequestCount())
+	if got := len(prov.Requests()); got != 3 {
+		t.Errorf("provider requests = %d, want 3", got)
 	}
 }
 
 func TestRun_IndependentCacheChoices(t *testing.T) {
-	// R1/T1: choices belong to each Run, not to its parent. Literal wire intent
-	// follows https://platform.claude.com/docs/en/build-with-claude/prompt-caching
-	// (retrieved 2026-11-18): an ephemeral system breakpoint covers static tools,
-	// never dynamic messages. Local fixtures establish neither hits nor savings.
+	// Each Run resolves its own cache choice; the Nested Outcome stays opaque.
+	// Both runs resolve the injected provider, so no HTTP server is involved.
 	choices := []struct {
 		name       string
 		params     string
-		wantMain   string
-		wantNested string
+		wantCached bool
 	}{
-		{"omitted", "", `[{"type":"text","text":"Main static instructions.","cache_control":{"type":"ephemeral"}}]`, `[{"type":"text","text":"Nested static instructions.","cache_control":{"type":"ephemeral"}}]`},
-		{"true", "[params]\ncache_enabled = true\n", `[{"type":"text","text":"Main static instructions.","cache_control":{"type":"ephemeral"}}]`, `[{"type":"text","text":"Nested static instructions.","cache_control":{"type":"ephemeral"}}]`},
-		{"false", "[params]\ncache_enabled = false\n", `"Main static instructions."`, `"Nested static instructions."`},
+		{"omitted", "", true},
+		{"true", "[params]\ncache_enabled = true\n", true},
+		{"false", "[params]\ncache_enabled = false\n", false},
 	}
 	for _, main := range choices {
 		for _, nested := range choices {
@@ -1083,82 +1077,67 @@ workdir = %q
 tools = ["list_directory"]
 max_turns = 2
 %s`, workdir, nested.params))
-				server := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-					testutil.AnthropicToolUseResponse("Delegating.", []testutil.MockToolCall{
-						{ID: "delegate-1", Name: "call_agent", Input: map[string]string{
+				prov := &seamProvider{replies: []seamReply{
+					{resp: &provider.Response{Content: "Delegating.", StopReason: "tool_use", InputTokens: 10, OutputTokens: 5,
+						ToolCalls: []provider.ToolCall{{ID: "delegate-1", Name: "call_agent", Arguments: map[string]string{
 							"agent": "cache-nested", "task": "Inspect the isolated directory and summarize without modifying files.",
 							"context": "Nested dynamic context: inspect only the supplied fixture, not the Main conversation.",
-						}},
-					}),
-					testutil.AnthropicToolUseResponse("Nested private inspection.", []testutil.MockToolCall{
-						{ID: "nested-list-1", Name: "list_directory", Input: map[string]string{"path": "."}},
-					}),
-					testutil.AnthropicResponseWithCacheTokens("Nested summary.", 700, 800, 900, 1000),
-					testutil.AnthropicResponse("Main finished."),
-				})
+						}}}}},
+					{resp: &provider.Response{Content: "Nested private inspection.", StopReason: "tool_use", InputTokens: 7, OutputTokens: 8, CacheReadTokens: 90, CacheWriteTokens: 100,
+						ToolCalls: []provider.ToolCall{{ID: "nested-list-1", Name: "list_directory", Arguments: map[string]string{"path": "."}}}}},
+					{resp: &provider.Response{Content: "Nested summary.", StopReason: "end_turn", InputTokens: 11, OutputTokens: 12, CacheReadTokens: 130, CacheWriteTokens: 140}},
+					{resp: &provider.Response{Content: "Main finished.", StopReason: "end_turn", InputTokens: 20, OutputTokens: 25}},
+				}}
 				t.Setenv("ANTHROPIC_API_KEY", "local-test-key")
-				t.Setenv("AXE_ANTHROPIC_BASE_URL", server.URL())
 				stdout, stderr := newMockStdoutStderr()
 
 				// Act through the public Main entry; call_agent enters Nested normally.
-				result, err := Run(context.Background(), Options{
+				result, err := run(context.Background(), Options{
 					AgentName: "cache-main", Workdir: workdir,
 					Prompt: "Main task: delegate the inspection.\nMain dynamic context: return only the final summary.",
 					Stdin:  strings.NewReader(""), Stdout: stdout, Stderr: stderr, JSON: true,
-				})
+				}, nestedSeam(t, prov))
 				if err != nil {
-					t.Fatalf("Run() error = %v; stderr = %s", err, stderr)
+					t.Fatalf("run() error = %v; stderr = %s", err, stderr)
 				}
 
-				// Assert both turns of each Run, including full dynamic conversation.
-				if got := server.RequestCount(); got != 4 {
+				requests := prov.Requests()
+				if got := len(requests); got != 4 {
 					t.Fatalf("request count = %d, want Main/Nested/Nested/Main (4)", got)
 				}
-				decode := func(raw string) interface{} {
-					t.Helper()
-					var value interface{}
-					if err := json.Unmarshal([]byte(raw), &value); err != nil {
-						t.Fatalf("invalid wire JSON %q: %v", raw, err)
+				// Each request carries its own Run's cache choice, static prompt and tools.
+				for i, req := range requests {
+					wantCached, wantSystem, wantTool := main.wantCached, "Main static instructions.", "call_agent"
+					if i == 1 || i == 2 {
+						wantCached, wantSystem, wantTool = nested.wantCached, "Nested static instructions.", "list_directory"
 					}
-					return value
-				}
-				const mainUser = `{"role":"user","content":"Main task: delegate the inspection.\nMain dynamic context: return only the final summary."}`
-				const nestedUser = `{"role":"user","content":"Task: Inspect the isolated directory and summarize without modifying files.\n\nContext:\nNested dynamic context: inspect only the supplied fixture, not the Main conversation."}`
-				wantMessages := []string{
-					`[` + mainUser + `]`,
-					`[` + nestedUser + `]`,
-					`[` + nestedUser + `,{"role":"assistant","content":[{"type":"text","text":"Nested private inspection."},{"type":"tool_use","id":"nested-list-1","name":"list_directory","input":{"path":"."}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"nested-list-1","content":"nested-private.txt","is_error":false}]}]`,
-					`[` + mainUser + `,{"role":"assistant","content":[{"type":"text","text":"Delegating."},{"type":"tool_use","id":"delegate-1","name":"call_agent","input":{"agent":"cache-nested","task":"Inspect the isolated directory and summarize without modifying files.","context":"Nested dynamic context: inspect only the supplied fixture, not the Main conversation."}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"delegate-1","content":"Nested summary.","is_error":false}]}]`,
-				}
-				for i, request := range server.Requests {
-					who, turn, wantSystem, wantTool := "Main", 1, main.wantMain, `"call_agent"`
-					switch i {
-					case 1, 2:
-						who, turn, wantSystem, wantTool = "Nested", i, nested.wantNested, `"list_directory"`
-					case 3:
-						turn = 2
+					if req.CacheConfig != wantCached {
+						t.Errorf("request %d: CacheConfig = %t, want %t", i+1, req.CacheConfig, wantCached)
 					}
-					var body map[string]json.RawMessage
-					if err := json.Unmarshal([]byte(request.Body), &body); err != nil {
-						t.Fatalf("%s turn %d: decode request: %v", who, turn, err)
+					if req.System != wantSystem {
+						t.Errorf("request %d: System = %q, want %q", i+1, req.System, wantSystem)
 					}
-					if !reflect.DeepEqual(decode(string(body["system"])), decode(wantSystem)) {
-						t.Errorf("%s turn %d: own cache choice: system = %s, want %s", who, turn, body["system"], wantSystem)
-					}
-					if !reflect.DeepEqual(decode(string(body["messages"])), decode(wantMessages[i])) {
-						t.Errorf("%s turn %d: conversation / opaque Outcome = %s, want %s", who, turn, body["messages"], wantMessages[i])
-					}
-					var tools []map[string]json.RawMessage
-					if err := json.Unmarshal(body["tools"], &tools); err != nil {
-						t.Fatalf("%s turn %d: decode tools: %v", who, turn, err)
-					}
-					if len(tools) != 1 || string(tools[0]["name"]) != wantTool {
-						t.Errorf("%s turn %d: tools = %s, want only %s", who, turn, body["tools"], wantTool)
-					}
-					if strings.Contains(string(body["messages"]), `"cache_control"`) || strings.Contains(string(body["tools"]), `"cache_control"`) {
-						t.Errorf("%s turn %d: cache hint outside system: %s", who, turn, request.Body)
+					if len(req.Tools) != 1 || req.Tools[0].Name != wantTool {
+						t.Errorf("request %d: Tools = %+v, want only %s", i+1, req.Tools, wantTool)
 					}
 				}
+				// The Nested conversation stays internal: Main only sees the final text.
+				mainUser := "Main task: delegate the inspection.\nMain dynamic context: return only the final summary."
+				nestedUser := "Task: Inspect the isolated directory and summarize without modifying files.\n\nContext:\nNested dynamic context: inspect only the supplied fixture, not the Main conversation."
+				if got := requests[0].Messages; len(got) != 1 || got[0].Content != mainUser {
+					t.Errorf("Main initial messages = %+v, want the Main task", got)
+				}
+				if got := requests[1].Messages; len(got) != 1 || got[0].Content != nestedUser {
+					t.Errorf("Nested initial messages = %+v, want the Nested task/context", got)
+				}
+				if got := requests[2].Messages; len(got) != 3 || got[2].Role != "tool" || len(got[2].ToolResults) != 1 || got[2].ToolResults[0].Content != "nested-private.txt" {
+					t.Errorf("Nested second turn = %+v, want the list_directory result", got)
+				}
+				parentTurn := requests[3].Messages
+				if len(parentTurn) != 3 || parentTurn[2].Role != "tool" || len(parentTurn[2].ToolResults) != 1 || parentTurn[2].ToolResults[0].Content != "Nested summary." {
+					t.Errorf("Main second turn = %+v, want only the Nested final text", parentTurn)
+				}
+
 				// Only the Nested final text crosses into Main, not its tool, file,
 				// private assistant turn, counters or artifacts.
 				if result.Content != "Main finished." || result.ToolCalls != 1 || len(result.ToolCallDetails) != 1 || len(result.Artifacts) != 0 {
@@ -1166,7 +1145,7 @@ max_turns = 2
 				} else if detail := result.ToolCallDetails[0]; detail.Name != "call_agent" || detail.Output != "Nested summary." || detail.IsError {
 					t.Errorf("Nested Outcome = %+v, want successful final text only", detail)
 				}
-				if result.InputTokens != 20 || result.OutputTokens != 25 || result.CacheReadTokens != 0 || result.CacheWriteTokens != 0 {
+				if result.InputTokens != 30 || result.OutputTokens != 30 || result.CacheReadTokens != 0 || result.CacheWriteTokens != 0 {
 					t.Errorf("Main own-run counters include Nested internals: %+v", result)
 				}
 				for _, private := range []string{"Nested private inspection.", "nested-list-1", "nested-private.txt", "list_directory", "Nested static instructions."} {
@@ -2928,13 +2907,14 @@ func TestToolObserverDispatchError(t *testing.T) {
 }
 
 func TestToolObserverSubAgentNoHook(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Delegating to child", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{"agent": "child-agent", "task": "say hello"}},
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Delegating to child", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
-		testutil.AnthropicResponse("hello from child"),
-		testutil.AnthropicResponse("Child said hello from child"),
-	})
+		textReply("hello from child"),
+		textReply("Child said hello from child"),
+	}}
 	tmpDir := setupTestEnv(t,
 		"[providers.anthropic]\napi_key = \"fake-key\"\n",
 		"parent-agent",
@@ -2944,10 +2924,9 @@ func TestToolObserverSubAgentNoHook(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte("name = \"child-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n"), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	var events []ToolEvent
 	stdout, stderr := newMockStdoutStderr()
-	result, err := Run(context.Background(), Options{
+	result, err := run(context.Background(), Options{
 		AgentName: "parent-agent",
 		Workdir:   t.TempDir(),
 		Stdin:     strings.NewReader(""),
@@ -2956,15 +2935,15 @@ func TestToolObserverSubAgentNoHook(t *testing.T) {
 		ToolObserver: func(_ context.Context, ev ToolEvent) {
 			events = append(events, ev)
 		},
-	})
+	}, nestedSeam(t, prov))
 	if err != nil || result == nil {
-		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
+		t.Fatalf("run() result = %v, error = %v, want non-nil Result and nil error", result, err)
 	}
 	if result.Content != "Child said hello from child" || result.ToolCalls != 1 {
 		t.Errorf("Result Content = %q, ToolCalls = %d, want child result and 1", result.Content, result.ToolCalls)
 	}
-	if got := mock.RequestCount(); got != 3 {
-		t.Errorf("RequestCount = %d, want parent, child, parent requests", got)
+	if got := len(prov.Requests()); got != 3 {
+		t.Errorf("provider requests = %d, want parent, child, parent requests", got)
 	}
 	if len(events) != 1 {
 		t.Fatalf("observer events = %d, want 1 for call_agent", len(events))
