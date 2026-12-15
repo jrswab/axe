@@ -51,4 +51,4 @@ Tool call outputs are truncated to **1024 bytes**. Truncated outputs end with `.
 
 ## Parallel Execution
 
-When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`.
+When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`. A nested run (a sub-agent started through `call_agent`) is the exception: its tool calls default to serial dispatch unless `[sub_agents_config] parallel = true` is explicitly set.

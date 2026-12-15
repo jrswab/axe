@@ -186,11 +186,43 @@ func nestedCompleted(nReq nestedRun, agentName string, start time.Time, content 
 	}
 }
 
+// runCtxError records the run context's own error alongside the error the
+// execution core produced. nestedCause reads ctxErr to tell a spent run
+// context (ceiling or cancelled) from a provider transport timeout reported
+// on a live context (runtime). Error reports only the inner error, keeping
+// the projected message free of a duplicated context error.
+type runCtxError struct {
+	ctxErr error
+	err    error
+}
+
+func (e *runCtxError) Error() string { return e.err.Error() }
+
+func (e *runCtxError) Unwrap() error { return e.err }
+
 // nestedCause classifies the error a Nested Run's execution core returned
 // onto the closed cause set: cancelled for a cancelled run context, ceiling
 // for the per-level deadline or a spent shared budget, config for a
-// configuration failure, and runtime for everything else.
+// configuration failure, and runtime for everything else. A *runCtxError is
+// authoritative for the run-context cause; a *provider.ProviderError without
+// one means the run context was still live when the provider failed (for
+// example a transport timeout matching context.DeadlineExceeded), which is a
+// runtime failure.
 func nestedCause(err error) string {
+	var rce *runCtxError
+	if errors.As(err, &rce) {
+		switch rce.ctxErr {
+		case context.Canceled:
+			return "cancelled"
+		case context.DeadlineExceeded:
+			return "ceiling"
+		}
+	}
+	if rce == nil {
+		if _, ok := ProviderCategory(err); ok {
+			return "runtime"
+		}
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return "cancelled"

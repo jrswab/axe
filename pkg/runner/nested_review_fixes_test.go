@@ -2,12 +2,14 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
@@ -213,6 +215,79 @@ type writeFunc func(p []byte) (int, error)
 
 func (f writeFunc) Write(p []byte) (int, error) { return f(p) }
 
+// TestRun_ProviderTimeoutPreservesProviderErrorCategory pins that a top-level
+// Agent Run whose deadline expires while the provider reports a
+// timeout-category ProviderError with a nil Err still exposes the
+// *provider.ProviderError through the mapped error: the run-context error is
+// carried on a runCtxError wrapper, and both AsProviderError (preserving CLI
+// exit code 3 via cmd/run.go's ProviderCategory) and errors.As on the
+// runCtxError must succeed.
+func TestRun_ProviderTimeoutPreservesProviderErrorCategory(t *testing.T) {
+	nestedAgentEnv(t, "timeout-parent", "name = \"timeout-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	prov := &seamProvider{}
+	prov.send = func(ctx context.Context, _ *provider.Request) (*provider.Response, error) {
+		<-ctx.Done()
+		return nil, &provider.ProviderError{Category: provider.ErrCategoryTimeout, Message: "context deadline exceeded"}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	stdout, stderr := newMockStdoutStderr()
+	_, err := run(ctx, Options{
+		AgentName: "timeout-parent",
+		Prompt:    "say something",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	if err == nil {
+		t.Fatal("run() error = nil; want the provider timeout failure")
+	}
+
+	var pe *provider.ProviderError
+	if !AsProviderError(err, &pe) {
+		t.Fatalf("AsProviderError(%v) found no *provider.ProviderError", err)
+	}
+	if pe.Category != provider.ErrCategoryTimeout {
+		t.Errorf("provider error category = %q, want %q", pe.Category, provider.ErrCategoryTimeout)
+	}
+	var rce *runCtxError
+	if !errors.As(err, &rce) {
+		t.Fatalf("errors.As(%v) found no *runCtxError", err)
+	}
+	if rce.ctxErr != context.DeadlineExceeded {
+		t.Errorf("runCtxError.ctxErr = %v, want context.DeadlineExceeded", rce.ctxErr)
+	}
+	if cat, ok := ProviderCategory(err); !ok || cat != provider.ErrCategoryTimeout {
+		t.Errorf("ProviderCategory(%v) = (%q, %v), want (%q, true)", err, cat, ok, provider.ErrCategoryTimeout)
+	}
+}
+
+// TestNested_TransportDeadlineWhileRunCtxLiveIsRuntime pins that a nested run
+// whose provider returns a timeout-category ProviderError carrying
+// context.DeadlineExceeded as its transport error, while the run's own context
+// is still live, projects the runtime cause: only a spent run context
+// (a *runCtxError) makes a deadline a ceiling, never a transport timeout on a
+// live context.
+func TestNested_TransportDeadlineWhileRunCtxLiveIsRuntime(t *testing.T) {
+	nestedAgentEnv(t, "helper", causeHelperTOML)
+	prov := &seamProvider{replies: []seamReply{errReply(&provider.ProviderError{
+		Category: provider.ErrCategoryTimeout,
+		Message:  "transport timeout",
+		Err:      context.DeadlineExceeded,
+	})}}
+	got := callNested(t, prov, "helper", "do something", "", ceiling{maxDepth: 3})
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	if !strings.HasPrefix(got.Content, "Error [runtime]:") {
+		t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [runtime]:")
+	}
+	if strings.HasPrefix(got.Content, "Error [ceiling]:") {
+		t.Errorf("Content = %q, want the runtime cause, not ceiling", got.Content)
+	}
+}
+
 // TestTopLevel_StdoutProjectionSeesAutoArtifactsBeforeTeardown pins that a
 // top-level run with an auto-created artifact directory projects its final
 // text while AXE_ARTIFACT_DIR is still set and the written artifact still
@@ -266,4 +341,83 @@ func TestTopLevel_StdoutProjectionSeesAutoArtifactsBeforeTeardown(t *testing.T) 
 	if _, statErr := os.Stat(artifactDirAtProjection); !os.IsNotExist(statErr) {
 		t.Errorf("auto-created artifact dir %s survived run() (statErr = %v); want removed", artifactDirAtProjection, statErr)
 	}
+}
+
+// TestNested_ToolFreeEmptyReplyRespectsBudgetAndMaxTurns pins two bounds on
+// the tool-free empty-reply retry loop: a parallel sibling spending the
+// shared budget between attempts skips the retry send (the ceiling is
+// reported), and max-turns bounds the retries exactly as in the tool loop —
+// a tool-free child with max_turns = 1 and empty_reply_retries = 1 makes
+// only one request, because the retry counts as a turn.
+func TestNested_ToolFreeEmptyReplyRespectsBudgetAndMaxTurns(t *testing.T) {
+	t.Run("SiblingSpendsBudgetBetweenAttemptsSkipsRetry", func(t *testing.T) {
+		nestedAgentEnv(t, "budget-quiet", `name = "budget-quiet"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[params]
+empty_reply_retries = 1
+`)
+		prov := &seamProvider{}
+		tracker := budget.New(20)
+		// The first (empty) reply's send is where a parallel sibling spends
+		// the shared budget: by the time the loop classifies the reply, the
+		// ceiling is already spent and the retry send must be skipped.
+		prov.send = func(_ context.Context, _ *provider.Request) (*provider.Response, error) {
+			tracker.Add(20, 0)
+			return &provider.Response{Content: "", StopReason: "end_turn"}, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		got := executeCallAgent(nestedRun{
+			call: provider.ToolCall{
+				ID:        "nested-call",
+				Name:      tool.CallAgentToolName,
+				Arguments: map[string]string{"agent": "budget-quiet", "task": "do something"},
+			},
+			allowedAgents: []string{"budget-quiet"},
+			globalConfig:  &config.GlobalConfig{},
+			stderr:        io.Discard,
+			newProvider:   nestedSeam(t, prov),
+			ceiling:       ceiling{ctx: ctx, budget: tracker, maxDepth: 3},
+		})
+		if len(prov.Requests()) != 1 {
+			t.Fatalf("provider requests = %d, want 1 (the retry send must be skipped)", len(prov.Requests()))
+		}
+		if !got.IsError {
+			t.Fatalf("expected IsError=true, got %+v", got)
+		}
+		if !strings.Contains(got.Content, "Error [ceiling]:") {
+			t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+		}
+		if !strings.Contains(got.Content, "budget exceeded: used 20 of 20 tokens") {
+			t.Errorf("Content = %q, want the budget-exceeded ceiling message", got.Content)
+		}
+	})
+
+	t.Run("MaxTurnsOneMakesOnlyOneRequest", func(t *testing.T) {
+		nestedAgentEnv(t, "one-turn-quiet", `name = "one-turn-quiet"
+model = "anthropic/claude-sonnet-4-20250514"
+max_turns = 1
+
+[params]
+empty_reply_retries = 1
+`)
+		prov := &seamProvider{replies: []seamReply{
+			{resp: &provider.Response{Content: "", StopReason: "end_turn"}},
+			{resp: &provider.Response{Content: "never sent", StopReason: "end_turn"}},
+		}}
+		got := callNested(t, prov, "one-turn-quiet", "do something", "", ceiling{maxDepth: 3})
+		if len(prov.Requests()) != 1 {
+			t.Fatalf("provider requests = %d, want 1 (max_turns = 1 must not allow a 2nd request)", len(prov.Requests()))
+		}
+		if !got.IsError {
+			t.Fatalf("expected IsError=true, got %+v", got)
+		}
+		if !strings.Contains(got.Content, "Error [runtime]:") {
+			t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [runtime]:")
+		}
+		if !strings.Contains(got.Content, "model gave no answer: its reply was empty (after 1 empty-reply retries)") {
+			t.Errorf("Content = %q, want the empty-reply error after the turn-bounded retry", got.Content)
+		}
+	})
 }

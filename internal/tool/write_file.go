@@ -33,7 +33,18 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 
 	evalBase, err := filepath.EvalSymlinks(cleanBase)
 	if err != nil {
-		return "", err
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		// The configured workdir does not exist yet: create it (with any
+		// missing parents) so the containment checks below can resolve it.
+		// The relative target already passed the escape check above.
+		if mkErr := os.MkdirAll(cleanBase, 0o755); mkErr != nil {
+			return "", mkErr
+		}
+		if evalBase, err = filepath.EvalSymlinks(cleanBase); err != nil {
+			return "", err
+		}
 	}
 
 	parent := filepath.Dir(resolved)

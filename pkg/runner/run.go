@@ -179,6 +179,12 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// once the artifact directory and the task text resolve.
 	var teardown func()
 	var appendMemory func()
+	// mcpRouter is assigned once the MCP servers resolve. The return
+	// dispatcher below owns its lifecycle: a Nested Run, an early error or a
+	// dry run closes it here; a top-level run's finalize closure hands the
+	// close to the caller so a slow close cannot withhold the stdout/JSON
+	// projection.
+	var mcpRouter *mcpclient.Router
 
 	// @anchor:agent-run:finalize Return dispatcher: a top-level, non-dry-run
 	// Result hands its finalization to the caller, which projects stdout while
@@ -195,6 +201,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				if teardown != nil {
 					teardown()
 				}
+				if mcpRouter != nil {
+					_ = mcpRouter.Close()
+				}
 			}
 			return
 		}
@@ -203,6 +212,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 		if teardown != nil {
 			teardown()
+		}
+		if mcpRouter != nil {
+			_ = mcpRouter.Close()
 		}
 	}()
 	// A Nested Run keeps today's quiet verbose profile: its adapter prints the
@@ -726,10 +738,8 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		req.Tools = append(req.Tools, tool.CallAgentTool(cfg.SubAgents))
 	}
 
-	var mcpRouter *mcpclient.Router
 	if len(effectiveMCP) > 0 {
 		mcpRouter = mcpclient.NewRouter()
-		defer func() { _ = mcpRouter.Close() }()
 
 		builtinNames := make(map[string]bool, len(req.Tools))
 		for _, t := range req.Tools {
@@ -900,18 +910,18 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	var allToolCallDetails []ToolCallDetail
 	var emptyRetriesUsed int
 
-	// wrapRunCtxErr preserves the run context's own error on a failed
-	// provider request. Providers like OpenCode report a spent deadline or a
+	// wrapRunCtxErr records the run context's own error on a failed provider
+	// request. Providers like OpenCode report a spent deadline or a
 	// cancellation as a timeout-category ProviderError with a nil Err, which
-	// nestedCause would otherwise classify as runtime. Wrapping the context
-	// error onto the provider error lets the cause unwrap to ceiling
-	// (deadline) or cancelled (cancellation); a provider timeout on a live
-	// context stays runtime.
+	// nestedCause would otherwise classify as runtime. Carrying the context
+	// error on a runCtxError lets nestedCause project ceiling (deadline) or
+	// cancelled (cancellation); a provider error on a live context is returned
+	// unchanged, so a transport timeout there stays runtime.
 	wrapRunCtxErr := func(err error) error {
-		if err == nil || ctx.Err() == nil || errors.Is(err, ctx.Err()) {
+		if err == nil || ctx.Err() == nil {
 			return err
 		}
-		return fmt.Errorf("%w: %w", ctx.Err(), err)
+		return &runCtxError{ctxErr: ctx.Err(), err: err}
 	}
 
 	sendRequest := func() error {
@@ -948,8 +958,12 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			return nil, nil, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
 		}
 		// Single-shot: no tools, no conversation loop. An empty reply is
-		// retried only when params.empty_reply_retries is set.
-		for {
+		// retried only when params.empty_reply_retries is set. Each retry
+		// counts as a turn, so the loop never sends beyond max-turns — the
+		// same bound the tool loop applies — and the ceiling is rechecked
+		// before the retry send, so a parallel sibling spending the shared
+		// budget between attempts cannot trigger another send.
+		for send := 0; send < maxConversationTurns; send++ {
 			if err = sendRequest(); err != nil {
 				if verboseRun {
 					_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
@@ -980,6 +994,11 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			emptyreply.Prepare(req, k, emptyMaxTokens)
 			if verboseRun {
 				_, _ = fmt.Fprintf(stderr, "Empty reply (stop: %s): retry %d of %d, max_tokens=%d\n", resp.StopReason, emptyRetriesUsed, emptyRetries, req.MaxTokens)
+			}
+			// Recheck after nudging and before the retry send: a parallel
+			// sibling may have spent the shared budget between attempts.
+			if tracker.Exceeded() {
+				break
 			}
 		}
 
@@ -1566,15 +1585,18 @@ func parseModel(model string) (providerName, modelName string, err error) {
 func mapProviderError(err error) error {
 	var provErr *provider.ProviderError
 	if AsProviderError(err, &provErr) {
+		// Err keeps the original error (possibly a *runCtxError), not only the
+		// provider error, so both AsProviderError and errors.As on the run
+		// context error keep working through the mapped error.
 		switch provErr.Category {
 		case provider.ErrCategoryAuth:
-			return &RuntimeError{Msg: "provider auth error: check credentials/token (" + provErr.Message + ")", Err: provErr}
+			return &RuntimeError{Msg: "provider auth error: check credentials/token (" + provErr.Message + ")", Err: err}
 		case provider.ErrCategoryRateLimit:
-			return &RuntimeError{Msg: "provider rate limit error: backoff or increase quota (" + provErr.Message + ")", Err: provErr}
+			return &RuntimeError{Msg: "provider rate limit error: backoff or increase quota (" + provErr.Message + ")", Err: err}
 		case provider.ErrCategoryTimeout, provider.ErrCategoryOverloaded, provider.ErrCategoryServer:
-			return &RuntimeError{Msg: "provider " + string(provErr.Category) + " error: retry with backoff (" + provErr.Message + ")", Err: provErr}
+			return &RuntimeError{Msg: "provider " + string(provErr.Category) + " error: retry with backoff (" + provErr.Message + ")", Err: err}
 		case provider.ErrCategoryBadRequest:
-			return &RuntimeError{Msg: "bad request: validate request parameters (" + provErr.Message + ")", Err: provErr}
+			return &RuntimeError{Msg: "bad request: validate request parameters (" + provErr.Message + ")", Err: err}
 		}
 	}
 	return &RuntimeError{Msg: "provider call failed", Err: err}

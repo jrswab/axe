@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/jrswab/axe/internal/provider"
@@ -82,26 +83,12 @@ func ProviderCategory(err error) (provider.ErrorCategory, bool) {
 	return "", false
 }
 
-// AsProviderError unwraps errors to find a *provider.ProviderError.
+// AsProviderError unwraps errors to find a *provider.ProviderError. It uses
+// errors.As so multi-error wrappers (Unwrap() []error) never lose the
+// provider error hidden behind them.
 func AsProviderError(err error, target **provider.ProviderError) bool {
 	if target == nil || err == nil {
 		return false
 	}
-	// Walk the chain
-	for err != nil {
-		if pe, ok := err.(*provider.ProviderError); ok {
-			*target = pe
-			return true
-		}
-		// Try unwrapping
-		type unwrapper interface {
-			Unwrap() error
-		}
-		if u, ok := err.(unwrapper); ok {
-			err = u.Unwrap()
-		} else {
-			break
-		}
-	}
-	return false
+	return errors.As(err, target)
 }

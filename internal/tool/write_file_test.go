@@ -821,3 +821,30 @@ func TestWriteFile_Artifact_SymlinkedDirEscapeRejected(t *testing.T) {
 		t.Errorf("expected 0 tracker entries, got %d", len(tracker.Entries()))
 	}
 }
+
+// TestWriteFile_CreatesMissingWorkdir pins that a write into a configured
+// workdir that does not exist yet creates the workdir (with any missing
+// parents) and writes the file, instead of failing the symlink-resolution
+// step on the missing base.
+func TestWriteFile_CreatesMissingWorkdir(t *testing.T) {
+	tmpdir := t.TempDir()
+	workdir := filepath.Join(tmpdir, "missing", "workdir")
+
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-missing-wd",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "note.txt", "content": "created"},
+	}, ExecContext{Workdir: workdir})
+
+	if result.IsError {
+		t.Fatalf("unexpected error writing into a missing workdir: %s", result.Content)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, "note.txt"))
+	if err != nil {
+		t.Fatalf("failed to read written file: %v", err)
+	}
+	if string(data) != "created" {
+		t.Errorf("file content: got %q, want %q", string(data), "created")
+	}
+}

@@ -174,8 +174,9 @@ func TestNested_OutcomeCauseProjection(t *testing.T) {
 		{
 			// OpenCode-shaped failure: a timeout-category ProviderError with a
 			// nil Err. The per-level deadline is spent, so the run context
-			// carries the error: it must be wrapped onto the provider error so
-			// the cause unwraps to a ceiling instead of a runtime failure.
+			// carries the error: wrapRunCtxErr records it on a *runCtxError so
+			// the cause classifies as a ceiling instead of a runtime failure.
+			// The projected message is the provider error's own text.
 			name:      "ceiling wraps a nil-Err timeout provider error on an expired deadline",
 			cause:     "ceiling",
 			arguments: map[string]string{"agent": "helper", "task": "do something"},
@@ -186,11 +187,13 @@ func TestNested_OutcomeCauseProjection(t *testing.T) {
 				}
 				return ceiling{timeout: 50 * time.Millisecond, maxDepth: 3}
 			},
-			wantContent: `Error [ceiling]: sub-agent "helper" failed - context deadline exceeded: timeout: timeout. You may retry or proceed without this result.`,
+			wantContent: `Error [ceiling]: sub-agent "helper" failed - timeout: timeout. You may retry or proceed without this result.`,
 		},
 		{
 			// The same nil-Err wrapper shape on a cancelled context: the run
-			// context error is wrapped onto it, projecting a cancelled cause.
+			// context error is recorded on a *runCtxError, projecting a
+			// cancelled cause. The projected message is the provider error's
+			// own text.
 			name:      "cancelled wraps a nil-Err timeout provider error on a cancelled context",
 			cause:     "cancelled",
 			arguments: map[string]string{"agent": "helper", "task": "do something"},
@@ -201,7 +204,7 @@ func TestNested_OutcomeCauseProjection(t *testing.T) {
 				}
 				return ceiling{maxDepth: 3}
 			},
-			wantContent: `Error [cancelled]: sub-agent "helper" failed - context canceled: timeout: timeout. You may retry or proceed without this result.`,
+			wantContent: `Error [cancelled]: sub-agent "helper" failed - timeout: timeout. You may retry or proceed without this result.`,
 		},
 		{
 			// A live context keeps the provider timeout a runtime failure:
