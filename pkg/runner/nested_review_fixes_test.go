@@ -533,3 +533,89 @@ func TestTopLevel_RunContextStaysAliveThroughProjection(t *testing.T) {
 		t.Errorf("run context error after run() = %v, want context.Canceled (finalize must cancel it)", runCtx.Err())
 	}
 }
+
+// TestNested_BudgetGuardOnLaterTurnPreservesPartialReply pins that the budget
+// guard stopping a later turn keeps the prior turn's response: turn 1 emits
+// partial text plus a tool call, turn 2's first attempt fails with a retriable
+// server error while a sibling spends the shared budget during the backoff,
+// and the guard refuses the retry. The run must break the tool loop with the
+// turn 1 response intact so the Nested Outcome reports the ceiling with the
+// partial text instead of losing it.
+func TestNested_BudgetGuardOnLaterTurnPreservesPartialReply(t *testing.T) {
+	workdir := t.TempDir()
+	nestedAgentEnv(t, "retry-helper", "name = \"retry-helper\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nmax_turns = 2\ntools = [\"run_command\"]\n\n[retry]\nmax_retries = 2\nbackoff = \"fixed\"\ninitial_delay_ms = 10\nmax_delay_ms = 10\n")
+	tracker := budget.New(20)
+	prov := &seamProvider{}
+	calls := 0
+	prov.send = func(_ context.Context, _ *provider.Request) (*provider.Response, error) {
+		calls++
+		if calls == 1 {
+			return &provider.Response{
+				Content: "Partial result text.",
+				ToolCalls: []provider.ToolCall{
+					{ID: "cmd-1", Name: "run_command", Arguments: map[string]string{"command": "echo done"}},
+				},
+				StopReason: "tool_use",
+			}, nil
+		}
+		// Turn 2's first attempt plays the parallel sibling that spends the
+		// shared budget, then fails retriable.
+		tracker.Add(20, 0)
+		return nil, &provider.ProviderError{Category: provider.ErrCategoryServer, Message: "server error"}
+	}
+	got := executeCallAgent(nestedRun{
+		call: provider.ToolCall{
+			ID:        "nested-call",
+			Name:      tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "retry-helper", "task": "do something"},
+		},
+		allowedAgents: []string{"retry-helper"},
+		globalConfig:  &config.GlobalConfig{},
+		stderr:        io.Discard,
+		newProvider:   nestedSeam(t, prov),
+		ceiling:       ceiling{ctx: context.Background(), budget: tracker, maxDepth: 3},
+	})
+	if len(prov.Requests()) != 2 {
+		t.Fatalf("provider requests = %d, want 2 (turn 1 plus turn 2's first attempt; the refused retry must not reach the provider)", len(prov.Requests()))
+	}
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	if !strings.HasPrefix(got.Content, "Error [ceiling]:") {
+		t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+	}
+	if want := "Partial result:\nPartial result text."; !strings.Contains(got.Content, want) {
+		t.Errorf("Content = %q, want it to contain %q", got.Content, want)
+	}
+}
+
+// TestTopLevel_FinalTurnDeadlineKeepsRuntimeError pins that a deadline
+// expiring during the final allowed turn's tool dispatch at the top level
+// still returns *RuntimeError: only a Nested Run projects the ceiling cause,
+// and the top-level Run keeps IsRuntimeError(err) == true.
+func TestTopLevel_FinalTurnDeadlineKeepsRuntimeError(t *testing.T) {
+	workdir := t.TempDir()
+	nestedAgentEnv(t, "deadline-parent", "name = \"deadline-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nmax_turns = 1\ntools = [\"run_command\"]\n")
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Sleeping past the deadline.", provider.ToolCall{ID: "sleep-1", Name: "run_command", Arguments: map[string]string{"command": "sleep 0.15"}}),
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	stdout, stderr := newMockStdoutStderr()
+	_, err := run(ctx, Options{
+		AgentName: "deadline-parent",
+		Prompt:    "say something",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	if err == nil {
+		t.Fatal("run() error = nil; want the max-turns runtime error")
+	}
+	if !IsRuntimeError(err) {
+		t.Errorf("IsRuntimeError(%v) = false, want true (a top-level final-turn deadline must keep the *RuntimeError)", err)
+	}
+	if !strings.Contains(err.Error(), "maximum conversation turns") {
+		t.Errorf("err = %q, want the max-turns runtime error message", err.Error())
+	}
+}

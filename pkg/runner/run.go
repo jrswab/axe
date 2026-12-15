@@ -953,6 +953,8 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 
 	sendRequest := func() error {
+		// Assign resp only on success: a failed send keeps the prior turn's
+		// response so a budget stop on a later turn can report it.
 		if streamEnabled {
 			if sp, ok := prov.(provider.StreamProvider); ok {
 				stream, streamErr := sp.SendStream(ctx, req)
@@ -963,18 +965,21 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				if !opts.JSON && len(req.Tools) == 0 {
 					textWriter = streamOut
 				}
-				var drainErr error
-				resp, drainErr = drainEventStream(stream, textWriter)
+				drained, drainErr := drainEventStream(stream, textWriter)
 				if drainErr != nil {
 					return wrapRunCtxErr(drainErr)
 				}
+				resp = drained
 				resp.Model = req.Model
 				return nil
 			}
 		}
-		var sendErr error
-		resp, sendErr = prov.Send(ctx, req)
-		return wrapRunCtxErr(sendErr)
+		sent, sendErr := prov.Send(ctx, req)
+		if sendErr != nil {
+			return wrapRunCtxErr(sendErr)
+		}
+		resp = sent
+		return nil
 	}
 
 	if len(req.Tools) == 0 {
@@ -1078,6 +1083,14 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			if err = sendRequest(); err != nil {
 				if verboseRun {
 					_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+				}
+				// The budget guard stopping a later turn keeps the prior turn's
+				// response: break so execute assembles the budget-stopped Result
+				// and returns it with the ceiling error. A stop before any
+				// response reports the error alone.
+				if IsBudgetExceededError(err) && resp != nil {
+					budgetExceeded = true
+					break
 				}
 				if nested != nil {
 					// A Nested Run returns the raw error; the call_agent adapter
@@ -1209,11 +1222,12 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				break
 			}
 			// A ceiling or cancellation landing during the final allowed turn's
-			// tool dispatch has no next iteration to catch it: check the run
-			// context here so the deadline projects the ceiling cause instead of
-			// the max-turns runtime error below. An earlier turn keeps running —
+			// tool dispatch has no next iteration to catch it: for a Nested Run,
+			// check the run context here so the deadline projects the ceiling
+			// cause instead of the max-turns runtime error below. A top-level Run
+			// keeps returning the *RuntimeError. An earlier turn keeps running —
 			// sendRequest reports context errors on a live conversation.
-			if ctx.Err() != nil && turn+1 >= maxConversationTurns {
+			if nested != nil && ctx.Err() != nil && turn+1 >= maxConversationTurns {
 				return nil, nil, &runCtxError{ctxErr: ctx.Err(), err: ctx.Err()}
 			}
 		}
