@@ -66,10 +66,13 @@ func IsRuntimeError(err error) bool {
 	return ok
 }
 
-// IsBudgetExceededError returns true if err is a *BudgetExceededError.
+// IsBudgetExceededError returns true if err is or wraps a *BudgetExceededError.
+// It uses errors.As (matching AsProviderError) so a budget stop carried on a
+// wrapper — for example a *runCtxError recording a spent run context — is
+// still recognized, and the caller keeps the prior turn's partial reply.
 func IsBudgetExceededError(err error) bool {
-	_, ok := err.(*BudgetExceededError)
-	return ok
+	var target *BudgetExceededError
+	return errors.As(err, &target)
 }
 
 // ProviderCategory returns the provider error category if err wraps a

@@ -1217,7 +1217,10 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			// Run's descendant consumed it during dispatch). On the final
 			// allowed turn there is no next iteration to catch it, so the
 			// ceiling takes precedence over the max-turns runtime error.
-			if tracker.Exceeded() {
+			// A top-level Run keeps the max-turns *RuntimeError: on an
+			// earlier turn the top of the next iteration already catches the
+			// spent budget.
+			if nested != nil && tracker.Exceeded() {
 				budgetExceeded = true
 				break
 			}

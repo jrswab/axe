@@ -619,3 +619,118 @@ func TestTopLevel_FinalTurnDeadlineKeepsRuntimeError(t *testing.T) {
 		t.Errorf("err = %q, want the max-turns runtime error message", err.Error())
 	}
 }
+
+// TestIsBudgetExceededError_UnwrapsRunCtxError pins that IsBudgetExceededError
+// recognizes a *BudgetExceededError carried on a *runCtxError wrapper: the
+// budget guard stops a send with a *BudgetExceededError while the run context
+// is spent, and wrapRunCtxErr records the spent context on the wrapper, so a
+// bare type assertion would lose the budget stop at the tool loop's
+// partial-reply guard. The nested subtest pins the user-visible consequence:
+// a Nested Run whose budget is spent and whose run context expires together
+// still breaks the loop with the prior turn's response intact, so the Nested
+// Outcome reports the ceiling with the partial text instead of losing it.
+func TestIsBudgetExceededError_UnwrapsRunCtxError(t *testing.T) {
+	wrapped := &runCtxError{ctxErr: context.DeadlineExceeded, err: &BudgetExceededError{Used: 10, Max: 10}}
+	if !IsBudgetExceededError(wrapped) {
+		t.Errorf("IsBudgetExceededError(%v) = false, want true (the *runCtxError wrapper must not hide the budget stop)", wrapped)
+	}
+	direct := &BudgetExceededError{Used: 10, Max: 10}
+	if !IsBudgetExceededError(direct) {
+		t.Errorf("IsBudgetExceededError(%v) = false, want true", direct)
+	}
+	if IsBudgetExceededError(&RuntimeError{Msg: "runtime"}) {
+		t.Error("IsBudgetExceededError(*RuntimeError) = true, want false")
+	}
+	if IsBudgetExceededError(nil) {
+		t.Error("IsBudgetExceededError(nil) = true, want false")
+	}
+
+	t.Run("NestedBudgetSpentAndCtxExpiredPreservesPartialText", func(t *testing.T) {
+		workdir := t.TempDir()
+		nestedAgentEnv(t, "budget-stop-helper", "name = \"budget-stop-helper\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nmax_turns = 2\ntools = [\"run_command\"]\n")
+		tracker := budget.New(20)
+		prov := &seamProvider{}
+		calls := 0
+		prov.send = func(_ context.Context, _ *provider.Request) (*provider.Response, error) {
+			calls++
+			if calls == 1 {
+				return &provider.Response{
+					Content: "Partial result text.",
+					ToolCalls: []provider.ToolCall{
+						{ID: "cmd-1", Name: "run_command", Arguments: map[string]string{"command": "echo done"}},
+					},
+					StopReason: "tool_use",
+				}, nil
+			}
+			// Turn 2's send plays the budget stop the guard produces — the
+			// shared budget is spent — while the per-level deadline expires
+			// underneath it, so wrapRunCtxErr carries the stop on a
+			// *runCtxError instead of the bare error.
+			time.Sleep(20 * time.Millisecond)
+			tracker.Add(20, 0)
+			return nil, &BudgetExceededError{Used: 20, Max: 20}
+		}
+		got := executeCallAgent(nestedRun{
+			call: provider.ToolCall{
+				ID:        "nested-call",
+				Name:      tool.CallAgentToolName,
+				Arguments: map[string]string{"agent": "budget-stop-helper", "task": "do something"},
+			},
+			allowedAgents: []string{"budget-stop-helper"},
+			globalConfig:  &config.GlobalConfig{},
+			stderr:        io.Discard,
+			newProvider:   nestedSeam(t, prov),
+			ceiling:       ceiling{ctx: context.Background(), budget: tracker, maxDepth: 3, timeout: 5 * time.Millisecond},
+		})
+		if !got.IsError {
+			t.Fatalf("expected IsError=true, got %+v", got)
+		}
+		if !strings.HasPrefix(got.Content, "Error [ceiling]:") {
+			t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+		}
+		if want := "Partial result:\nPartial result text."; !strings.Contains(got.Content, want) {
+			t.Errorf("Content = %q, want it to contain %q (the wrapped stop must not lose the prior turn's response)", got.Content, want)
+		}
+	})
+}
+
+// TestTopLevel_FinalTurnSubAgentSpendsBudgetKeepsRuntimeError pins that a
+// top-level Run whose sub-agent spends the shared budget during the final
+// allowed turn's tool dispatch keeps base b8003e4's *RuntimeError (CLI exit
+// 1) instead of switching to *BudgetExceededError (CLI exit 4): only a
+// Nested Run projects the ceiling cause there, and on earlier turns the top
+// of the next iteration already catches the spent budget for a top-level
+// Run.
+func TestTopLevel_FinalTurnSubAgentSpendsBudgetKeepsRuntimeError(t *testing.T) {
+	workdir := t.TempDir()
+	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "budget-parent", "name = \"budget-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nsub_agents = [\"budget-child\"]\nmax_turns = 1\n\n[budget]\nmax_tokens = 20\n")
+	writeNestedAgent(t, tmpDir, "budget-child", "name = \"budget-child\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\n")
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+
+	prov := &seamProvider{replies: []seamReply{
+		// The parent's only allowed turn: a call_agent delegation, no tokens.
+		toolReply("Delegating.", delegateCall("budget-child")),
+		// The child's reply spends the whole shared budget during dispatch.
+		{resp: &provider.Response{Content: "child result", StopReason: "end_turn", InputTokens: 20}},
+	}}
+	stdout, stderr := newMockStdoutStderr()
+	_, err := run(context.Background(), Options{
+		AgentName: "budget-parent",
+		Prompt:    "delegate to the child and report",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	if err == nil {
+		t.Fatal("run() error = nil; want the max-turns runtime error")
+	}
+	if !IsRuntimeError(err) {
+		t.Errorf("IsRuntimeError(%v) = false, want true (a top-level final-turn sub-agent budget spend must keep the *RuntimeError)", err)
+	}
+	if IsBudgetExceededError(err) {
+		t.Errorf("IsBudgetExceededError(%v) = true, want false", err)
+	}
+	if !strings.Contains(err.Error(), "maximum conversation turns") {
+		t.Errorf("err = %q, want the max-turns runtime error message", err.Error())
+	}
+}
