@@ -185,13 +185,19 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// close to the caller so a slow close cannot withhold the stdout/JSON
 	// projection.
 	var mcpRouter *mcpclient.Router
+	// cancel owns the run context the execute body creates below (the
+	// top-level timeout or a Nested Run's per-level deadline). The return
+	// dispatcher cancels it: finalize cancels a top-level run's context after
+	// the caller projects stdout, and the inline path cancels every other
+	// exit, so no path leaks it past the return.
+	var cancel context.CancelFunc
 
 	// @anchor:agent-run:finalize Return dispatcher: a top-level, non-dry-run
 	// Result hands its finalization to the caller, which projects stdout while
 	// the auto-created artifacts still exist and AXE_ARTIFACT_DIR is still set,
-	// then commits memory and tears the artifacts down through finalize. Every
-	// other exit — Nested Runs, early errors, dry runs — finalizes here, so
-	// nothing leaks past the return.
+	// then commits memory, tears the artifacts down through finalize, and
+	// cancels the run context. Every other exit — Nested Runs, early errors,
+	// dry runs — finalizes here, so nothing leaks past the return.
 	defer func() {
 		if result != nil && nested == nil && !result.DryRun {
 			finalize = func(projectErr error) {
@@ -204,6 +210,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				if mcpRouter != nil {
 					_ = mcpRouter.Close()
 				}
+				if cancel != nil {
+					cancel()
+				}
 			}
 			return
 		}
@@ -215,6 +224,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 		if mcpRouter != nil {
 			_ = mcpRouter.Close()
+		}
+		if cancel != nil {
+			cancel()
 		}
 	}()
 	// A Nested Run keeps today's quiet verbose profile: its adapter prints the
@@ -609,9 +621,13 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 
 	if nested == nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-		defer cancel()
+		// The dispatcher's finalize closure cancels this context after the
+		// caller projects stdout, so the timeout cannot truncate the
+		// projection (see the @anchor:agent-run:finalize dispatcher). The
+		// local cancel feeds the hoisted variable the dispatcher owns.
+		timeoutCtx, timeoutCancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		ctx = timeoutCtx
+		cancel = timeoutCancel
 	}
 
 	// Step 14: Resolve API key and validate
@@ -660,6 +676,22 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		return nil, nil, &RuntimeError{Msg: "failed to create provider", Err: err}
 	}
 
+	// @anchor:provider:budget The budget guard sits under the retry decorator:
+	// a backoff retry from a spent shared budget never reaches the wire,
+	// because the guard refuses it with a non-retryable BudgetExceededError
+	// that stops RetryProvider immediately.
+	tracker := budget.New(effectiveMaxTokens)
+	if nested != nil && nested.ceiling.budget != nil {
+		// The Ceiling's remaining-tokens value is the parent's shared tracker,
+		// so nested usage counts against one tree-wide budget as before.
+		tracker = nested.ceiling.budget
+	}
+	if sp, ok := prov.(provider.StreamProvider); ok {
+		prov = &budgetGuardStreamProvider{budgetGuardProvider: budgetGuardProvider{inner: prov, tracker: tracker}, sp: sp}
+	} else {
+		prov = &budgetGuardProvider{inner: prov, tracker: tracker}
+	}
+
 	// @anchor:agent-run:policy Every Agent Run, Nested included, wraps its
 	// provider with the retry decorator resolved from its own agent TOML, so a
 	// sub-agent retries exactly as a top-level run with the same TOML does.
@@ -704,13 +736,6 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			Type:   cfg.Params.ResponseFormat.Type,
 			Schema: cfg.Params.ResponseFormat.Schema,
 		}
-	}
-
-	tracker := budget.New(effectiveMaxTokens)
-	if nested != nil && nested.ceiling.budget != nil {
-		// The Ceiling's remaining-tokens value is the parent's shared tracker,
-		// so nested usage counts against one tree-wide budget as before.
-		tracker = nested.ceiling.budget
 	}
 
 	// Step 17: Create tool registry and resolve configured tools
@@ -793,13 +818,16 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// A Nested Run's per-level deadline wraps the conversation, not provider or
 	// MCP setup, matching the behaviour before the move.
 	if nested != nil {
-		var cancel context.CancelFunc
+		// A Nested Run always exits through the dispatcher's inline path, so a
+		// local defer cancels this context at the same point the dispatcher
+		// would — keeping govet's lostcancel satisfied and the pre-move timing.
+		var nestedCancel context.CancelFunc
 		if nested.ceiling.timeout > 0 {
-			ctx, cancel = context.WithTimeout(ctx, nested.ceiling.timeout)
+			ctx, nestedCancel = context.WithTimeout(ctx, nested.ceiling.timeout)
 		} else {
-			ctx, cancel = context.WithCancel(ctx)
+			ctx, nestedCancel = context.WithCancel(ctx)
 		}
-		defer cancel()
+		defer nestedCancel()
 	}
 
 	// Tool dispatch state shared by every turn. Both the serial and parallel
@@ -987,7 +1015,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			tracker.Add(resp.InputTokens, resp.OutputTokens)
 
 			k := emptyreply.Classify(resp)
-			if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() {
+			// Only count a retry when another send will actually occur: the
+			// final allowed turn's empty reply ends the run, not a retry.
+			if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() || send+1 >= maxConversationTurns {
 				break
 			}
 			emptyRetriesUsed++
@@ -1085,7 +1115,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			// counts as a turn.
 			if len(resp.ToolCalls) == 0 {
 				k := emptyreply.Classify(resp)
-				if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() {
+				// Only count a retry when another send will actually occur: the
+				// final allowed turn's empty reply ends the run, not a retry.
+				if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() || turn+1 >= maxConversationTurns {
 					break
 				}
 				emptyRetriesUsed++
@@ -1175,6 +1207,14 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			if tracker.Exceeded() {
 				budgetExceeded = true
 				break
+			}
+			// A ceiling or cancellation landing during the final allowed turn's
+			// tool dispatch has no next iteration to catch it: check the run
+			// context here so the deadline projects the ceiling cause instead of
+			// the max-turns runtime error below. An earlier turn keeps running —
+			// sendRequest reports context errors on a live conversation.
+			if ctx.Err() != nil && turn+1 >= maxConversationTurns {
+				return nil, nil, &runCtxError{ctxErr: ctx.Err(), err: ctx.Err()}
 			}
 		}
 
@@ -1580,6 +1620,34 @@ func parseModel(model string) (providerName, modelName string, err error) {
 		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
 	}
 	return providerName, modelName, nil
+}
+
+// @anchor:provider:budget budgetGuardProvider refuses a send once the shared
+// budget is spent. It wraps the raw provider under the retry decorator, so
+// RetryProvider classifies the budget error as non-retryable and a backoff
+// retry from a sibling-spent budget never reaches the wire.
+type budgetGuardProvider struct {
+	inner   provider.Provider
+	tracker *budget.BudgetTracker
+}
+
+func (p *budgetGuardProvider) Send(ctx context.Context, req *provider.Request) (*provider.Response, error) {
+	if p.tracker != nil && p.tracker.Exceeded() {
+		return nil, &BudgetExceededError{Used: p.tracker.Used(), Max: p.tracker.Max()}
+	}
+	return p.inner.Send(ctx, req)
+}
+
+type budgetGuardStreamProvider struct {
+	budgetGuardProvider
+	sp provider.StreamProvider
+}
+
+func (p *budgetGuardStreamProvider) SendStream(ctx context.Context, req *provider.Request) (*provider.EventStream, error) {
+	if p.tracker != nil && p.tracker.Exceeded() {
+		return nil, &BudgetExceededError{Used: p.tracker.Used(), Max: p.tracker.Max()}
+	}
+	return p.sp.SendStream(ctx, req)
 }
 
 func mapProviderError(err error) error {

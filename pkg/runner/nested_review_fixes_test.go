@@ -416,8 +416,120 @@ empty_reply_retries = 1
 		if !strings.Contains(got.Content, "Error [runtime]:") {
 			t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [runtime]:")
 		}
-		if !strings.Contains(got.Content, "model gave no answer: its reply was empty (after 1 empty-reply retries)") {
-			t.Errorf("Content = %q, want the empty-reply error after the turn-bounded retry", got.Content)
+		if !strings.Contains(got.Content, "model gave no answer: its reply was empty (after 0 empty-reply retries)") {
+			t.Errorf("Content = %q, want the empty-reply error recording no retry (max_turns stopped it)", got.Content)
 		}
 	})
+}
+
+// TestNested_RetryBackoffStopsWhenSiblingSpendsBudget pins that the budget
+// guard sits inside the retry decorator: attempt 1 spends the shared budget
+// and fails with a retriable server error, and the backoff retry must never
+// reach the provider — the non-retryable BudgetExceededError stops
+// RetryProvider immediately and projects the ceiling cause.
+func TestNested_RetryBackoffStopsWhenSiblingSpendsBudget(t *testing.T) {
+	nestedAgentEnv(t, "retry-helper", `name = "retry-helper"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[retry]
+max_retries = 2
+backoff = "fixed"
+initial_delay_ms = 10
+max_delay_ms = 10
+`)
+	tracker := budget.New(20)
+	prov := &seamProvider{}
+	// Attempt 1 spends the whole shared budget, then fails retriable: the
+	// send itself plays the parallel sibling that spent the budget, so the
+	// guard must refuse the backoff retry before it reaches the wire.
+	prov.send = func(_ context.Context, _ *provider.Request) (*provider.Response, error) {
+		tracker.Add(20, 0)
+		return nil, &provider.ProviderError{Category: provider.ErrCategoryServer, Message: "server error"}
+	}
+	got := callNested(t, prov, "retry-helper", "do something", "", ceiling{budget: tracker, maxDepth: 3})
+	if len(prov.Requests()) != 1 {
+		t.Fatalf("provider requests = %d, want 1 (the backoff retry must not reach the provider)", len(prov.Requests()))
+	}
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	if !strings.HasPrefix(got.Content, "Error [ceiling]:") {
+		t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+	}
+	if !strings.Contains(got.Content, "budget exceeded: used 20 of 20 tokens") {
+		t.Errorf("Content = %q, want the budget-exceeded ceiling message", got.Content)
+	}
+}
+
+// TestNested_FinalTurnToolDeadlineProjectsCeiling pins that a deadline
+// expiring while the final allowed turn's tool runs projects the ceiling
+// cause instead of the max-turns runtime error: the run context is checked
+// after tool dispatch, before the turn-exhaustion error.
+func TestNested_FinalTurnToolDeadlineProjectsCeiling(t *testing.T) {
+	workdir := t.TempDir()
+	nestedAgentEnv(t, "deadline-helper", "name = \"deadline-helper\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nmax_turns = 1\ntools = [\"run_command\"]\n")
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Sleeping past the deadline.", provider.ToolCall{ID: "sleep-1", Name: "run_command", Arguments: map[string]string{"command": "sleep 0.15"}}),
+	}}
+	got := executeCallAgent(nestedRun{
+		call: provider.ToolCall{
+			ID:        "nested-call",
+			Name:      tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "deadline-helper", "task": "do something"},
+		},
+		allowedAgents: []string{"deadline-helper"},
+		globalConfig:  &config.GlobalConfig{},
+		stderr:        io.Discard,
+		newProvider:   nestedSeam(t, prov),
+		ceiling:       ceiling{ctx: context.Background(), budget: budget.New(0), maxDepth: 3, timeout: 50 * time.Millisecond},
+	})
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	if !strings.HasPrefix(got.Content, "Error [ceiling]:") {
+		t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+	}
+	if strings.Contains(got.Content, "maximum conversation turns") {
+		t.Errorf("Content = %q, want the ceiling cause, not the max-turns runtime error", got.Content)
+	}
+}
+
+// TestTopLevel_RunContextStaysAliveThroughProjection pins that a top-level
+// run's timeout context outlives execute's return: the cancellation runs
+// inside finalize, after the caller has projected stdout, so a writer
+// observing the run context during the projection still sees it live — and
+// finalize cancels it once, with no leak past the return.
+func TestTopLevel_RunContextStaysAliveThroughProjection(t *testing.T) {
+	nestedAgentEnv(t, "ctx-projection-parent", "name = \"ctx-projection-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	var runCtx context.Context
+	prov := &seamProvider{}
+	prov.send = func(ctx context.Context, _ *provider.Request) (*provider.Response, error) {
+		runCtx = ctx
+		return &provider.Response{Content: "done", StopReason: "end_turn"}, nil
+	}
+	var ctxErrDuringProjection error
+	stdout := writeFunc(func(p []byte) (int, error) {
+		ctxErrDuringProjection = runCtx.Err()
+		return len(p), nil
+	})
+
+	result, err := run(context.Background(), Options{
+		AgentName: "ctx-projection-parent",
+		Prompt:    "say something",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    io.Discard,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if result == nil || result.Content != "done" {
+		t.Fatalf("result = %+v, want the final text", result)
+	}
+	if ctxErrDuringProjection != nil {
+		t.Errorf("run context error during projection = %v, want nil (the context must stay alive until finalize)", ctxErrDuringProjection)
+	}
+	if runCtx.Err() != context.Canceled {
+		t.Errorf("run context error after run() = %v, want context.Canceled (finalize must cancel it)", runCtx.Err())
+	}
 }
