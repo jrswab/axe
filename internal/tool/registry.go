@@ -116,4 +116,6 @@ func RegisterAll(r *Registry) {
 	r.Register(toolname.RunCommand, runCommandEntry())
 	r.Register(toolname.URLFetch, urlFetchEntry())
 	r.Register(toolname.WebSearch, webSearchEntry())
+	// @anchor:context-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.ContextSearch, contextSearchEntry())
 }
