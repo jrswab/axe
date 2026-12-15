@@ -24,7 +24,13 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", errors.New("absolute paths are not allowed")
 	}
 
-	cleanBase := filepath.Clean(baseDir)
+	// Anchor the base to an absolute path so every containment check below
+	// compares absolute, symlink-resolved paths: EvalSymlinks returns absolute
+	// targets for absolute symlinks, which never match a relative base.
+	cleanBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
 	resolved = filepath.Clean(filepath.Join(cleanBase, path))
 
 	if !isWithinDir(resolved, cleanBase) {

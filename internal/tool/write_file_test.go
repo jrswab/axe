@@ -848,3 +848,105 @@ func TestWriteFile_CreatesMissingWorkdir(t *testing.T) {
 		t.Errorf("file content: got %q, want %q", string(data), "created")
 	}
 }
+
+// TestWriteFile_RelativeWorkdirSymlinks checks that a relative workdir compares
+// symlink targets in absolute form: absolute symlinks into the workdir are
+// allowed, and absolute symlinks out of it are still rejected.
+func TestWriteFile_RelativeWorkdirSymlinks(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, absWork, outside string)
+		path    string
+		wantErr bool
+		check   string // file (relative to absWork or outside) that must hold "data"
+		outside bool
+	}{
+		{
+			name: "final symlink to absolute target inside workdir",
+			setup: func(t *testing.T, absWork, _ string) {
+				target := filepath.Join(absWork, "target.txt")
+				if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(absWork, "link.txt")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:  "link.txt",
+			check: "target.txt",
+		},
+		{
+			name: "ancestor symlink to absolute directory inside workdir",
+			setup: func(t *testing.T, absWork, _ string) {
+				real := filepath.Join(absWork, "real")
+				if err := os.Mkdir(real, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(real, filepath.Join(absWork, "alias")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:  "alias/out.txt",
+			check: "real/out.txt",
+		},
+		{
+			name: "final symlink to absolute target outside workdir",
+			setup: func(t *testing.T, absWork, outside string) {
+				target := filepath.Join(outside, "escape.txt")
+				if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(absWork, "link.txt")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:    "link.txt",
+			wantErr: true,
+			check:   "escape.txt",
+			outside: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			t.Chdir(root)
+			if err := os.Mkdir("work", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			absWork := filepath.Join(root, "work")
+			tc.setup(t, absWork, outside)
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-rel",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": tc.path, "content": "data"},
+			}, ExecContext{Workdir: "work"})
+
+			checkPath := filepath.Join(absWork, tc.check)
+			if tc.outside {
+				checkPath = filepath.Join(outside, tc.check)
+			}
+			if tc.wantErr {
+				if !result.IsError || !strings.Contains(result.Content, "path escapes workdir") {
+					t.Fatalf("result = %+v, want path escapes workdir error", result)
+				}
+				if got, _ := os.ReadFile(checkPath); string(got) != "old" {
+					t.Fatalf("file outside the workdir was changed: %q", got)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			got, err := os.ReadFile(checkPath)
+			if err != nil {
+				t.Fatalf("read %s: %v", checkPath, err)
+			}
+			if string(got) != "data" {
+				t.Fatalf("content = %q, want %q", got, "data")
+			}
+		})
+	}
+}

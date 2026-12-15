@@ -1130,13 +1130,11 @@ max_turns = 2
 				if got := requests[1].Messages; len(got) != 1 || got[0].Content != nestedUser {
 					t.Errorf("Nested initial messages = %+v, want the Nested task/context", got)
 				}
-				if got := requests[2].Messages; len(got) != 3 || got[2].Role != "tool" || len(got[2].ToolResults) != 1 || got[2].ToolResults[0].Content != "nested-private.txt" {
-					t.Errorf("Nested second turn = %+v, want the list_directory result", got)
-				}
-				parentTurn := requests[3].Messages
-				if len(parentTurn) != 3 || parentTurn[2].Role != "tool" || len(parentTurn[2].ToolResults) != 1 || parentTurn[2].ToolResults[0].Content != "Nested summary." {
-					t.Errorf("Main second turn = %+v, want only the Nested final text", parentTurn)
-				}
+				// Each follow-up carries the whole conversation: the original
+				// user message, the assistant's tool call, and the successful
+				// tool result answering that call's ID.
+				assertFollowUp(t, "Nested second turn", requests[2].Messages, nestedUser, "nested-list-1", "list_directory", "nested-private.txt")
+				assertFollowUp(t, "Main second turn", requests[3].Messages, mainUser, "delegate-1", "call_agent", "Nested summary.")
 
 				// Only the Nested final text crosses into Main, not its tool, file,
 				// private assistant turn, counters or artifacts.
@@ -3066,5 +3064,85 @@ func TestRunCommandRelativePathWithSlash(t *testing.T) {
 		t.Fatalf("git branch --show-current failed: %v\n%s", err, out)
 	} else if got := strings.TrimSpace(string(out)); got != "agent/run_1" {
 		t.Errorf("current branch = %q, want %q", got, "agent/run_1")
+	}
+}
+
+// failingWriter rejects every write, standing in for a closed stdout pipe.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// TestRun_StdoutWriteFailureSkipsMemory pins that a reply the caller never
+// received is not committed to memory, for each stdout projection path. Run's
+// return value is unchanged by the write failure.
+func TestRun_StdoutWriteFailureSkipsMemory(t *testing.T) {
+	tests := []struct {
+		name   string
+		stream bool
+		json   bool
+	}{
+		{name: "final text"},
+		{name: "json", json: true},
+		{name: "stream", stream: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", dataDir)
+			agentTOML := "name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n"
+			if tc.stream {
+				agentTOML += "stream = true\n"
+			}
+			agentTOML += "\n[memory]\nenabled = true\n"
+			setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", agentTOML)
+
+			prov := &seamProvider{replies: []seamReply{textReply("unseen reply")}}
+			_, stderr := newMockStdoutStderr()
+			result, err := run(context.Background(), Options{
+				AgentName: "test-agent",
+				Prompt:    "do something",
+				Stdin:     strings.NewReader(""),
+				Stdout:    failingWriter{},
+				Stderr:    stderr,
+				JSON:      tc.json,
+			}, nestedSeam(t, prov))
+			if err != nil {
+				t.Fatalf("run() error = %v, want the stdout failure to leave the return unchanged", err)
+			}
+			if result == nil || result.Content != "unseen reply" {
+				t.Fatalf("result = %+v, want the reply", result)
+			}
+			if tc.stream && prov.StreamCalls() != 1 {
+				t.Fatalf("stream calls = %d, want 1", prov.StreamCalls())
+			}
+			memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
+			if _, statErr := os.Stat(memPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("memory was committed although stdout rejected the reply: Stat error = %v", statErr)
+			}
+		})
+	}
+}
+
+// assertFollowUp checks a follow-up request's complete conversation: the
+// original user message, one assistant tool call with callID and toolName, and
+// one successful tool result for that callID with wantResult.
+func assertFollowUp(t *testing.T, label string, msgs []provider.Message, wantUser, callID, toolName, wantResult string) {
+	t.Helper()
+	if len(msgs) != 3 {
+		t.Errorf("%s: %d messages, want user/assistant/tool: %+v", label, len(msgs), msgs)
+		return
+	}
+	if msgs[0].Role != "user" || msgs[0].Content != wantUser {
+		t.Errorf("%s: first message = %+v, want the original user message %q", label, msgs[0], wantUser)
+	}
+	if msgs[1].Role != "assistant" || len(msgs[1].ToolCalls) != 1 || msgs[1].ToolCalls[0].ID != callID || msgs[1].ToolCalls[0].Name != toolName {
+		t.Errorf("%s: assistant message = %+v, want one %s call with ID %q", label, msgs[1], toolName, callID)
+	}
+	if msgs[2].Role != "tool" || len(msgs[2].ToolResults) != 1 {
+		t.Errorf("%s: tool message = %+v, want one tool result", label, msgs[2])
+		return
+	}
+	if r := msgs[2].ToolResults[0]; r.CallID != callID || r.IsError || r.Content != wantResult {
+		t.Errorf("%s: tool result = %+v, want a successful result for %q with %q", label, r, callID, wantResult)
 	}
 }

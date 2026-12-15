@@ -108,7 +108,7 @@ default_write = false      # optional; write_file defaults to the artifact direc
 
 Every Agent Run resolves its artifact lifecycle from its own definition:
 
-- With `dir` set, the directory persists after the run. A Nested Run's persistent artifacts are attributed to the sub-agent in the parent `Result` and `--json` `artifacts`.
+- With `dir` set, the directory persists after the run. A Nested Run's persistent artifacts are attributed to the sub-agent in the parent `Result` and `--json` `artifacts`. A Nested Run's `dir` must not lie inside an ancestor's auto-created directory that will be removed (for example `${AXE_ARTIFACT_DIR}/child` under an auto-created top-level directory without `--keep-artifacts`); the delegation fails with `Error [config]: ...` instead of reporting files that are about to be deleted.
 - With `enabled = true` and no `dir`, Axe creates a temporary directory under the XDG cache. A top-level run removes it at the end unless `--keep-artifacts` is set. A Nested Run's auto-created directory is always removed before the Nested Outcome returns, so its artifacts never reach the parent.
 - With artifacts disabled, artifact tool calls return `artifact directory not configured for this agent`.
 

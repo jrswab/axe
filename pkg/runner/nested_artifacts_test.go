@@ -1347,3 +1347,130 @@ enabled = true
 		}
 	})
 }
+
+// TestNested_PersistentArtifactsInsideRemovedAutoDir pins that a Nested Run
+// cannot pick a persistent artifact directory inside an ancestor's
+// auto-created directory that is removed when the ancestor ends: the parent
+// Result would list files that no longer exist. With --keep-artifacts the
+// ancestor's directory survives, so the same configuration is accepted.
+func TestNested_PersistentArtifactsInsideRemovedAutoDir(t *testing.T) {
+	tests := []struct {
+		name string
+		keep bool
+	}{
+		{name: "auto dir removed", keep: false},
+		{name: "auto dir kept", keep: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cacheDir := t.TempDir()
+			t.Setenv("XDG_CACHE_HOME", cacheDir)
+
+			tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "auto-parent", `name = "auto-parent"
+model = "anthropic/claude-sonnet-4-20250514"
+sub_agents = ["nested-child"]
+max_turns = 2
+
+[artifacts]
+enabled = true
+`)
+			writeNestedAgent(t, tmpDir, "nested-child", `name = "nested-child"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["write_file"]
+max_turns = 2
+
+[artifacts]
+enabled = true
+dir = "${AXE_ARTIFACT_DIR}/child"
+`)
+			t.Setenv("ANTHROPIC_API_KEY", "test-key")
+
+			replies := []seamReply{toolReply("Delegating.", delegateCall("nested-child"))}
+			if tc.keep {
+				replies = append(replies,
+					toolReply("Writing.", writeArtifactCall("report.md", "kept")),
+					textReply("child done"),
+				)
+			}
+			replies = append(replies, textReply("parent done"))
+			prov := &seamProvider{replies: replies}
+			stdout, stderr := newMockStdoutStderr()
+			result, err := run(context.Background(), Options{
+				AgentName:     "auto-parent",
+				Prompt:        "go",
+				Stdin:         strings.NewReader(""),
+				Stdout:        stdout,
+				Stderr:        stderr,
+				KeepArtifacts: tc.keep,
+			}, nestedSeam(t, prov))
+			if err != nil {
+				t.Fatalf("run() error = %v; stderr = %s", err, stderr)
+			}
+
+			requests := prov.Requests()
+			delegated, ok := lastToolResult(requests[len(requests)-1])
+			if !ok {
+				t.Fatal("parent's final request carries no tool result")
+			}
+
+			if !tc.keep {
+				if !delegated.IsError || !strings.Contains(delegated.Content, "inside the auto-created artifact directory") {
+					t.Fatalf("delegation result = %+v, want the containment config error", delegated)
+				}
+				if len(result.Artifacts) != 0 {
+					t.Errorf("parent artifacts = %+v, want none", result.Artifacts)
+				}
+				requireEmptyAutoArtifactRoot(t, cacheDir)
+				return
+			}
+
+			if delegated.IsError {
+				t.Fatalf("delegation failed with --keep-artifacts: %s", delegated.Content)
+			}
+			artifact := artifactByPath(t, result.Artifacts, "report.md")
+			if artifact.Agent != "nested-child" {
+				t.Errorf("artifact Agent = %q, want nested-child", artifact.Agent)
+			}
+			entries, readErr := os.ReadDir(autoArtifactRoot(cacheDir))
+			if readErr != nil || len(entries) != 1 {
+				t.Fatalf("auto artifact root entries = %v (err %v), want the kept run directory", entries, readErr)
+			}
+			got, readErr := os.ReadFile(filepath.Join(autoArtifactRoot(cacheDir), entries[0].Name(), "child", "report.md"))
+			if readErr != nil || string(got) != "kept" {
+				t.Errorf("kept artifact = %q (err %v), want %q", got, readErr, "kept")
+			}
+		})
+	}
+}
+
+// TestWithinAnyDir covers the containment helper, including a symlinked alias
+// of a removed root and a path that does not exist yet.
+func TestWithinAnyDir(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "auto")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		dir  string
+		want bool
+	}{
+		{name: "root itself", dir: root, want: true},
+		{name: "missing child", dir: filepath.Join(root, "a", "b"), want: true},
+		{name: "child through symlink alias", dir: filepath.Join(alias, "child"), want: true},
+		{name: "sibling with shared prefix", dir: root + "-other", want: false},
+		{name: "unrelated", dir: filepath.Join(base, "elsewhere"), want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, got := withinAnyDir(tc.dir, []string{root}); got != tc.want {
+				t.Errorf("withinAnyDir(%q) = %t, want %t", tc.dir, got, tc.want)
+			}
+		})
+	}
+}

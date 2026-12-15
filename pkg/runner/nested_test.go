@@ -44,6 +44,9 @@ type seamProvider struct {
 
 	streamCalls   int
 	constructions []seamConstruction
+	// beforeStreamDone, when set, runs as the stream drain asks for the Done
+	// event, after every text event was consumed.
+	beforeStreamDone func()
 }
 
 // seamConstruction is one call into the injected provider function: the
@@ -62,6 +65,7 @@ func (p *seamProvider) SendStream(ctx context.Context, req *provider.Request) (*
 	p.streamCalls++
 	p.requests = append(p.requests, *req)
 	send := p.send
+	beforeDone := p.beforeStreamDone
 	index := len(p.requests) - 1
 	p.mu.Unlock()
 
@@ -70,7 +74,7 @@ func (p *seamProvider) SendStream(ctx context.Context, req *provider.Request) (*
 		if err != nil {
 			return nil, err
 		}
-		return scriptedStream(resp), nil
+		return scriptedStream(resp, beforeDone), nil
 	}
 
 	p.mu.Lock()
@@ -86,12 +90,13 @@ func (p *seamProvider) SendStream(ctx context.Context, req *provider.Request) (*
 	if resp.Model == "" {
 		resp.Model = req.Model
 	}
-	return scriptedStream(&resp), nil
+	return scriptedStream(&resp, beforeDone), nil
 }
 
 // scriptedStream turns a scripted response into the text and done events the
-// streaming path drains.
-func scriptedStream(resp *provider.Response) *provider.EventStream {
+// streaming path drains. beforeDone, if non-nil, runs just before the Done
+// event is emitted.
+func scriptedStream(resp *provider.Response, beforeDone func()) *provider.EventStream {
 	events := []provider.StreamEvent{}
 	if resp.Content != "" {
 		events = append(events, provider.StreamEvent{Type: provider.StreamEventText, Text: resp.Content})
@@ -121,6 +126,9 @@ func scriptedStream(resp *provider.Response) *provider.EventStream {
 		}
 		ev := events[next]
 		next++
+		if ev.Type == provider.StreamEventDone && beforeDone != nil {
+			beforeDone()
+		}
 		return ev, nil
 	})
 }
@@ -779,18 +787,22 @@ enabled = true
 // --- Ceiling values ---
 
 func TestNested_CeilingBudgetDuringTurnIsAnError(t *testing.T) {
-	nestedAgentEnv(t, "helper", `name = "helper"
+	// write_file has an observable effect, so the test can prove the tool call
+	// in the budget-spending reply never ran.
+	workdir := t.TempDir()
+	nestedAgentEnv(t, "helper", fmt.Sprintf(`name = "helper"
 model = "anthropic/claude-sonnet-4-20250514"
 max_turns = 5
-tools = ["list_directory"]
-`)
+tools = ["write_file"]
+workdir = %q
+`, workdir))
 	tracker := budget.New(20)
 	// This reply spends the shared budget; the tool call must not run.
 	prov := &seamProvider{replies: []seamReply{
 		{resp: &provider.Response{
 			Content:      "partial text",
 			StopReason:   "tool_use",
-			ToolCalls:    []provider.ToolCall{{ID: "tool_1", Name: "list_directory", Arguments: map[string]string{"path": "."}}},
+			ToolCalls:    []provider.ToolCall{{ID: "tool_1", Name: "write_file", Arguments: map[string]string{"path": "dispatched.txt", "content": "ran"}}},
 			InputTokens:  10,
 			OutputTokens: 10,
 		}},
@@ -815,6 +827,9 @@ tools = ["list_directory"]
 	}
 	if len(prov.Requests()) != 1 {
 		t.Errorf("provider requests = %d, want 1", len(prov.Requests()))
+	}
+	if _, err := os.Stat(filepath.Join(workdir, "dispatched.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the budget stop let write_file run: Stat error = %v", err)
 	}
 }
 
@@ -1178,6 +1193,10 @@ stream = true
 `)
 		prov := &seamProvider{replies: []seamReply{textReply("top-level streamed text")}}
 		stdout, stderr := newMockStdoutStderr()
+		// The text must reach stdout while the stream is still open, not be
+		// printed from the final reply after the drain.
+		var streamedBeforeDone string
+		prov.beforeStreamDone = func() { streamedBeforeDone = stdout.String() }
 		result, err := run(context.Background(), Options{
 			AgentName: "top-level",
 			Prompt:    "go",
@@ -1193,6 +1212,9 @@ stream = true
 		}
 		if streams := prov.StreamCalls(); streams != 1 {
 			t.Errorf("stream calls = %d, want 1", streams)
+		}
+		if streamedBeforeDone != "top-level streamed text" {
+			t.Errorf("stdout before Done = %q, want the streamed text written during the stream", streamedBeforeDone)
 		}
 	})
 }
@@ -2106,5 +2128,58 @@ timeout = 1
 	}
 	if result.Content != "parent done" {
 		t.Errorf("Content = %q, want the Main final text", result.Content)
+	}
+}
+
+// TestNested_MemoryLimitWarningIsVerboseOnly pins the max_entries advisory for
+// Nested Runs: quiet runs stay silent, verbose runs get the [sub-agent] axe gc
+// guidance.
+func TestNested_MemoryLimitWarningIsVerboseOnly(t *testing.T) {
+	memPath := filepath.Join(t.TempDir(), "helper.md")
+	if err := memory.AppendEntry(memPath, "earlier task", "earlier result"); err != nil {
+		t.Fatal(err)
+	}
+	nestedAgentEnv(t, "helper", fmt.Sprintf(`name = "helper"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+max_entries = 1
+path = %q
+`, memPath))
+
+	for _, verbose := range []bool{false, true} {
+		t.Run(fmt.Sprintf("verbose=%t", verbose), func(t *testing.T) {
+			prov := &seamProvider{replies: []seamReply{textReply("done")}}
+			var stderr bytes.Buffer
+
+			got := executeCallAgent(nestedRun{
+				call: provider.ToolCall{
+					ID:        "nested-call",
+					Name:      tool.CallAgentToolName,
+					Arguments: map[string]string{"agent": "helper", "task": "do something"},
+				},
+				allowedAgents: []string{"helper"},
+				globalConfig:  &config.GlobalConfig{},
+				verbose:       verbose,
+				stderr:        &stderr,
+				newProvider:   nestedSeam(t, prov),
+				ceiling:       ceiling{ctx: context.Background(), maxDepth: 3},
+			})
+			if got.IsError {
+				t.Fatalf("Nested Run failed: %s", got.Content)
+			}
+
+			warning := `[sub-agent] Warning: agent "helper" memory has`
+			if verbose {
+				if !strings.Contains(stderr.String(), warning) || !strings.Contains(stderr.String(), "axe gc helper") {
+					t.Errorf("stderr = %q, want the verbose [sub-agent] max_entries warning", stderr.String())
+				}
+				return
+			}
+			if strings.Contains(stderr.String(), "max_entries") {
+				t.Errorf("stderr = %q, want no max_entries warning without verbose", stderr.String())
+			}
+		})
 	}
 }

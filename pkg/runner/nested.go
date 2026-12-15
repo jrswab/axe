@@ -59,7 +59,11 @@ type nestedRun struct {
 	// must report to its parent, attributed to the sub-agent. It is nil when no
 	// ancestor has an artifact tracker.
 	parentArtifactTracker *artifact.Tracker
-	ceiling               ceiling
+	// removedArtifactDirs lists the ancestors' auto-created artifact
+	// directories that are removed when their runs end. A persistent artifact
+	// directory inside one of them would be deleted under the parent's Result.
+	removedArtifactDirs []string
+	ceiling             ceiling
 }
 
 // nestedTemplate is what one Agent Run contributes to a child Nested Run
@@ -82,6 +86,10 @@ type nestedTemplate struct {
 	// the run's Result.
 	parentArtifactTracker *artifact.Tracker
 
+	// removedArtifactDirs lists this run's and its ancestors' auto-created
+	// artifact directories that are removed when those runs end.
+	removedArtifactDirs []string
+
 	ceiling ceiling
 }
 
@@ -101,6 +109,7 @@ func (t nestedTemplate) request(ctx context.Context, call provider.ToolCall) nes
 		stderr:                t.stderr,
 		newProvider:           t.newProvider,
 		parentArtifactTracker: t.parentArtifactTracker,
+		removedArtifactDirs:   t.removedArtifactDirs,
 		ceiling:               ceil,
 	}
 }

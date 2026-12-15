@@ -373,4 +373,38 @@ model = "anthropic/claude-sonnet-4-20250514"
 	if !ok || !strings.Contains(output, `Error [runtime]:`) {
 		t.Errorf("JSON output = %v, want the projected runtime cause", entry["output"])
 	}
+
+	// The parent model receives the failed call_agent result itself, not only
+	// the JSON detail.
+	requests := prov.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("provider requests = %d, want 3", len(requests))
+	}
+	parentResult, ok := toolResultFor(requests[2], "delegate-1")
+	if !ok {
+		t.Fatal("parent's final request carries no result for delegate-1")
+	}
+	if !parentResult.IsError || !strings.Contains(parentResult.Content, `Error [runtime]: sub-agent "json-child" failed`) {
+		t.Errorf("parent tool result = %+v, want the failed delegate-1 result with the runtime cause", parentResult)
+	}
+
+	// Plain-text projection: stdout is exactly the parent's final text.
+	textProv := &seamProvider{replies: []seamReply{
+		toolReply("Delegating.", provider.ToolCall{ID: "delegate-1", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "json-child", "task": "do it"}}),
+		errReply(&provider.ProviderError{Category: provider.ErrCategoryServer, Status: 500, Message: "Internal server error"}),
+		textReply("parent final"),
+	}}
+	textStdout, textStderr := newMockStdoutStderr()
+	if _, err := run(context.Background(), Options{
+		AgentName: "json-parent",
+		Prompt:    "go",
+		Stdin:     strings.NewReader(""),
+		Stdout:    textStdout,
+		Stderr:    textStderr,
+	}, nestedSeam(t, textProv)); err != nil {
+		t.Fatalf("plain-text run() error = %v; stderr = %s", err, textStderr)
+	}
+	if got := textStdout.String(); got != "parent final" {
+		t.Errorf("plain-text stdout = %q, want exactly %q", got, "parent final")
+	}
 }

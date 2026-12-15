@@ -129,9 +129,33 @@ tools = ["run_command"]
 	if !strings.Contains(toolResultText(requests[1]), "GH_ENTERPRISE_TOKEN="+sentinel) {
 		t.Error("parent run_command environment missing CommandEnv entry")
 	}
-	if strings.Contains(toolResultText(requests[3]), sentinel) {
+	// The isolation check is only meaningful if the child's command ran and
+	// printed its sandbox environment.
+	childResult, ok := toolResultFor(requests[3], "child_tool_1")
+	if !ok {
+		t.Fatal("request 4 carries no result for child_tool_1")
+	}
+	if childResult.IsError {
+		t.Fatalf("child run_command failed: %s", childResult.Content)
+	}
+	if !strings.Contains(childResult.Content, "TMPDIR=") {
+		t.Fatalf("child run_command output lacks the sandbox TMPDIR entry: %q", childResult.Content)
+	}
+	if strings.Contains(childResult.Content, sentinel) {
 		t.Error("child run_command environment inherited the parent's CommandEnv")
 	}
+}
+
+// toolResultFor returns the tool result for callID recorded in a request.
+func toolResultFor(req provider.Request, callID string) (provider.ToolResult, bool) {
+	for _, m := range req.Messages {
+		for _, r := range m.ToolResults {
+			if r.CallID == callID {
+				return r, true
+			}
+		}
+	}
+	return provider.ToolResult{}, false
 }
 func TestCommandEnv_InvalidEntriesConfigError(t *testing.T) {
 	const sentinel = "secret-sentinel-123"
