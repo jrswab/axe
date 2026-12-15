@@ -158,7 +158,9 @@ func executeCallAgent(nReq nestedRun) provider.ToolResult {
 		Stderr:  nReq.stderr,
 	}
 
-	result, err := execute(ctx, opts, nil, nReq.newProvider, &nReq)
+	// A nested run finalizes inside execute: its auto-created artifacts are
+	// removed and its memory entry committed before the Nested Outcome returns.
+	result, _, err := execute(ctx, opts, nil, nReq.newProvider, &nReq)
 	if err != nil {
 		// A budget spent during a turn is a ceiling stop: the partial text is
 		// kept for the parent model, but reported as an error.

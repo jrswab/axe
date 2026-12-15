@@ -1,0 +1,269 @@
+package runner
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/jrswab/axe/internal/budget"
+	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/tool"
+)
+
+// TestNested_DefaultToolDispatchIsSerial pins the Nested Run default: a
+// sub-agent with no parallel setting in its TOML receives two tool calls in
+// one turn and executes them serially, in call order. The first call sleeps
+// before creating the file the second reads, so a successful read result is
+// only possible if dispatch waited for the first call — parallel dispatch
+// would stat the missing file and fail.
+func TestNested_DefaultToolDispatchIsSerial(t *testing.T) {
+	workdir := t.TempDir()
+	nestedAgentEnv(t, "serial-helper", "name = \"serial-helper\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nmax_turns = 2\ntools = [\"run_command\", \"read_file\"]\n")
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Writing then reading.",
+			provider.ToolCall{ID: "write-1", Name: "run_command", Arguments: map[string]string{"command": "sleep 0.05 && echo serial-note > note.txt"}},
+			provider.ToolCall{ID: "read-1", Name: "read_file", Arguments: map[string]string{"path": "note.txt"}},
+		),
+		textReply("Done."),
+	}}
+
+	got := callNested(t, prov, "serial-helper",
+		"Write note.txt with the text 'serial note', then read it back and report its contents.",
+		"",
+		ceiling{maxDepth: 3})
+	if got.IsError || got.Content != "Done." {
+		t.Fatalf("Nested Outcome = %+v, want successful final text", got)
+	}
+
+	requests := prov.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("request count = %d, want 2", len(requests))
+	}
+	// Turn 1's reply carried both calls; turn 2 must show them as one tool
+	// message with both results, ordered by call index.
+	var toolMsg *provider.Message
+	for i := range requests[1].Messages {
+		if requests[1].Messages[i].Role == "tool" {
+			toolMsg = &requests[1].Messages[i]
+		}
+	}
+	if toolMsg == nil || len(toolMsg.ToolResults) != 2 {
+		t.Fatalf("turn 2 tool message = %+v, want two results", toolMsg)
+	}
+	write, read := toolMsg.ToolResults[0], toolMsg.ToolResults[1]
+	if write.CallID != "write-1" || write.IsError {
+		t.Errorf("write result = %+v, want a successful command", write)
+	}
+	if read.CallID != "read-1" || read.IsError || !strings.Contains(read.Content, "serial-note") {
+		t.Errorf("read result = %+v, want it to contain the written content", read)
+	}
+}
+
+// TestParallelCallAgent_VerboseStderrIsRaceFree pins that a top-level verbose
+// run dispatching two call_agent calls in parallel is race-free on stderr:
+// parent, sub-agent and tool diagnostics from concurrent goroutines all write
+// to the same plain *bytes.Buffer, which syncWriter guards. The test passes
+// under -race.
+func TestParallelCallAgent_VerboseStderrIsRaceFree(t *testing.T) {
+	workdir := t.TempDir()
+	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "verbose-parent", "name = \"verbose-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\nsub_agents = [\"verbose-child-a\", \"verbose-child-b\"]\nmax_turns = 2\n")
+	for _, name := range []string{"verbose-child-a", "verbose-child-b"} {
+		writeNestedAgent(t, tmpDir, name, "name = \""+name+"\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\n")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Delegating to both children.",
+			provider.ToolCall{ID: "a", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "verbose-child-a", "task": "say hi"}},
+			provider.ToolCall{ID: "b", Name: tool.CallAgentToolName, Arguments: map[string]string{"agent": "verbose-child-b", "task": "say hi"}},
+		),
+		textReply("child A says hi"),
+		textReply("child B says hi"),
+		textReply("parent done"),
+	}}
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "verbose-parent",
+		Prompt:    "delegate to both children",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+		Verbose:   true,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("run() error = %v; stderr = %s", err, stderr)
+	}
+	if result.Content != "parent done" || result.ToolCalls != 2 {
+		t.Errorf("result = %+v, want the final text and two tool calls", result)
+	}
+	if !strings.Contains(stderr.String(), "[sub-agent] Calling") {
+		t.Errorf("stderr = %q, want verbose sub-agent diagnostics", stderr)
+	}
+}
+
+// TestNested_ToolFreeChildSpentBudgetDuringSetupMakesZeroCalls pins that a
+// tool-free Nested Run whose parallel sibling spent the shared budget during
+// this run's setup — after the adapter's pre-call check, here simulated by
+// spending the budget when the run's own provider construction happens —
+// makes zero provider calls and projects the ceiling cause, instead of
+// sending anyway and reporting a partial result.
+func TestNested_ToolFreeChildSpentBudgetDuringSetupMakesZeroCalls(t *testing.T) {
+	nestedAgentEnv(t, "quiet", `name = "quiet"
+model = "anthropic/claude-sonnet-4-20250514"
+`)
+	prov := &seamProvider{replies: []seamReply{textReply("should never be sent")}}
+	tracker := budget.New(20)
+	// The sibling spends the shared budget while this run's setup constructs
+	// the provider: the last setup step before the send.
+	newProvider := func(providerName, apiKey, baseURL string) (provider.Provider, error) {
+		if providerName != "anthropic" {
+			t.Errorf("nested provider = %q, want anthropic", providerName)
+		}
+		tracker.Add(20, 0)
+		return prov, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := executeCallAgent(nestedRun{
+		call: provider.ToolCall{
+			ID:        "nested-call",
+			Name:      tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "quiet", "task": "do something"},
+		},
+		allowedAgents: []string{"quiet"},
+		globalConfig:  &config.GlobalConfig{},
+		stderr:        io.Discard,
+		newProvider:   newProvider,
+		ceiling:       ceiling{ctx: ctx, budget: tracker, maxDepth: 3},
+	})
+	if len(prov.Requests()) != 0 {
+		t.Errorf("provider requests = %d, want 0", len(prov.Requests()))
+	}
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	wantContent := `Error [ceiling]: sub-agent "quiet" failed - budget exceeded: used 20 of 20 tokens; increase --max-tokens or reduce prompt/tool output. You may retry or proceed without this result.`
+	if got.Content != wantContent {
+		t.Errorf("Content = %q, want %q", got.Content, wantContent)
+	}
+}
+
+// TestNested_FinalTurnDescendantSpendsBudgetReturnsCeiling pins that a child
+// on its final allowed turn whose descendant spends the last tokens during
+// tool dispatch reports the ceiling — the spent budget with the partial
+// result preserved — instead of the max-turns runtime error.
+func TestNested_FinalTurnDescendantSpendsBudgetReturnsCeiling(t *testing.T) {
+	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "helper", `name = "helper"
+model = "anthropic/claude-sonnet-4-20250514"
+max_turns = 1
+sub_agents = ["deep"]
+`)
+	writeNestedAgent(t, tmpDir, "deep", `name = "deep"
+model = "anthropic/claude-sonnet-4-20250514"
+`)
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+
+	prov := &seamProvider{replies: []seamReply{
+		// helper's only allowed turn: a call_agent delegation, no tokens.
+		toolReply("Delegating.", delegateCall("deep")),
+		// deep's reply spends the whole shared budget during dispatch.
+		{resp: &provider.Response{Content: "deep result", StopReason: "end_turn", InputTokens: 20}},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := executeCallAgent(nestedRun{
+		call: provider.ToolCall{
+			ID:        "nested-call",
+			Name:      tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "helper", "task": "do something"},
+		},
+		allowedAgents: []string{"helper"},
+		globalConfig:  &config.GlobalConfig{},
+		stderr:        io.Discard,
+		newProvider:   nestedSeam(t, prov),
+		ceiling:       ceiling{ctx: ctx, budget: budget.New(20), maxDepth: 3},
+	})
+	if !got.IsError {
+		t.Fatalf("expected IsError=true, got %+v", got)
+	}
+	if !strings.HasPrefix(got.Content, "Error [ceiling]:") {
+		t.Errorf("Content = %q, want it to start with %q", got.Content, "Error [ceiling]:")
+	}
+	for _, want := range []string{
+		"budget exceeded: used 20 of 20 tokens",
+		"Partial result:\nDelegating.",
+	} {
+		if !strings.Contains(got.Content, want) {
+			t.Errorf("Content = %q, want it to contain %q", got.Content, want)
+		}
+	}
+	if strings.Contains(got.Content, "maximum conversation turns") {
+		t.Errorf("Content = %q, want the ceiling cause, not the max-turns runtime error", got.Content)
+	}
+}
+
+// writeFunc adapts a function to io.Writer.
+type writeFunc func(p []byte) (int, error)
+
+func (f writeFunc) Write(p []byte) (int, error) { return f(p) }
+
+// TestTopLevel_StdoutProjectionSeesAutoArtifactsBeforeTeardown pins that a
+// top-level run with an auto-created artifact directory projects its final
+// text while AXE_ARTIFACT_DIR is still set and the written artifact still
+// exists on disk; the environment variable and the directory are torn down
+// only after the projection and the memory commit complete.
+func TestTopLevel_StdoutProjectionSeesAutoArtifactsBeforeTeardown(t *testing.T) {
+	workdir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	nestedAgentEnv(t, "projection-parent", "name = \"projection-parent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = "+strconv.Quote(workdir)+"\ntools = [\"write_file\"]\n\n[artifacts]\nenabled = true\n")
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Writing the artifact.", writeArtifactCall("note.txt", "artifact-content")),
+		textReply("done"),
+	}}
+
+	var artifactDirAtProjection string
+	var artifactOnDiskAtProjection bool
+	stdout := writeFunc(func(p []byte) (int, error) {
+		artifactDirAtProjection = os.Getenv("AXE_ARTIFACT_DIR")
+		if _, statErr := os.Stat(filepath.Join(artifactDirAtProjection, "note.txt")); statErr == nil {
+			artifactOnDiskAtProjection = true
+		}
+		return len(p), nil
+	})
+
+	result, err := run(context.Background(), Options{
+		AgentName: "projection-parent",
+		Prompt:    "write note.txt as an artifact, then report done",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    io.Discard,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("run() error = %v", err)
+	}
+	if result == nil || result.Content != "done" {
+		t.Fatalf("result = %+v, want the final text", result)
+	}
+
+	// The projection saw the live artifact directory and its file.
+	if artifactDirAtProjection == "" {
+		t.Fatal("AXE_ARTIFACT_DIR was empty during the stdout projection; want the auto-created dir still published")
+	}
+	if !artifactOnDiskAtProjection {
+		t.Errorf("artifact note.txt was missing at %s during the projection; want it on disk until teardown", artifactDirAtProjection)
+	}
+
+	// The teardown ran after run returned.
+	if got := os.Getenv("AXE_ARTIFACT_DIR"); got != "" {
+		t.Errorf("AXE_ARTIFACT_DIR = %q after run(); want unset", got)
+	}
+	if _, statErr := os.Stat(artifactDirAtProjection); !os.IsNotExist(statErr) {
+		t.Errorf("auto-created artifact dir %s survived run() (statErr = %v); want removed", artifactDirAtProjection, statErr)
+	}
+}

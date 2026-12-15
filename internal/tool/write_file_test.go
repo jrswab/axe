@@ -727,3 +727,97 @@ func TestWriteFile_Artifact(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteFile_Artifact_FinalSymlinkEscapeRejected pins that a pre-existing
+// symlink at the final file path is rejected when it points outside the
+// artifact dir, and the external target is left untouched.
+func TestWriteFile_Artifact_FinalSymlinkEscapeRejected(t *testing.T) {
+	tmpdir := t.TempDir()
+	artifactDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	outsideFile := filepath.Join(outsideDir, "target.txt")
+	if err := os.WriteFile(outsideFile, []byte("external"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-existing symlink at the final component: artifactDir/link.txt -> outsideDir/target.txt
+	if err := os.Symlink(outsideFile, filepath.Join(artifactDir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := artifact.NewTracker()
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-symlink-final",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "link.txt", "content": "new content", "artifact": "true"},
+	}, ExecContext{
+		Workdir:         tmpdir,
+		ArtifactDir:     artifactDir,
+		ArtifactTracker: tracker,
+	})
+
+	if !result.IsError {
+		t.Fatalf("expected error for final symlink escaping the artifact dir, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "path escapes artifact directory") {
+		t.Errorf("Content %q should contain 'path escapes artifact directory'", result.Content)
+	}
+
+	// The external target must be untouched.
+	data, err := os.ReadFile(outsideFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "external" {
+		t.Errorf("external target content: got %q, want %q (symlink at final component must not be written through)", string(data), "external")
+	}
+	if len(tracker.Entries()) != 0 {
+		t.Errorf("expected 0 tracker entries, got %d", len(tracker.Entries()))
+	}
+}
+
+// TestWriteFile_Artifact_SymlinkedDirEscapeRejected pins that a pre-existing
+// symlinked subdirectory pointing outside the artifact dir is rejected without
+// creating nested directories outside the root: containment is checked before
+// any directory creation.
+func TestWriteFile_Artifact_SymlinkedDirEscapeRejected(t *testing.T) {
+	tmpdir := t.TempDir()
+	artifactDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	// Pre-existing symlinked subdirectory: artifactDir/linkdir -> outsideDir
+	if err := os.Symlink(outsideDir, filepath.Join(artifactDir, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := artifact.NewTracker()
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-symlink-dir",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "linkdir/nested/deep.txt", "content": "bad", "artifact": "true"},
+	}, ExecContext{
+		Workdir:         tmpdir,
+		ArtifactDir:     artifactDir,
+		ArtifactTracker: tracker,
+	})
+
+	if !result.IsError {
+		t.Fatalf("expected error for symlinked dir escaping the artifact dir, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "path escapes artifact directory") {
+		t.Errorf("Content %q should contain 'path escapes artifact directory'", result.Content)
+	}
+
+	// No nested directories may have been created outside the root.
+	if _, err := os.Stat(filepath.Join(outsideDir, "nested")); err == nil {
+		t.Error("nested directory was created outside the artifact dir via the symlink before containment was checked")
+	}
+	if _, err := os.Stat(filepath.Join(artifactDir, "linkdir", "nested")); err == nil {
+		t.Error("nested directory should not exist")
+	}
+	if len(tracker.Entries()) != 0 {
+		t.Errorf("expected 0 tracker entries, got %d", len(tracker.Entries()))
+	}
+}

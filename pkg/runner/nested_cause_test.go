@@ -172,6 +172,47 @@ func TestNested_OutcomeCauseProjection(t *testing.T) {
 			wantContent: `Error [cancelled]: sub-agent "helper" failed - timeout: context canceled. You may retry or proceed without this result.`,
 		},
 		{
+			// OpenCode-shaped failure: a timeout-category ProviderError with a
+			// nil Err. The per-level deadline is spent, so the run context
+			// carries the error: it must be wrapped onto the provider error so
+			// the cause unwraps to a ceiling instead of a runtime failure.
+			name:      "ceiling wraps a nil-Err timeout provider error on an expired deadline",
+			cause:     "ceiling",
+			arguments: map[string]string{"agent": "helper", "task": "do something"},
+			arrange: func(_ *testing.T, prov *seamProvider, _ context.Context, _ context.CancelFunc) ceiling {
+				prov.send = func(ctx context.Context, _ *provider.Request) (*provider.Response, error) {
+					<-ctx.Done()
+					return nil, &provider.ProviderError{Category: provider.ErrCategoryTimeout, Message: "timeout"}
+				}
+				return ceiling{timeout: 50 * time.Millisecond, maxDepth: 3}
+			},
+			wantContent: `Error [ceiling]: sub-agent "helper" failed - context deadline exceeded: timeout: timeout. You may retry or proceed without this result.`,
+		},
+		{
+			// The same nil-Err wrapper shape on a cancelled context: the run
+			// context error is wrapped onto it, projecting a cancelled cause.
+			name:      "cancelled wraps a nil-Err timeout provider error on a cancelled context",
+			cause:     "cancelled",
+			arguments: map[string]string{"agent": "helper", "task": "do something"},
+			arrange: func(_ *testing.T, prov *seamProvider, _ context.Context, cancel context.CancelFunc) ceiling {
+				cancel()
+				prov.send = func(ctx context.Context, _ *provider.Request) (*provider.Response, error) {
+					return nil, &provider.ProviderError{Category: provider.ErrCategoryTimeout, Message: "timeout"}
+				}
+				return ceiling{maxDepth: 3}
+			},
+			wantContent: `Error [cancelled]: sub-agent "helper" failed - context canceled: timeout: timeout. You may retry or proceed without this result.`,
+		},
+		{
+			// A live context keeps the provider timeout a runtime failure:
+			// there is no run-context error to wrap onto it.
+			name:        "runtime keeps a nil-Err timeout provider error on a live context",
+			cause:       "runtime",
+			arguments:   map[string]string{"agent": "helper", "task": "do something"},
+			replies:     []seamReply{errReply(&provider.ProviderError{Category: provider.ErrCategoryTimeout, Message: "timeout"})},
+			wantContent: `Error [runtime]: sub-agent "helper" failed - timeout: timeout. You may retry or proceed without this result.`,
+		},
+		{
 			// A *RuntimeError wrapping the context error must unwrap the same
 			// way: the deadline is a ceiling and the cancellation a cancelled
 			// cause, regardless of the wrapper type.

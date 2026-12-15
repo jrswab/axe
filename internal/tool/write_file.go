@@ -31,7 +31,40 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", errors.New("path escapes workdir")
 	}
 
+	evalBase, err := filepath.EvalSymlinks(cleanBase)
+	if err != nil {
+		return "", err
+	}
+
 	parent := filepath.Dir(resolved)
+
+	// Verify existing ancestor components are not symlinks escaping the
+	// root BEFORE creating any directories, so a symlinked directory
+	// cannot cause nested directories to be created outside the root.
+	if rel := strings.TrimPrefix(strings.TrimPrefix(parent, cleanBase), string(filepath.Separator)); rel != "" {
+		dir := cleanBase
+		for _, comp := range strings.Split(rel, string(filepath.Separator)) {
+			dir = filepath.Join(dir, comp)
+			info, err := os.Lstat(dir)
+			if err != nil {
+				// First nonexistent component; nothing deeper exists yet.
+				break
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				target, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					return "", err
+				}
+				if !isWithinDir(target, evalBase) {
+					return "", errors.New("path escapes workdir")
+				}
+			}
+			if dir == parent {
+				break
+			}
+		}
+	}
+
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
@@ -41,13 +74,21 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", err
 	}
 
-	evalBase, err := filepath.EvalSymlinks(cleanBase)
-	if err != nil {
-		return "", err
-	}
-
 	if !isWithinDir(evalParent, evalBase) {
 		return "", errors.New("path escapes workdir")
+	}
+
+	// Reject a pre-existing symlink at the final path component that
+	// resolves outside the root, so writes cannot escape through it.
+	info, err := os.Lstat(resolved)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(resolved)
+		if err != nil {
+			return "", err
+		}
+		if !isWithinDir(target, evalBase) {
+			return "", errors.New("path escapes workdir")
+		}
 	}
 
 	return resolved, nil

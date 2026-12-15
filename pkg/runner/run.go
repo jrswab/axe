@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -65,18 +66,28 @@ func mcpServerConfigs(in []MCPServer) []agent.MCPServerConfig {
 
 // @anchor:agent-run:projection Entry adapter: projects the Result onto stdout
 // (final text or JSON) and leaves dry-run presentation to the caller. Execution
-// lives in execute; the injected provider function keeps the test seam.
-func run(ctx context.Context, opts Options, newProvider newProviderFunc) (*Result, error) {
+// lives in execute; the injected provider function keeps the test seam. The
+// projection runs while execute's artifact teardown is deferred: execute
+// returns a finalize closure that commits memory (only when the projection
+// succeeded) and tears the artifact directory down when run returns.
+func run(ctx context.Context, opts Options, newProvider newProviderFunc) (result *Result, runErr error) {
 	stdout := opts.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
 	}
 
 	relay := &streamRelay{w: stdout}
-	result, err := execute(ctx, opts, relay, newProvider, nil)
-	if result == nil || result.DryRun {
-		return result, err
+	execResult, finalize, execErr := execute(ctx, opts, relay, newProvider, nil)
+	if finalize != nil {
+		// The deferred finalize sees the projected error: a failed projection
+		// (for example a JSON marshal error) suppresses the memory commit, and
+		// the artifact teardown always runs.
+		defer func() { finalize(runErr) }()
 	}
+	if execResult == nil || execResult.DryRun {
+		return execResult, execErr
+	}
+	result = execResult
 
 	// JSON output or text. Streamed text already reached stdout through the
 	// relay, so write the final content only when nothing was streamed.
@@ -94,8 +105,8 @@ func run(ctx context.Context, opts Options, newProvider newProviderFunc) (*Resul
 	}
 
 	// A budget-exceeded run still projects its output before the error returns.
-	if err != nil {
-		return nil, err
+	if execErr != nil {
+		return nil, execErr
 	}
 	return result, nil
 }
@@ -113,10 +124,36 @@ func (r *streamRelay) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// syncWriter guards an io.Writer with a mutex so concurrent tool, retry and
+// sub-agent diagnostics cannot race on the caller's writer — a plain
+// *bytes.Buffer passed as Options.Stderr would otherwise race under -race.
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (s *syncWriter) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.w.Write(p)
+}
+
+// syncStderr wraps w so its writes are safe under concurrency. It is
+// idempotent: a *syncWriter passes through unchanged.
+func syncStderr(w io.Writer) io.Writer {
+	if _, ok := w.(*syncWriter); ok {
+		return w
+	}
+	return &syncWriter{w: w}
+}
+
 // @anchor:agent-run:execution Agent Run core: context resolution, provider
 // setup, retry, conversation loop, tool dispatch, result assembly and memory
 // append. Returns a Result without writing stdout, JSON or dry-run output;
-// streamed text goes only to the injected streamOut writer.
+// streamed text goes only to the injected streamOut writer. Alongside a
+// top-level, non-dry-run Result it returns a finalize closure the caller must
+// invoke with its projection error: finalize commits the memory entry when the
+// projection succeeded and tears the artifact directory down either way.
 //
 // A nil nested runs a top-level Agent Run. A non-nil nested runs a Nested Run
 // through this same core: the request's Ceiling replaces the timeout, budget
@@ -124,13 +161,50 @@ func (r *streamRelay) Write(p []byte) (int, error) {
 // agent definition, and retry, response_format and streaming are resolved from
 // the agent's own TOML, exactly as for a top-level run. A Nested Run's streamed
 // text goes only to the injected streamOut writer, which its adapter keeps nil.
-func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider newProviderFunc, nested *nestedRun) (*Result, error) {
+func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider newProviderFunc, nested *nestedRun) (result *Result, finalize func(projectErr error), runErr error) {
 	start := time.Now()
 
 	stderr := opts.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	// Concurrent tool, retry and sub-agent diagnostics all write here; guard
+	// the caller's writer so a plain *bytes.Buffer cannot race.
+	stderr = syncStderr(stderr)
+
+	// teardown owns the artifact directory lifecycle: unsetting
+	// AXE_ARTIFACT_DIR and removing (or preserving) auto-created artifacts.
+	// appendMemory commits this run's memory entry. Both are declared here so
+	// the return dispatcher below captures them; the run assigns them later,
+	// once the artifact directory and the task text resolve.
+	var teardown func()
+	var appendMemory func()
+
+	// @anchor:agent-run:finalize Return dispatcher: a top-level, non-dry-run
+	// Result hands its finalization to the caller, which projects stdout while
+	// the auto-created artifacts still exist and AXE_ARTIFACT_DIR is still set,
+	// then commits memory and tears the artifacts down through finalize. Every
+	// other exit — Nested Runs, early errors, dry runs — finalizes here, so
+	// nothing leaks past the return.
+	defer func() {
+		if result != nil && nested == nil && !result.DryRun {
+			finalize = func(projectErr error) {
+				if projectErr == nil && appendMemory != nil {
+					appendMemory()
+				}
+				if teardown != nil {
+					teardown()
+				}
+			}
+			return
+		}
+		if runErr == nil && result != nil && appendMemory != nil {
+			appendMemory()
+		}
+		if teardown != nil {
+			teardown()
+		}
+	}()
 	// A Nested Run keeps today's quiet verbose profile: its adapter prints the
 	// sub-agent lines, but the shared core's per-run diagnostics stay Main-only.
 	verboseRun := opts.Verbose && nested == nil
@@ -138,7 +212,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// Step 1: Get current working directory for agent search
 	cwd, err := os.Getwd()
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to get working directory", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to get working directory", Err: err}
 	}
 
 	// Step 2: Load agent config
@@ -155,39 +229,39 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 	cfg, err := agent.Load(opts.AgentName, searchDirs)
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to load agent", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to load agent", Err: err}
 	}
 	if opts.ToolHook != nil && len(cfg.SubAgents) > 0 {
-		return nil, &ConfigError{Msg: "tool hook is not supported with sub_agents"}
+		return nil, nil, &ConfigError{Msg: "tool hook is not supported with sub_agents"}
 	}
 
 	if err := agent.ValidateMCPServers(mcpServerConfigs(opts.MCPServers), "Options.MCPServers"); err != nil {
-		return nil, &ConfigError{Msg: "invalid MCP server configuration", Err: err}
+		return nil, nil, &ConfigError{Msg: "invalid MCP server configuration", Err: err}
 	}
 	for _, optionServer := range opts.MCPServers {
 		for _, tomlServer := range cfg.MCPServers {
 			if optionServer.Name == tomlServer.Name {
-				return nil, &ConfigError{Msg: fmt.Sprintf("MCP server name %q is in both mcp_servers and Options.MCPServers", optionServer.Name)}
+				return nil, nil, &ConfigError{Msg: fmt.Sprintf("MCP server name %q is in both mcp_servers and Options.MCPServers", optionServer.Name)}
 			}
 		}
 	}
 	validToolNames := toolname.ValidNames()
 	for i, name := range opts.Tools {
 		if !validToolNames[name] {
-			return nil, &ConfigError{Msg: fmt.Sprintf("unknown tool %q in Options.Tools[%d]", name, i)}
+			return nil, nil, &ConfigError{Msg: fmt.Sprintf("unknown tool %q in Options.Tools[%d]", name, i)}
 		}
 	}
 	if opts.MaxTurns < 0 {
-		return nil, &ConfigError{Msg: fmt.Sprintf("Options.MaxTurns must be non-negative, got %d", opts.MaxTurns)}
+		return nil, nil, &ConfigError{Msg: fmt.Sprintf("Options.MaxTurns must be non-negative, got %d", opts.MaxTurns)}
 	}
 	if opts.EmptyReplyRetries < 0 {
-		return nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyRetries must be non-negative, got %d", opts.EmptyReplyRetries)}
+		return nil, nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyRetries must be non-negative, got %d", opts.EmptyReplyRetries)}
 	}
 	if opts.EmptyReplyMaxTokens < 0 {
-		return nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyMaxTokens must be non-negative, got %d", opts.EmptyReplyMaxTokens)}
+		return nil, nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyMaxTokens must be non-negative, got %d", opts.EmptyReplyMaxTokens)}
 	}
 	if err := validateCommandEnv(opts.CommandEnv); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	effectiveTools := cfg.Tools
 	if opts.Tools != nil {
@@ -222,7 +296,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// Step 4: Parse model
 	provName, modelName, err := parseModel(cfg.Model)
 	if err != nil {
-		return nil, &ConfigError{Msg: "invalid model", Err: err}
+		return nil, nil, &ConfigError{Msg: "invalid model", Err: err}
 	}
 
 	// Step 5: Load global config. A Nested Run reuses the parent's loaded config,
@@ -233,14 +307,14 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	} else {
 		globalCfg, err = config.Load()
 		if err != nil {
-			return nil, &ConfigError{Msg: "failed to load global config", Err: err}
+			return nil, nil, &ConfigError{Msg: "failed to load global config", Err: err}
 		}
 	}
 
 	// Step 6: Resolve working directory
 	workdir, err := resolve.Workdir(opts.Workdir, cfg.Workdir)
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
 	}
 
 	// @anchor:agent-run:artifacts Every Agent Run, top-level or Nested,
@@ -267,7 +341,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		if nested == nil && opts.ArtifactDir != "" {
 			expanded, expandErr := resolve.ExpandPath(opts.ArtifactDir)
 			if expandErr != nil {
-				return nil, &ConfigError{Msg: "failed to resolve --artifact-dir", Err: expandErr}
+				return nil, nil, &ConfigError{Msg: "failed to resolve --artifact-dir", Err: expandErr}
 			}
 			if !filepath.IsAbs(expanded) {
 				expanded = filepath.Join(workdir, expanded)
@@ -276,7 +350,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		} else if cfg.Artifacts.Enabled && cfg.Artifacts.Dir != "" {
 			expanded, expandErr := resolve.ExpandPath(cfg.Artifacts.Dir)
 			if expandErr != nil {
-				return nil, &ConfigError{Msg: "failed to resolve artifacts.dir", Err: expandErr}
+				return nil, nil, &ConfigError{Msg: "failed to resolve artifacts.dir", Err: expandErr}
 			}
 			if !filepath.IsAbs(expanded) {
 				expanded = filepath.Join(workdir, expanded)
@@ -286,11 +360,11 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			// Auto-generate under XDG cache
 			cacheDir, cacheErr := xdg.GetCacheDir()
 			if cacheErr != nil {
-				return nil, &ConfigError{Msg: "failed to get cache dir for artifacts", Err: cacheErr}
+				return nil, nil, &ConfigError{Msg: "failed to get cache dir for artifacts", Err: cacheErr}
 			}
 			var randBytes [3]byte
 			if _, randErr := rand.Read(randBytes[:]); randErr != nil {
-				return nil, &RuntimeError{Msg: "failed to generate artifact run ID", Err: randErr}
+				return nil, nil, &RuntimeError{Msg: "failed to generate artifact run ID", Err: randErr}
 			}
 			runID := time.Now().Format("20060102T150405") + "-" + hex.EncodeToString(randBytes[:])
 			artifactDir = filepath.Join(cacheDir, "artifacts", runID)
@@ -299,7 +373,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 
 		if artifactDir != "" {
 			if mkErr := os.MkdirAll(artifactDir, 0o755); mkErr != nil {
-				return nil, &RuntimeError{Msg: "failed to create artifact directory", Err: mkErr}
+				return nil, nil, &RuntimeError{Msg: "failed to create artifact directory", Err: mkErr}
 			}
 			artifactTracker = artifact.NewTracker()
 
@@ -325,23 +399,30 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			// the run reads the variable; tools receive artifactDir directly.
 			if nested == nil {
 				if setErr := os.Setenv("AXE_ARTIFACT_DIR", artifactDir); setErr != nil {
-					return nil, &RuntimeError{Msg: "failed to set AXE_ARTIFACT_DIR", Err: setErr}
+					return nil, nil, &RuntimeError{Msg: "failed to set AXE_ARTIFACT_DIR", Err: setErr}
 				}
-				defer func() { _ = os.Unsetenv("AXE_ARTIFACT_DIR") }()
 			}
 
-			if artifactIsAutoGenerated {
-				// A nested auto-created directory is always ephemeral:
-				// --keep-artifacts is a top-level flag and never applies here.
-				defer func() {
-					if nested == nil && opts.KeepArtifacts {
-						_, _ = fmt.Fprintf(stderr, "artifacts preserved: %s\n", artifactDir)
-					} else {
-						if removeErr := os.RemoveAll(artifactDir); removeErr != nil {
+			// @anchor:agent-run:artifact-teardown teardown owns the artifact
+			// directory lifecycle: a top-level run unsets AXE_ARTIFACT_DIR, and an
+			// auto-created directory is removed unless a top-level
+			// --keep-artifacts preserves it (a nested auto-created directory is
+			// always ephemeral: --keep-artifacts is a top-level flag). The
+			// dispatcher at the top of execute decides whether teardown runs at
+			// this return or inside the finalize handed to the caller.
+			if nested == nil || artifactIsAutoGenerated {
+				teardown = func() {
+					if nested == nil {
+						_ = os.Unsetenv("AXE_ARTIFACT_DIR")
+					}
+					if artifactIsAutoGenerated {
+						if nested == nil && opts.KeepArtifacts {
+							_, _ = fmt.Fprintf(stderr, "artifacts preserved: %s\n", artifactDir)
+						} else if removeErr := os.RemoveAll(artifactDir); removeErr != nil {
 							_, _ = fmt.Fprintf(stderr, "Warning: failed to clean up artifact directory %q: %v\n", artifactDir, removeErr)
 						}
 					}
-				}()
+				}
 			}
 		}
 	}
@@ -353,17 +434,17 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// Step 7: Resolve file globs
 	files, err := resolve.Files(cfg.Files, workdir)
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to resolve files", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to resolve files", Err: err}
 	}
 
 	// Step 8: Load skill
 	configDir, err := xdg.GetConfigDir()
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to get config directory", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to get config directory", Err: err}
 	}
 	skillContent, err := resolve.Skill(cfg.Skill, configDir)
 	if err != nil {
-		return nil, &ConfigError{Msg: "failed to load skill", Err: err}
+		return nil, nil, &ConfigError{Msg: "failed to load skill", Err: err}
 	}
 
 	// Step 9: Read stdin (only when not using pre-built messages)
@@ -381,7 +462,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			stdinContent, stdinErr = resolve.Stdin()
 		}
 		if stdinErr != nil {
-			return nil, &RuntimeError{Msg: "failed to read stdin", Err: stdinErr}
+			return nil, nil, &RuntimeError{Msg: "failed to read stdin", Err: stdinErr}
 		}
 	}
 
@@ -419,7 +500,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// Validate pre-built messages early before any provider setup.
 	if len(opts.Messages) > 0 {
 		if err := validateMessages(opts.Messages); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -512,7 +593,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				MessageCount:    len(opts.Messages),
 			},
 			DurationMs: time.Since(start).Milliseconds(),
-		}, nil
+		}, nil, nil
 	}
 
 	if nested == nil {
@@ -536,7 +617,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		// @anchor:provider:configuration Match Main's Bedrock region and AWS
 		// credential setup for Nested Runs.
 		if region == "" {
-			return nil, &ConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
+			return nil, nil, &ConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
 		}
 		apiKey = region
 		baseURL = ""
@@ -544,12 +625,15 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 
 	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
 		envVar := config.APIKeyEnvVar(provName)
-		return nil, &ConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
+		return nil, nil, &ConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
 	}
 
 	// Step 15: Create provider
 	var prov provider.Provider
 	if provName == "openrouter" {
+		// OpenRouter is the one provider that bypasses the injected seam: its
+		// attribution headers resolve from the global config, which the seam's
+		// (provider name, apiKey, baseURL) signature cannot carry.
 		prov, err = provider.NewOpenRouterProvider(apiKey, baseURL, globalCfg.ResolveReferer(provName), globalCfg.ResolveTitle(provName), globalCfg.ResolveCategories(provName))
 	} else {
 		prov, err = newProvider(provName, apiKey, baseURL)
@@ -559,9 +643,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			// Keep Nested Bedrock setup diagnostics free of local
 			// credential-file details, as before the move (see
 			// provider.BedrockSetupDiagnostic).
-			return nil, &RuntimeError{Msg: "failed to create provider", Err: errors.New(provider.BedrockSetupDiagnostic(err))}
+			return nil, nil, &RuntimeError{Msg: "failed to create provider", Err: errors.New(provider.BedrockSetupDiagnostic(err))}
 		}
-		return nil, &RuntimeError{Msg: "failed to create provider", Err: err}
+		return nil, nil, &RuntimeError{Msg: "failed to create provider", Err: err}
 	}
 
 	// @anchor:agent-run:policy Every Agent Run, Nested included, wraps its
@@ -624,7 +708,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	if len(effectiveTools) > 0 {
 		resolvedTools, resolveErr := registry.Resolve(effectiveTools)
 		if resolveErr != nil {
-			return nil, &ConfigError{Msg: "failed to resolve tools", Err: resolveErr}
+			return nil, nil, &ConfigError{Msg: "failed to resolve tools", Err: resolveErr}
 		}
 		req.Tools = append(req.Tools, resolvedTools...)
 	}
@@ -659,21 +743,21 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			client, connErr := mcpclient.Connect(ctx, serverCfg)
 			if connErr != nil {
 				if errors.Is(connErr, envinterp.ErrUnsetEnv) || strings.Contains(connErr.Error(), "environment variable") || strings.Contains(connErr.Error(), "unsupported MCP transport") {
-					return nil, &ConfigError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
+					return nil, nil, &ConfigError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
 				}
-				return nil, &RuntimeError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
+				return nil, nil, &RuntimeError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
 			}
 
 			mcpTools, listErr := client.ListTools(ctx)
 			if listErr != nil {
 				_ = client.Close()
-				return nil, &RuntimeError{Msg: fmt.Sprintf("failed to list tools from MCP server %q", serverCfg.Name), Err: listErr}
+				return nil, nil, &RuntimeError{Msg: fmt.Sprintf("failed to list tools from MCP server %q", serverCfg.Name), Err: listErr}
 			}
 
 			filtered, registerErr := mcpRouter.Register(client, mcpTools, builtinNames)
 			if registerErr != nil {
 				_ = client.Close()
-				return nil, &ConfigError{Msg: fmt.Sprintf("failed to register MCP tools from %q", serverCfg.Name), Err: registerErr}
+				return nil, nil, &ConfigError{Msg: fmt.Sprintf("failed to register MCP tools from %q", serverCfg.Name), Err: registerErr}
 			}
 
 			if verboseRun {
@@ -816,12 +900,26 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	var allToolCallDetails []ToolCallDetail
 	var emptyRetriesUsed int
 
+	// wrapRunCtxErr preserves the run context's own error on a failed
+	// provider request. Providers like OpenCode report a spent deadline or a
+	// cancellation as a timeout-category ProviderError with a nil Err, which
+	// nestedCause would otherwise classify as runtime. Wrapping the context
+	// error onto the provider error lets the cause unwrap to ceiling
+	// (deadline) or cancelled (cancellation); a provider timeout on a live
+	// context stays runtime.
+	wrapRunCtxErr := func(err error) error {
+		if err == nil || ctx.Err() == nil || errors.Is(err, ctx.Err()) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ctx.Err(), err)
+	}
+
 	sendRequest := func() error {
 		if streamEnabled {
 			if sp, ok := prov.(provider.StreamProvider); ok {
 				stream, streamErr := sp.SendStream(ctx, req)
 				if streamErr != nil {
-					return streamErr
+					return wrapRunCtxErr(streamErr)
 				}
 				var textWriter io.Writer
 				if !opts.JSON && len(req.Tools) == 0 {
@@ -830,7 +928,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				var drainErr error
 				resp, drainErr = drainEventStream(stream, textWriter)
 				if drainErr != nil {
-					return drainErr
+					return wrapRunCtxErr(drainErr)
 				}
 				resp.Model = req.Model
 				return nil
@@ -838,10 +936,17 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 		var sendErr error
 		resp, sendErr = prov.Send(ctx, req)
-		return sendErr
+		return wrapRunCtxErr(sendErr)
 	}
 
 	if len(req.Tools) == 0 {
+		// A spent shared budget refuses the send: a parallel sibling may have
+		// spent it during this run's setup, after the adapter's pre-call
+		// check. The tool-free run makes zero provider calls and reports the
+		// ceiling.
+		if tracker.Exceeded() {
+			return nil, nil, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
+		}
 		// Single-shot: no tools, no conversation loop. An empty reply is
 		// retried only when params.empty_reply_retries is set.
 		for {
@@ -852,9 +957,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				if nested != nil {
 					// A Nested Run returns the raw error; the call_agent adapter
 					// classifies it onto the closed Nested Outcome cause.
-					return nil, err
+					return nil, nil, err
 				}
-				return nil, mapProviderError(err)
+				return nil, nil, mapProviderError(err)
 			}
 			// Append assistant response to message history
 			req.Messages = append(req.Messages, provider.Message{
@@ -928,9 +1033,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				if nested != nil {
 					// A Nested Run returns the raw error; the call_agent adapter
 					// classifies it onto the closed Nested Outcome cause.
-					return nil, err
+					return nil, nil, err
 				}
-				return nil, mapProviderError(err)
+				return nil, nil, mapProviderError(err)
 			}
 
 			totalInputTokens += resp.InputTokens
@@ -980,16 +1085,21 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 
 			totalToolCalls += len(resp.ToolCalls)
 
-			// Determine parallel execution setting
+			// Determine parallel execution setting. A top-level Run keeps its
+			// parallel dispatch default; a Nested Run defaults to serial so its
+			// tool calls execute in order, unless the sub-agent's own TOML
+			// explicitly opts in with parallel = true.
 			parallel := true
-			if cfg.SubAgentsConf.Parallel != nil {
+			if nested != nil {
+				parallel = cfg.SubAgentsConf.Parallel != nil && *cfg.SubAgentsConf.Parallel
+			} else if cfg.SubAgentsConf.Parallel != nil {
 				parallel = *cfg.SubAgentsConf.Parallel
 			}
 
 			// Execute tool calls
 			results, err := executeToolCalls(ctx, resp.ToolCalls, dispatch, opts.ToolHook, parallel)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 
 			if opts.ToolObserver != nil {
@@ -1038,17 +1148,26 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 				ToolResults: toolResults,
 			}
 			req.Messages = append(req.Messages, toolMsg)
+
+			// A dispatched tool may have spent the shared budget (a Nested
+			// Run's descendant consumed it during dispatch). On the final
+			// allowed turn there is no next iteration to catch it, so the
+			// ceiling takes precedence over the max-turns runtime error.
+			if tracker.Exceeded() {
+				budgetExceeded = true
+				break
+			}
 		}
 
 		// Check if we exhausted turns
 		if !budgetExceeded && resp != nil && len(resp.ToolCalls) > 0 {
-			return nil, &RuntimeError{Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", maxConversationTurns)}
+			return nil, nil, &RuntimeError{Msg: fmt.Sprintf("agent exceeded maximum conversation turns (%d)", maxConversationTurns)}
 		}
 
 		// A shared budget can already be spent before this run's first turn
 		// (a parallel Nested Run may consume it); there is no response to report.
 		if resp == nil {
-			return nil, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
+			return nil, nil, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
 		}
 
 		if tracker.Exceeded() && nested == nil {
@@ -1072,14 +1191,14 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// error, not an empty success. A spent budget keeps its own error.
 	if emptyRetries > 0 && !tracker.Exceeded() {
 		if k := emptyreply.Classify(resp); k != emptyreply.NotEmpty {
-			return nil, &RuntimeError{Msg: fmt.Sprintf("%s (after %d empty-reply retries)", emptyreply.Message(k), emptyRetriesUsed)}
+			return nil, nil, &RuntimeError{Msg: fmt.Sprintf("%s (after %d empty-reply retries)", emptyreply.Message(k), emptyRetriesUsed)}
 		}
 	}
 
 	durationMs := time.Since(start).Milliseconds()
 
 	// Build result
-	result := &Result{
+	result = &Result{
 		Content:           resp.Content,
 		Model:             resp.Model,
 		InputTokens:       totalInputTokens,
@@ -1141,8 +1260,10 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 	}
 	// appendMemory records this run's memory entry. It is the one place that
-	// writes memory, shared by the success path of both run kinds.
-	appendMemory := func() {
+	// writes memory: a Nested Run commits it through the return dispatcher,
+	// while a top-level run hands it to its caller's finalize so a failed
+	// projection prevents the commit.
+	appendMemory = func() {
 		if !cfg.Memory.Enabled {
 			return
 		}
@@ -1161,13 +1282,13 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// a Main Run nor a Nested Run appends memory for a budget-exceeded run:
 	// a budget stop is a ceiling error, not a success.
 	if tracker.Exceeded() {
-		return result, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
+		return result, nil, &BudgetExceededError{Used: tracker.Used(), Max: tracker.Max()}
 	}
 
-	// Step 19: Append memory entry after successful response
-	appendMemory()
-
-	return result, nil
+	// Step 19: The memory entry commits through the return dispatcher: a nested
+	// run appends before returning, a top-level run appends inside its caller's
+	// finalize.
+	return result, nil, nil
 }
 
 // writeMemoryDiagnostic reports a memory problem. A Nested Run keeps the quiet

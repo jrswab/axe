@@ -1003,7 +1003,7 @@ dir = "`+childDir+`"
 		{resp: &provider.Response{Content: "budget spent", StopReason: "end_turn", InputTokens: 25}},
 	}}
 	stdout, stderr := newMockStdoutStderr()
-	result, err := execute(context.Background(), Options{
+	result, _, err := execute(context.Background(), Options{
 		AgentName: "budget-parent",
 		Prompt:    "go",
 		Stdin:     strings.NewReader(""),
