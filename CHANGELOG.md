@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Nested Run now resolves its own artifact lifecycle. An explicitly configured `artifacts.dir` persists and its files appear in the parent `Result` attributed to the sub-agent; an auto-created nested artifact directory is removed before the Nested Outcome returns. Artifact routing works at any nesting depth, and a sub-agent no longer writes into its parent's artifact directory.
 - The `call_agent` tool result now names a closed cause: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline, `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context. A token-ceiling stop is no longer reported as success; a mid-run budget stop keeps the partial text under a `Partial result:` marker. Top-level Agent Runs and `--json` field names, types and meanings are unchanged.
 
+### Added
+- Optional `context_search` tool using Context.dev Highlights and source URLs; select it in `tools` and set `CONTEXT_DEV_API_KEY`. Existing Tavily `web_search` is unchanged.
+
+### Fixed
+- Report mid-stream Ollama errors instead of treating partial output as a successful response.
+
 ## [1.14.0] - 2026-12-09
 
 ### Added
