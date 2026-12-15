@@ -2559,3 +2559,45 @@ func TestValidateMCPServers_SharedRules(t *testing.T) {
 		})
 	}
 }
+
+func TestValidate_EmptyReply(t *testing.T) {
+	cases := []struct {
+		name    string
+		params  ParamsConfig
+		wantMsg string
+	}{
+		{name: "zero is off", params: ParamsConfig{}},
+		{name: "positive", params: ParamsConfig{EmptyReplyRetries: 2, EmptyReplyMaxTokens: 16384}},
+		{name: "negative retries", params: ParamsConfig{EmptyReplyRetries: -1}, wantMsg: "params.empty_reply_retries must be non-negative"},
+		{name: "negative max tokens", params: ParamsConfig{EmptyReplyMaxTokens: -1}, wantMsg: "params.empty_reply_max_tokens must be non-negative"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate(&AgentConfig{Name: "test", Model: "openai/gpt-4o", Params: tc.params})
+			if tc.wantMsg == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantMsg {
+				t.Fatalf("got %v, want %q", err, tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestLoad_EmptyReplyKeys(t *testing.T) {
+	dir := t.TempDir()
+	toml := "name = \"t\"\nmodel = \"openai/gpt-4o\"\n[params]\nempty_reply_retries = 2\nempty_reply_max_tokens = 16384\n"
+	if err := os.WriteFile(filepath.Join(dir, "t.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("t", []string{dir})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Params.EmptyReplyRetries != 2 || cfg.Params.EmptyReplyMaxTokens != 16384 {
+		t.Fatalf("params = %+v", cfg.Params)
+	}
+}

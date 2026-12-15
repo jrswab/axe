@@ -11,6 +11,7 @@ import (
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/emptyreply"
 	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/provider"
@@ -391,6 +392,7 @@ func runConversationLoop(ctx context.Context, prov provider.Provider, req *provi
 	}
 
 	var lastResp *provider.Response
+	var emptyRetriesUsed int
 	for turn := 0; turn < maxConversationTurns; turn++ {
 		// Check budget before making LLM call
 		if opts.BudgetTracker != nil && opts.BudgetTracker.Exceeded() {
@@ -411,9 +413,22 @@ func runConversationLoop(ctx context.Context, prov provider.Provider, req *provi
 		}
 		lastResp = resp
 
-		// No tool calls: we're done
+		// No tool calls: we're done, unless the reply was empty and the
+		// sub-agent's params.empty_reply_retries allows another try (a turn).
 		if len(resp.ToolCalls) == 0 {
-			return resp, nil
+			k := emptyreply.Classify(resp)
+			if k == emptyreply.NotEmpty || cfg.Params.EmptyReplyRetries == 0 {
+				return resp, nil
+			}
+			if emptyRetriesUsed >= cfg.Params.EmptyReplyRetries {
+				return nil, fmt.Errorf("%s (after %d empty-reply retries)", emptyreply.Message(k), emptyRetriesUsed)
+			}
+			emptyRetriesUsed++
+			emptyreply.Prepare(req, k, cfg.Params.EmptyReplyMaxTokens)
+			if opts.Verbose && opts.Stderr != nil {
+				_, _ = fmt.Fprintf(opts.Stderr, "[sub-agent] Empty reply (stop: %s): retry %d of %d, max_tokens=%d\n", resp.StopReason, emptyRetriesUsed, cfg.Params.EmptyReplyRetries, req.MaxTokens)
+			}
+			continue
 		}
 
 		// If no tools were sent, treat as done even if response has tool calls

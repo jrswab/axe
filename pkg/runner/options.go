@@ -66,6 +66,23 @@ type Options struct {
 	// sub-agents do not inherit the value.
 	MaxTurns int
 
+	// EmptyReplyRetries overrides the agent's TOML params.empty_reply_retries
+	// when > 0: how many times the run retries a final reply that has no
+	// content and no tool calls. A retry drops the empty reply, adds a short
+	// user nudge, and, when the reply hit its output-token limit, raises the
+	// output cap. When retries are spent and the reply is still empty, Run
+	// returns a RuntimeError instead of an empty result. 0 keeps the TOML
+	// value; a TOML value of 0 keeps the v1.13 behaviour of ending the run on
+	// an empty reply. Negative is a ConfigError; sub-agents do not inherit it.
+	EmptyReplyRetries int
+
+	// EmptyReplyMaxTokens overrides params.empty_reply_max_tokens when > 0:
+	// the output cap for a retry after a reply cut off at its token limit.
+	// When neither is set, the retry doubles the request's max_tokens, or
+	// asks for 16384 when the request set none. Negative is a ConfigError;
+	// sub-agents do not inherit it.
+	EmptyReplyMaxTokens int
+
 	// CommandEnv adds KEY=VALUE pairs to the environment of every command the
 	// run_command tool executes. A nil or empty value keeps the v1.12.0 sandbox
 	// environment unchanged. Pairs are appended after the sandbox entries, so

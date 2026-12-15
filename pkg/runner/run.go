@@ -19,6 +19,7 @@ import (
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
+	"github.com/jrswab/axe/internal/emptyreply"
 	"github.com/jrswab/axe/internal/envinterp"
 	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/memory"
@@ -112,6 +113,12 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	if opts.MaxTurns < 0 {
 		return nil, &ConfigError{Msg: fmt.Sprintf("Options.MaxTurns must be non-negative, got %d", opts.MaxTurns)}
 	}
+	if opts.EmptyReplyRetries < 0 {
+		return nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyRetries must be non-negative, got %d", opts.EmptyReplyRetries)}
+	}
+	if opts.EmptyReplyMaxTokens < 0 {
+		return nil, &ConfigError{Msg: fmt.Sprintf("Options.EmptyReplyMaxTokens must be non-negative, got %d", opts.EmptyReplyMaxTokens)}
+	}
 	if err := validateCommandEnv(opts.CommandEnv); err != nil {
 		return nil, err
 	}
@@ -135,6 +142,14 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	}
 	if maxConversationTurns == 0 {
 		maxConversationTurns = defaultMaxConversationTurns
+	}
+	emptyRetries := cfg.Params.EmptyReplyRetries
+	if opts.EmptyReplyRetries > 0 {
+		emptyRetries = opts.EmptyReplyRetries
+	}
+	emptyMaxTokens := cfg.Params.EmptyReplyMaxTokens
+	if opts.EmptyReplyMaxTokens > 0 {
+		emptyMaxTokens = opts.EmptyReplyMaxTokens
 	}
 
 	// Step 4: Parse model
@@ -579,6 +594,7 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	var totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheWriteTokens, totalToolCalls int
 	var allToolCallDetails []ToolCallDetail
 	var streamedText bool
+	var emptyRetriesUsed int
 
 	sendRequest := func() error {
 		if streamEnabled {
@@ -609,23 +625,36 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 	}
 
 	if len(req.Tools) == 0 {
-		// Single-shot: no tools, no conversation loop
-		if err = sendRequest(); err != nil {
-			if opts.Verbose {
-				_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+		// Single-shot: no tools, no conversation loop. An empty reply is
+		// retried only when params.empty_reply_retries is set.
+		for {
+			if err = sendRequest(); err != nil {
+				if opts.Verbose {
+					_, _ = fmt.Fprintf(stderr, "Duration: %dms\n", time.Since(start).Milliseconds())
+				}
+				return nil, mapProviderError(err)
 			}
-			return nil, mapProviderError(err)
+			// Append assistant response to message history
+			req.Messages = append(req.Messages, provider.Message{
+				Role:    "assistant",
+				Content: resp.Content,
+			})
+			totalInputTokens += resp.InputTokens
+			totalOutputTokens += resp.OutputTokens
+			totalCacheReadTokens += resp.CacheReadTokens
+			totalCacheWriteTokens += resp.CacheWriteTokens
+			tracker.Add(resp.InputTokens, resp.OutputTokens)
+
+			k := emptyreply.Classify(resp)
+			if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() {
+				break
+			}
+			emptyRetriesUsed++
+			emptyreply.Prepare(req, k, emptyMaxTokens)
+			if opts.Verbose {
+				_, _ = fmt.Fprintf(stderr, "Empty reply (stop: %s): retry %d of %d, max_tokens=%d\n", resp.StopReason, emptyRetriesUsed, emptyRetries, req.MaxTokens)
+			}
 		}
-		// Append assistant response to message history
-		req.Messages = append(req.Messages, provider.Message{
-			Role:    "assistant",
-			Content: resp.Content,
-		})
-		totalInputTokens = resp.InputTokens
-		totalOutputTokens = resp.OutputTokens
-		totalCacheReadTokens = resp.CacheReadTokens
-		totalCacheWriteTokens = resp.CacheWriteTokens
-		tracker.Add(resp.InputTokens, resp.OutputTokens)
 
 		if tracker.Exceeded() {
 			_, _ = fmt.Fprintf(stderr, "budget exceeded: used %d of %d tokens\n", tracker.Used(), tracker.Max())
@@ -700,9 +729,20 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 				ToolCalls: resp.ToolCalls,
 			})
 
-			// No tool calls: conversation is done
+			// No tool calls: conversation is done, unless the reply was empty
+			// and params.empty_reply_retries allows another try. A retry
+			// counts as a turn.
 			if len(resp.ToolCalls) == 0 {
-				break
+				k := emptyreply.Classify(resp)
+				if k == emptyreply.NotEmpty || emptyRetriesUsed >= emptyRetries || tracker.Exceeded() {
+					break
+				}
+				emptyRetriesUsed++
+				emptyreply.Prepare(req, k, emptyMaxTokens)
+				if opts.Verbose {
+					_, _ = fmt.Fprintf(stderr, "[turn %d] Empty reply (stop: %s): retry %d of %d, max_tokens=%d\n", turn+1, resp.StopReason, emptyRetriesUsed, emptyRetries, req.MaxTokens)
+				}
+				continue
 			}
 
 			// Stop before executing tools if budget is exceeded
@@ -795,24 +835,33 @@ func run(ctx context.Context, opts Options, newProvider func(string, string, str
 		}
 	}
 
+	// With empty-reply retries on, a reply still empty after them is an
+	// error, not an empty success. A spent budget keeps its own error.
+	if emptyRetries > 0 && !tracker.Exceeded() {
+		if k := emptyreply.Classify(resp); k != emptyreply.NotEmpty {
+			return nil, &RuntimeError{Msg: fmt.Sprintf("%s (after %d empty-reply retries)", emptyreply.Message(k), emptyRetriesUsed)}
+		}
+	}
+
 	durationMs := time.Since(start).Milliseconds()
 
 	// Build result
 	result := &Result{
-		Content:          resp.Content,
-		Model:            resp.Model,
-		InputTokens:      totalInputTokens,
-		OutputTokens:     totalOutputTokens,
-		Cost:             resp.Cost,
-		StopReason:       resp.StopReason,
-		CacheStatus:      resp.CacheStatus,
-		CacheReadTokens:  totalCacheReadTokens,
-		CacheWriteTokens: totalCacheWriteTokens,
-		ToolCalls:        totalToolCalls,
-		ToolCallDetails:  allToolCallDetails,
-		DurationMs:       durationMs,
-		Refused:          refusal.Detect(resp.Content),
-		RetryAttempts:    retryProv.Attempts(),
+		Content:           resp.Content,
+		Model:             resp.Model,
+		InputTokens:       totalInputTokens,
+		OutputTokens:      totalOutputTokens,
+		Cost:              resp.Cost,
+		StopReason:        resp.StopReason,
+		CacheStatus:       resp.CacheStatus,
+		CacheReadTokens:   totalCacheReadTokens,
+		CacheWriteTokens:  totalCacheWriteTokens,
+		ToolCalls:         totalToolCalls,
+		ToolCallDetails:   allToolCallDetails,
+		DurationMs:        durationMs,
+		Refused:           refusal.Detect(resp.Content),
+		RetryAttempts:     retryProv.Attempts(),
+		EmptyReplyRetries: emptyRetriesUsed,
 		Budget: BudgetState{
 			Max:      tracker.Max(),
 			Used:     tracker.Used(),
