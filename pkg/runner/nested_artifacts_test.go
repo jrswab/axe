@@ -1473,4 +1473,23 @@ func TestWithinAnyDir(t *testing.T) {
 			}
 		})
 	}
+
+	// A relative root, as a relative XDG_CACHE_HOME produces, and a relative
+	// dir, as a relative workdir produces, resolve against the process
+	// working directory before the comparison.
+	t.Run("relative root and dir", func(t *testing.T) {
+		t.Chdir(base)
+		for _, tc := range []struct {
+			dir, root string
+			want      bool
+		}{
+			{dir: filepath.Join(root, "child"), root: "auto", want: true},
+			{dir: filepath.Join("auto", "child"), root: root, want: true},
+			{dir: filepath.Join(base, "elsewhere"), root: "auto", want: false},
+		} {
+			if _, got := withinAnyDir(tc.dir, []string{tc.root}); got != tc.want {
+				t.Errorf("withinAnyDir(%q, [%q]) = %t, want %t", tc.dir, tc.root, got, tc.want)
+			}
+		}
+	})
 }

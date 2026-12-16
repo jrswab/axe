@@ -96,10 +96,12 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 	}
 
 	// Reject a pre-existing symlink at the final path component that
-	// resolves outside the root, so writes cannot escape through it.
+	// resolves outside the root, so writes cannot escape through it. Its
+	// target may not exist yet: os.WriteFile then creates it, so the check
+	// resolves the file that write would create.
 	info, err := os.Lstat(resolved)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
-		target, err := filepath.EvalSymlinks(resolved)
+		target, err := writeTarget(resolved)
 		if err != nil {
 			return "", err
 		}
@@ -109,6 +111,43 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 	}
 
 	return resolved, nil
+}
+
+// maxSymlinkHops bounds writeTarget's walk along a symlink chain.
+const maxSymlinkHops = 40
+
+// writeTarget returns the absolute, symlink-resolved path that os.WriteFile
+// writes when given path. It follows each link in the chain itself instead of
+// calling EvalSymlinks on the whole path, which fails with ENOENT when the
+// final target is missing. A missing final component resolves through its
+// existing parent directory, so a dangling link into an outside directory is
+// still caught.
+func writeTarget(path string) (string, error) {
+	for range maxSymlinkHops {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(parent, filepath.Base(path)), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return filepath.EvalSymlinks(path)
+		}
+		link, err := os.Readlink(path)
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(link) {
+			link = filepath.Join(filepath.Dir(path), link)
+		}
+		path = filepath.Clean(link)
+	}
+	return "", errors.New("too many levels of symbolic links")
 }
 
 // writeFileEntry returns the ToolEntry for the write_file tool.

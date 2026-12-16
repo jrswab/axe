@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -946,6 +947,102 @@ func TestWriteFile_RelativeWorkdirSymlinks(t *testing.T) {
 			}
 			if string(got) != "data" {
 				t.Fatalf("content = %q, want %q", got, "data")
+			}
+		})
+	}
+}
+
+// TestWriteFile_SymlinkToMissingTarget pins that a final-component symlink
+// whose target does not exist yet is written through when the target would be
+// created inside the root, and rejected when it would land outside, including
+// through a chain whose middle link dangles out of the root.
+func TestWriteFile_SymlinkToMissingTarget(t *testing.T) {
+	tests := []struct {
+		name     string
+		artifact bool
+		// link returns the symlink's target, given the root and an outside dir.
+		link func(t *testing.T, root, outside string) string
+		// want is the file that must hold "data" (accepted) or must not exist
+		// (rejected), given the root and outside dir.
+		want    func(root, outside string) string
+		wantErr string
+	}{
+		{
+			name: "relative target inside workdir",
+			link: func(*testing.T, string, string) string { return "target.txt" },
+			want: func(root, _ string) string { return filepath.Join(root, "target.txt") },
+		},
+		{
+			name: "absolute target inside workdir",
+			link: func(_ *testing.T, root, _ string) string { return filepath.Join(root, "sub", "target.txt") },
+			want: func(root, _ string) string { return filepath.Join(root, "sub", "target.txt") },
+		},
+		{
+			name:     "relative target inside artifact dir",
+			artifact: true,
+			link:     func(*testing.T, string, string) string { return "target.txt" },
+			want:     func(root, _ string) string { return filepath.Join(root, "target.txt") },
+		},
+		{
+			name:    "missing target outside workdir",
+			link:    func(_ *testing.T, _, outside string) string { return filepath.Join(outside, "escape.txt") },
+			want:    func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr: "path escapes workdir",
+		},
+		{
+			name: "chain through a dangling link outside workdir",
+			link: func(t *testing.T, root, outside string) string {
+				if err := os.Symlink(filepath.Join(outside, "escape.txt"), filepath.Join(root, "hop")); err != nil {
+					t.Fatal(err)
+				}
+				return "hop"
+			},
+			want:    func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr: "path escapes workdir",
+		},
+		{
+			name:     "missing target outside artifact dir",
+			artifact: true,
+			link:     func(_ *testing.T, _, outside string) string { return filepath.Join(outside, "escape.txt") },
+			want:     func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr:  "path escapes artifact directory",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			workdir, artifactDir, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			root := workdir
+			if tc.artifact {
+				root = artifactDir
+			}
+			if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.link(t, root, outside), filepath.Join(root, "link.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-dangling",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": "link.txt", "content": "data", "artifact": fmt.Sprint(tc.artifact)},
+			}, ExecContext{Workdir: workdir, ArtifactDir: artifactDir, ArtifactTracker: artifact.NewTracker()})
+
+			want := tc.want(root, outside)
+			if tc.wantErr != "" {
+				if !result.IsError || !strings.Contains(result.Content, tc.wantErr) {
+					t.Fatalf("result = %+v, want %q", result, tc.wantErr)
+				}
+				if _, err := os.Lstat(want); !os.IsNotExist(err) {
+					t.Fatalf("a file was created outside the root at %s (Lstat err %v)", want, err)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			if got, err := os.ReadFile(want); err != nil || string(got) != "data" {
+				t.Fatalf("target %s = %q (err %v), want %q", want, got, err, "data")
 			}
 		})
 	}

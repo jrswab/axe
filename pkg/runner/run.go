@@ -1719,14 +1719,27 @@ func mapProviderError(err error) error {
 	return &RuntimeError{Msg: "provider call failed", Err: err}
 }
 
-// withinAnyDir reports the first of roots that contains dir. It compares both
-// the cleaned paths and their symlink-resolved forms, so an alias such as
-// macOS's /var -> /private/var cannot hide containment. dir need not exist.
+// withinAnyDir reports the first of roots that contains dir. It compares
+// absolute paths, so a relative root (from a relative XDG_CACHE_HOME) or a
+// relative dir (from a relative workdir) cannot hide an overlap, and it
+// compares both the cleaned paths and their symlink-resolved forms, so an
+// alias such as macOS's /var -> /private/var cannot hide containment. dir need
+// not exist. A path that cannot be made absolute counts as contained, so the
+// check fails closed.
 func withinAnyDir(dir string, roots []string) (string, bool) {
-	cleanDir := filepath.Clean(dir)
+	if len(roots) == 0 {
+		return "", false
+	}
+	cleanDir, err := filepath.Abs(dir)
+	if err != nil {
+		return roots[0], true
+	}
 	evalDir := evalExistingPrefix(cleanDir)
 	for _, root := range roots {
-		cleanRoot := filepath.Clean(root)
+		cleanRoot, err := filepath.Abs(root)
+		if err != nil {
+			return root, true
+		}
 		if pathWithin(cleanDir, cleanRoot) || pathWithin(evalDir, evalExistingPrefix(cleanRoot)) {
 			return root, true
 		}
