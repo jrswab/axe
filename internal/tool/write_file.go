@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/provider"
@@ -113,41 +114,67 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 	return resolved, nil
 }
 
-// maxSymlinkHops bounds writeTarget's walk along a symlink chain.
+// maxSymlinkHops bounds the symlinks writeTarget follows.
 const maxSymlinkHops = 40
 
 // writeTarget returns the absolute, symlink-resolved path that os.WriteFile
-// writes when given path. It follows each link in the chain itself instead of
-// calling EvalSymlinks on the whole path, which fails with ENOENT when the
-// final target is missing. A missing final component resolves through its
-// existing parent directory, so a dangling link into an outside directory is
-// still caught.
+// writes when given path. It walks the path the way the OS does: starting from
+// the physically resolved parent directory, it takes one component at a time,
+// applies ".." to the directory actually reached so far, and splices each
+// symlink's target into the remaining components. Lexically cleaning a link
+// target first would be wrong: "pivot/../victim" names pivot's real parent,
+// not the link's directory. Unlike filepath.EvalSymlinks, a missing final
+// component is allowed, because os.WriteFile creates it.
 func writeTarget(path string) (string, error) {
-	for range maxSymlinkHops {
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
-			parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-			if err != nil {
-				return "", err
-			}
-			return filepath.Join(parent, filepath.Base(path)), nil
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	pending := []string{filepath.Base(path)}
+	hops := 0
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+
+		next := filepath.Join(dir, comp)
+		info, err := os.Lstat(next)
+		if errors.Is(err, os.ErrNotExist) && len(pending) == 0 {
+			return next, nil
 		}
 		if err != nil {
 			return "", err
 		}
 		if info.Mode()&os.ModeSymlink == 0 {
-			return filepath.EvalSymlinks(path)
+			if len(pending) > 0 && !info.IsDir() {
+				return "", fmt.Errorf("%s: not a directory", next)
+			}
+			dir = next
+			continue
 		}
-		link, err := os.Readlink(path)
+
+		hops++
+		if hops > maxSymlinkHops {
+			return "", errors.New("too many levels of symbolic links")
+		}
+		link, err := os.Readlink(next)
 		if err != nil {
 			return "", err
 		}
-		if !filepath.IsAbs(link) {
-			link = filepath.Join(filepath.Dir(path), link)
+		if filepath.IsAbs(link) {
+			vol := filepath.VolumeName(link)
+			dir = vol + string(filepath.Separator)
+			link = link[len(vol):]
 		}
-		path = filepath.Clean(link)
+		pending = append(strings.FieldsFunc(link, func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }), pending...)
 	}
-	return "", errors.New("too many levels of symbolic links")
+	return dir, nil
 }
 
 // writeFileEntry returns the ToolEntry for the write_file tool.

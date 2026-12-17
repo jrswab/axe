@@ -1047,3 +1047,115 @@ func TestWriteFile_SymlinkToMissingTarget(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteFile_SymlinkDotDotResolvesPhysically pins that ".." inside a
+// symlink's target applies to the directory the OS actually reaches, not to
+// the link text: a ".." after a symlinked directory, or a relative link reached
+// through a directory alias, must be judged by where os.WriteFile writes.
+func TestWriteFile_SymlinkDotDotResolvesPhysically(t *testing.T) {
+	tests := []struct {
+		name string
+		// setup builds links under root and returns the write_file path.
+		setup func(t *testing.T, root, outside string)
+		path  string
+		// want is where the OS would write; it must hold "data" when accepted
+		// and must not exist when rejected.
+		want    func(root, outside string) string
+		wantErr bool
+	}{
+		{
+			name: "dot-dot after a symlinked directory pointing outside",
+			setup: func(t *testing.T, root, outside string) {
+				mustMkdir(t, filepath.Join(outside, "sub"))
+				mustSymlink(t, filepath.Join(outside, "sub"), filepath.Join(root, "pivot"))
+				mustSymlink(t, "pivot/../victim", filepath.Join(root, "x"))
+			},
+			path:    "x",
+			want:    func(_, outside string) string { return filepath.Join(outside, "victim") },
+			wantErr: true,
+		},
+		{
+			name: "relative link reached through a directory alias",
+			setup: func(t *testing.T, root, _ string) {
+				mustSymlink(t, root, filepath.Join(root, "alias"))
+				mustSymlink(t, "../outside/victim", filepath.Join(root, "link"))
+			},
+			path:    "alias/link",
+			want:    func(_, outside string) string { return filepath.Join(outside, "victim") },
+			wantErr: true,
+		},
+		{
+			name: "dot-dot after a symlinked directory staying inside",
+			setup: func(t *testing.T, root, _ string) {
+				mustMkdir(t, filepath.Join(root, "real", "sub"))
+				mustSymlink(t, filepath.Join(root, "real", "sub"), filepath.Join(root, "pivot"))
+				mustSymlink(t, "pivot/../victim", filepath.Join(root, "x"))
+			},
+			path: "x",
+			want: func(root, _ string) string { return filepath.Join(root, "real", "victim") },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+			mustMkdir(t, root)
+			mustMkdir(t, outside)
+			tc.setup(t, root, outside)
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-dotdot",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": tc.path, "content": "data"},
+			}, ExecContext{Workdir: root})
+
+			want := tc.want(root, outside)
+			if tc.wantErr {
+				if !result.IsError || !strings.Contains(result.Content, "path escapes workdir") {
+					t.Fatalf("result = %+v, want path escapes workdir", result)
+				}
+				if _, err := os.Lstat(want); !os.IsNotExist(err) {
+					t.Fatalf("a file was written outside the workdir at %s (Lstat err %v)", want, err)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			if got, err := os.ReadFile(want); err != nil || string(got) != "data" {
+				t.Fatalf("target %s = %q (err %v), want %q", want, got, err, "data")
+			}
+		})
+	}
+}
+
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWriteFile_SymlinkLoopRejected pins that a final-component symlink loop
+// ends in an error instead of walking forever.
+func TestWriteFile_SymlinkLoopRejected(t *testing.T) {
+	root := t.TempDir()
+	mustSymlink(t, "b", filepath.Join(root, "a"))
+	mustSymlink(t, "a", filepath.Join(root, "b"))
+
+	result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-loop",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "a", "content": "data"},
+	}, ExecContext{Workdir: root})
+	if !result.IsError || !strings.Contains(result.Content, "too many levels of symbolic links") {
+		t.Fatalf("result = %+v, want a symlink loop error", result)
+	}
+}
