@@ -128,6 +128,8 @@ This enables `usage.cost` on supported proxy streaming paths. Without cost metad
 
 All providers except AWS Bedrock support response streaming via the `--stream` flag or the `stream = true` TOML field. If a provider does not support streaming, the setting is silently ignored and the request falls back to non-streaming.
 
+Each Agent Run resolves `stream` from its own agent definition, so a sub-agent can stream internally. A Nested Run's streamed text never reaches the parent's stdout; only the final text crosses the Nested Outcome.
+
 See [Run Flags — Streaming](cli/run-flags.md#streaming) for usage details and how streaming interacts with `--json`.
 
 ## AWS Bedrock

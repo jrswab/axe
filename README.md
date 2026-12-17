@@ -31,6 +31,7 @@ The compatibility promise for v1 releases is in [COMPATIBILITY.md](COMPATIBILITY
 - **Dry-run mode** — inspect resolved context without calling the LLM
 - **JSON output** — structured output with metadata for scripting
 - **Built-in tools** — file operations (read, write, edit, list) sandboxed to working directory; shell command execution; URL fetching; web search
+- **Artifact directories** — agents can write files outside the working directory; top-level runs keep or clean auto-created directories, and persistent sub-agent artifacts are attributed in the parent result
 - **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection)
 - **Token budgets** — cap cumulative token usage per agent run via `[budget]` config or `--max-tokens` flag
 - **MCP tool support** — connect to external MCP servers for additional tools via SSE or streamable-HTTP transport
@@ -488,7 +489,7 @@ Enable tools by adding them to the agent's `tools` field:
 tools = ["read_file", "list_directory", "run_command"]
 ```
 
-The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached.
+The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached. A successful sub-agent returns its final text unwrapped; a failed one returns `Error [<cause>]: sub-agent "<name>" failed - <detail>. You may retry or proceed without this result.`, where `<cause>` is one of `ceiling` (a spent token budget, the depth limit or the per-level deadline), `config`, `runtime` or `cancelled`. A budget spent mid-run keeps the partial text under a `Partial result:` marker.
 
 ### Path Security
 

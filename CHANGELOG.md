@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Honour a sub-agent's own `[retry]`, `params.response_format` and `stream` settings. A Nested Run now retries transient provider errors, sends its configured response format, and streams internally exactly as a top-level Agent Run with the same TOML does. Streamed text stays inside the Nested Run and the Nested Outcome remains the final text.
+- A Nested Run now resolves its own artifact lifecycle. An explicitly configured `artifacts.dir` persists and its files appear in the parent `Result` attributed to the sub-agent; an auto-created nested artifact directory is removed before the Nested Outcome returns. Artifact routing works at any nesting depth, and a sub-agent no longer writes into its parent's artifact directory.
+- A Nested Run rejects an `artifacts.dir` inside an ancestor's auto-created artifact directory that is removed when that ancestor ends, with `Error [config]: ...`, instead of reporting artifacts in the parent `Result` that no longer exist. `--keep-artifacts` keeps such a top-level directory, so the same configuration is accepted with it.
+- A top-level run no longer commits its memory entry when writing the reply to stdout fails (final text, `--json`, or streamed text). The exit status is unchanged.
+- `write_file` again writes through symlinks whose targets stay inside the workdir or artifact directory, including absolute targets under a relative `--workdir` and targets that do not exist yet; targets outside it, including through a dangling link chain, are still rejected.
+- A verbose Nested Run again prints the `[sub-agent]` `max_entries` memory warning with the `axe gc` hint.
+- The `call_agent` tool result now names a closed cause: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline, `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context. A token-ceiling stop is no longer reported as success; a mid-run budget stop keeps the partial text under a `Partial result:` marker. Top-level Agent Runs and `--json` field names, types and meanings are unchanged.
+
 ### Added
 - Optional `context_search` tool using Context.dev Highlights and source URLs; select it in `tools` and set `CONTEXT_DEV_API_KEY`. Existing Tavily `web_search` is unchanged.
 

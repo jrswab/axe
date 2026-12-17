@@ -68,11 +68,13 @@ OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate
 
 `params.cache_enabled` defaults to `true` when omitted; set it to `true` or `false` explicitly to choose whether Axe uses applicable cache hints. Each run uses its own agent definition, so a sub-agent does not inherit its parent's choice. OpenAI Chat caching is provider-managed and automatic; setting this to `false` does not disable it.
 
+`stream` and `[retry]` are also resolved per Agent Run from the agent's own definition. A sub-agent uses its own `stream` setting and `[retry]` block rather than its parent's. A Nested Run's streamed text stays internal: it never reaches the parent's stdout, and only the final text plus a closed cause crosses the Nested Outcome. The `call_agent` adapter projects that cause onto the tool result the parent model sees: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline (a mid-run budget stop keeps the partial text), `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context.
+
 For Anthropic Messages, an enabled hint marks the system prompt and preceding ordered tools as the static prefix. If the system is empty, it marks the last tool instead; if both are empty, Axe adds no breakpoint. Conversation messages, including tasks and sub-agent context, remain outside that breakpoint. Eligibility depends on provider and model constraints and cache availability; a hint does not guarantee a hit or savings.
 
 ### Response Format
 
-Constrain LLM output to a specific format via the `[params]` section. Forwarded by OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
+Constrain LLM output to a specific format via the `[params]` section. Each Agent Run resolves `params.response_format` from its own agent definition, so a sub-agent sends the format its TOML sets. Forwarded by OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
 
 ```toml
 # String shorthand
@@ -92,3 +94,22 @@ type = "object"
 | `text` | Default free-form text output |
 | `json_object` | Valid JSON object (provider-enforced at decoding time) |
 | `json_schema` | JSON matching the provided schema; requires `[params.response_format.schema]` |
+
+### Artifacts
+
+Artifacts let an agent write files outside its working directory. Enable the system and optionally pin a directory:
+
+```toml
+[artifacts]
+enabled = true
+dir = "artifacts"          # optional; a relative path resolves against the working directory
+default_write = false      # optional; write_file defaults to the artifact directory
+```
+
+Every Agent Run resolves its artifact lifecycle from its own definition:
+
+- With `dir` set, the directory persists after the run. A Nested Run's persistent artifacts are attributed to the sub-agent in the parent `Result` and `--json` `artifacts`. A Nested Run's `dir` must not lie inside an ancestor's auto-created directory that will be removed (for example `${AXE_ARTIFACT_DIR}/child` under an auto-created top-level directory without `--keep-artifacts`); the delegation fails with `Error [config]: ...` instead of reporting files that are about to be deleted.
+- With `enabled = true` and no `dir`, Axe creates a temporary directory under the XDG cache. A top-level run removes it at the end unless `--keep-artifacts` is set. A Nested Run's auto-created directory is always removed before the Nested Outcome returns, so its artifacts never reach the parent.
+- With artifacts disabled, artifact tool calls return `artifact directory not configured for this agent`.
+
+A sub-agent does not inherit its parent's artifact directory or settings; it uses its own `[artifacts]` block. `--artifact-dir` and `--keep-artifacts` apply only to the top-level Agent Run.

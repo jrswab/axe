@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
-	"github.com/jrswab/axe/internal/tool"
 )
 
 // Milestone 002 T2 (R1 integrated, R2, R3). Wire oracles use AWS's contracts, not Axe's request types:
@@ -134,10 +134,18 @@ func parityNested(t *testing.T, ctx context.Context, task, taskContext string) p
 	if err != nil {
 		t.Fatalf("load fixture config: %v", err)
 	}
-	return tool.ExecuteCallAgent(ctx, provider.ToolCall{
-		ID: "direct-delegation", Name: "call_agent",
-		Arguments: map[string]string{"agent": "parity-nested", "task": task, "context": taskContext},
-	}, tool.ExecuteOptions{GlobalConfig: cfg, AllowedAgents: []string{"parity-nested"}, MaxDepth: 3, Stderr: io.Discard})
+	return executeCallAgent(nestedRun{
+		call: provider.ToolCall{
+			ID: "direct-delegation", Name: "call_agent",
+			Arguments: map[string]string{"agent": "parity-nested", "task": task, "context": taskContext},
+		},
+		allowedAgents: []string{"parity-nested"},
+		searchDirs:    agent.BuildSearchDirs("", ""),
+		globalConfig:  cfg,
+		stderr:        io.Discard,
+		newProvider:   provider.New,
+		ceiling:       ceiling{ctx: ctx, maxDepth: 3},
+	})
 }
 
 type parityTransport func(*http.Request) (*http.Response, error)
@@ -908,10 +916,9 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 	case "response_decode":
 		reply = parityHTTP(200, tt.body)
 	}
-	attempts := 1
-	if who == "main" {
-		attempts = tt.mainAttempts
-	}
+	// Main and Nested Runs both resolve the fixture's [retry] block, so both
+	// make the same number of attempts.
+	attempts := tt.mainAttempts
 	script := make([]parityReplyFunc, attempts)
 	for i := range script {
 		script[i] = reply
@@ -921,12 +928,20 @@ func bedrockParityFailure(t *testing.T, who string, tt parityFailure) {
 	if who == "nested" {
 		got := parityNested(t, ctx, "Failure task.", "")
 		parityCount(t, exchanges, attempts, got)
-		// Nested exposes the string of the cause (not a typed HTTP status or error chain).
+		// Nested exposes the string of the cause (not a typed HTTP status or error chain),
+		// projected with the closed cause the call_agent adapter classified.
 		wantMessage := tt.message
 		if tt.category != "" {
 			wantMessage = string(tt.category) + ": " + wantMessage
 		}
-		want := provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error: sub-agent "parity-nested" failed - ` + wantMessage + `. You may retry or proceed without this result.`}
+		wantCause := "runtime"
+		if tt.name == "cancellation_after_request" {
+			// The retry wrapper, now shared with Main, returns the cancellation
+			// directly instead of the inner timeout ProviderError.
+			wantMessage = context.Canceled.Error()
+			wantCause = "cancelled"
+		}
+		want := provider.ToolResult{CallID: "direct-delegation", IsError: true, Content: `Error [` + wantCause + `]: sub-agent "parity-nested" failed - ` + wantMessage + `. You may retry or proceed without this result.`}
 		if got != want {
 			t.Errorf("Nested failure = %+v, want %+v", got, want)
 		}

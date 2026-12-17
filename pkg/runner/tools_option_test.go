@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
 )
 
@@ -240,13 +241,14 @@ tools = ["read_file"]
 }
 
 func TestTools_SubAgentNotInherited(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Delegating", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{"agent": "child-agent", "task": "say hello"}},
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Delegating", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
-		testutil.AnthropicResponse("hello from child"),
-		testutil.AnthropicResponse("done"),
-	})
+		textReply("hello from child"),
+		textReply("done"),
+	}}
 	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "parent-agent", `name = "parent-agent"
 model = "anthropic/claude-sonnet-4-20250514"
 tools = []
@@ -259,29 +261,29 @@ tools = ["read_file"]
 	if err := os.WriteFile(filepath.Join(tmpDir, "axe", "agents", "child-agent.toml"), []byte(childTOML), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
+	_, err := run(context.Background(), Options{
 		AgentName: "parent-agent",
 		Workdir:   t.TempDir(),
 		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
 		Tools:     []string{"write_file"},
-	})
+	}, nestedSeam(t, prov))
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("run() error = %v", err)
 	}
-	if mock.RequestCount() != 3 {
-		t.Fatalf("LLM request count = %d, want parent, child, parent", mock.RequestCount())
+	requests := prov.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("provider requests = %d, want parent, child, parent", len(requests))
 	}
-	if !strings.Contains(mock.Requests[0].Body, `"write_file"`) {
+	if !containsTool(requests[0], "write_file") {
 		t.Error("parent request lacks option tool write_file")
 	}
-	if !strings.Contains(mock.Requests[1].Body, `"read_file"`) {
+	if !containsTool(requests[1], "read_file") {
 		t.Error("child request lacks its TOML tool read_file")
 	}
-	if strings.Contains(mock.Requests[1].Body, `"write_file"`) {
+	if containsTool(requests[1], "write_file") {
 		t.Error("child request inherited the parent's option tool write_file")
 	}
 }

@@ -23,6 +23,8 @@ tools = ["read_file", "list_directory", "run_command"]
 | `call_agent` | Delegate a task to a sub-agent (controlled via `sub_agents`, not `tools`) |
 
 > **Note:** The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached.
+>
+> A successful sub-agent returns its final text unwrapped. A failed one returns `Error [<cause>]: sub-agent "<name>" failed - <detail>. You may retry or proceed without this result.`, where `<cause>` is one of `ceiling` (a spent token budget, the depth limit or the per-level deadline), `config`, `runtime` or `cancelled`. A budget spent mid-run keeps the partial text under a `Partial result:` marker, and validation failures return `Error [config]: <detail>` without a sub-agent name.
 
 ## Context search
 
@@ -58,4 +60,4 @@ Tool call outputs are truncated to **1024 bytes**. Truncated outputs end with `.
 
 ## Parallel Execution
 
-When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`.
+When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`. A nested run (a sub-agent started through `call_agent`) is the exception: its tool calls default to serial dispatch unless `[sub_agents_config] parallel = true` is explicitly set.

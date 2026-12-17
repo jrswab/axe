@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
 )
 
@@ -82,25 +83,18 @@ tools = ["run_command"]
 }
 
 func TestCommandEnv_SubAgentDoesNotInherit(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+	prov := &seamProvider{replies: []seamReply{
 		// Parent: read env, then delegate to the child.
-		testutil.AnthropicToolUseResponse("reading env", []testutil.MockToolCall{
-			{ID: "parent_tool_1", Name: "run_command", Input: map[string]string{"command": "env"}},
-		}),
-		testutil.AnthropicToolUseResponse("delegating", []testutil.MockToolCall{
-			{ID: "parent_tool_2", Name: "call_agent", Input: map[string]string{
-				"agent": "child-agent",
-				"task":  "read your environment",
-			}},
-		}),
+		toolReply("reading env", provider.ToolCall{ID: "parent_tool_1", Name: "run_command", Arguments: map[string]string{"command": "env"}}),
+		toolReply("delegating", provider.ToolCall{ID: "parent_tool_2", Name: "call_agent", Arguments: map[string]string{
+			"agent": "child-agent", "task": "read your environment",
+		}}),
 		// Child: read env, then finish.
-		testutil.AnthropicToolUseResponse("reading env", []testutil.MockToolCall{
-			{ID: "child_tool_1", Name: "run_command", Input: map[string]string{"command": "env"}},
-		}),
-		testutil.AnthropicResponse("child done"),
+		toolReply("reading env", provider.ToolCall{ID: "child_tool_1", Name: "run_command", Arguments: map[string]string{"command": "env"}}),
+		textReply("child done"),
 		// Parent: finish.
-		testutil.AnthropicResponse("parent done"),
-	})
+		textReply("parent done"),
+	}}
 	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "parent-agent", `name = "parent-agent"
 model = "anthropic/claude-sonnet-4-20250514"
 tools = ["run_command"]
@@ -113,33 +107,56 @@ tools = ["run_command"]
 	if err := os.WriteFile(filepath.Join(tmpDir, "axe", "agents", "child-agent.toml"), []byte(childTOML), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	stdout, stderr := newMockStdoutStderr()
 
 	const sentinel = "secret-sentinel-123"
-	if _, err := Run(context.Background(), Options{
+	if _, err := run(context.Background(), Options{
 		AgentName:  "parent-agent",
 		Workdir:    t.TempDir(),
 		Stdin:      strings.NewReader(""),
 		Stdout:     stdout,
 		Stderr:     stderr,
 		CommandEnv: []string{"GH_ENTERPRISE_TOKEN=" + sentinel},
-	}); err != nil {
-		t.Fatalf("Run() error = %v", err)
+	}, nestedSeam(t, prov)); err != nil {
+		t.Fatalf("run() error = %v", err)
 	}
-	if got := mock.RequestCount(); got != 5 {
-		t.Fatalf("RequestCount = %d, want 5", got)
+	requests := prov.Requests()
+	if got := len(requests); got != 5 {
+		t.Fatalf("provider requests = %d, want 5", got)
 	}
 
-	// Request 1 carries the parent's env output; request 3 the child's.
-	if !strings.Contains(mock.Requests[1].Body, "GH_ENTERPRISE_TOKEN="+sentinel) {
+	// Request 2 carries the parent's env output; request 4 the child's.
+	if !strings.Contains(toolResultText(requests[1]), "GH_ENTERPRISE_TOKEN="+sentinel) {
 		t.Error("parent run_command environment missing CommandEnv entry")
 	}
-	if strings.Contains(mock.Requests[3].Body, sentinel) {
+	// The isolation check is only meaningful if the child's command ran and
+	// printed its sandbox environment.
+	childResult, ok := toolResultFor(requests[3], "child_tool_1")
+	if !ok {
+		t.Fatal("request 4 carries no result for child_tool_1")
+	}
+	if childResult.IsError {
+		t.Fatalf("child run_command failed: %s", childResult.Content)
+	}
+	if !strings.Contains(childResult.Content, "TMPDIR=") {
+		t.Fatalf("child run_command output lacks the sandbox TMPDIR entry: %q", childResult.Content)
+	}
+	if strings.Contains(childResult.Content, sentinel) {
 		t.Error("child run_command environment inherited the parent's CommandEnv")
 	}
 }
 
+// toolResultFor returns the tool result for callID recorded in a request.
+func toolResultFor(req provider.Request, callID string) (provider.ToolResult, bool) {
+	for _, m := range req.Messages {
+		for _, r := range m.ToolResults {
+			if r.CallID == callID {
+				return r, true
+			}
+		}
+	}
+	return provider.ToolResult{}, false
+}
 func TestCommandEnv_InvalidEntriesConfigError(t *testing.T) {
 	const sentinel = "secret-sentinel-123"
 	tests := []struct {
