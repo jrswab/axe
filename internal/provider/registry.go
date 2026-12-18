@@ -43,10 +43,8 @@ type providerRow struct {
 var providerTable = []providerRow{
 	{name: "anthropic", keyEnv: "ANTHROPIC_API_KEY", keyRequired: true, defaultURL: defaultBaseURL,
 		build: func(s Settings) (Provider, error) { return NewAnthropic(s.APIKey, WithBaseURL(s.BaseURL)) }},
-	{name: "atlascloud", keyEnv: "ATLASCLOUD_API_KEY", keyRequired: true, defaultURL: defaultAtlasCloudBaseURL,
-		build: func(s Settings) (Provider, error) { return NewAtlasCloud(s.APIKey, s.BaseURL) }},
-	{name: "cheaperinference", keyEnv: "CHEAPER_INFERENCE_API_KEY", keyRequired: true, defaultURL: defaultCheaperInferenceBaseURL,
-		build: func(s Settings) (Provider, error) { return NewCheaperInference(s.APIKey, s.BaseURL) }},
+	openAIGatewayRow("atlascloud", "ATLASCLOUD_API_KEY", "Atlas Cloud", "https://api.atlascloud.ai/v1"),
+	openAIGatewayRow("cheaperinference", "CHEAPER_INFERENCE_API_KEY", "Cheaper Inference", "https://api.cheaperinference.com/v1"),
 	{name: "litellm", keyEnv: "LITELLM_API_KEY", keyRequired: true, defaultURL: defaultLiteLLMBaseURL,
 		build: func(s Settings) (Provider, error) { return NewLiteLLM(s.APIKey, s.BaseURL) }},
 	{name: "openai", keyEnv: "OPENAI_API_KEY", keyRequired: true, defaultURL: defaultOpenAIBaseURL,
@@ -75,16 +73,31 @@ var providerTable = []providerRow{
 			}
 			return NewOpenRouter(s.APIKey, opts...)
 		}},
-	{name: "runcrate", keyEnv: "RUNCRATE_API_KEY", keyRequired: true, defaultURL: defaultRuncrateBaseURL,
-		build: func(s Settings) (Provider, error) { return NewRuncrate(s.APIKey, s.BaseURL) }},
+	openAIGatewayRow("runcrate", "RUNCRATE_API_KEY", "Runcrate", "https://api.runcrate.ai/v1"),
 	{name: "edenai", keyEnv: "EDENAI_API_KEY", keyRequired: true, defaultURL: defaultEdenAIBaseURL,
 		build: func(s Settings) (Provider, error) { return NewEdenAI(s.APIKey, s.BaseURL) }},
-	{name: "standardcompute", keyEnv: "STANDARDCOMPUTE_API_KEY", keyRequired: true, defaultURL: defaultStandardComputeBaseURL,
-		build: func(s Settings) (Provider, error) { return NewStandardCompute(s.APIKey, s.BaseURL) }},
-	{name: "llmtr", keyEnv: "LLMTR_API_KEY", keyRequired: true, defaultURL: defaultLLMTRBaseURL,
-		build: func(s Settings) (Provider, error) { return NewLLMTR(s.APIKey, s.BaseURL) }},
-	{name: "morse", keyEnv: "MORSE_API_KEY", keyRequired: true, defaultURL: defaultMorseBaseURL,
-		build: func(s Settings) (Provider, error) { return NewMorse(s.APIKey, s.BaseURL) }},
+	openAIGatewayRow("standardcompute", "STANDARDCOMPUTE_API_KEY", "Standard Compute", "https://api.stdcmpt.com/v1"),
+	openAIGatewayRow("llmtr", "LLMTR_API_KEY", "LLMTR", "https://llmtr.com/v1"),
+	openAIGatewayRow("morse", "MORSE_API_KEY", "Morse", "https://inference.trymorse.ai/v1"),
+}
+
+// openAIGatewayRow returns the row for an OpenAI-compatible gateway that
+// needs only an API key and a base URL. label names the gateway in the
+// missing-key error.
+// @anchor:provider:entry Configure an OpenAI-compatible gateway's endpoint and require its API key.
+func openAIGatewayRow(name, keyEnv, label, defaultURL string) providerRow {
+	return providerRow{
+		name: name, keyEnv: keyEnv, keyRequired: true, defaultURL: defaultURL,
+		build: func(s Settings) (Provider, error) {
+			if s.APIKey == "" {
+				return nil, &ProviderError{
+					Category: ErrCategoryAuth,
+					Message:  label + " API key is required; set " + keyEnv,
+				}
+			}
+			return NewOpenAI(s.APIKey, WithOpenAIBaseURL(s.BaseURL))
+		},
+	}
 }
 
 // lookupProvider returns the table row for name, or an unsupported-provider

@@ -374,6 +374,8 @@ axe/
 
 ### Adding a New Provider
 
+An OpenAI-compatible gateway that needs only an API key and a base URL is one row: add `openAIGatewayRow(name, keyEnv, label, defaultURL)` to the provider table in `internal/provider/registry.go`, add its default URL and missing-key error to `TestGatewayRows` in `internal/provider/gateway_test.go`, and update documentation. For any other provider:
+
 1. Create `internal/provider/myprovider.go`
 2. Implement `Provider` interface with `Send()` method
 3. Implement request/response conversion

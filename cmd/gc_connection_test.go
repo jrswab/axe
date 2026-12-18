@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,10 @@ func TestGC_ProviderConnectionErrors(t *testing.T) {
 	_, unsupported := provider.Resolve("fakeprovider/x", config.ProviderConfig{}, func(string) string { return "" }, provider.Overrides{})
 	if unsupported == nil {
 		t.Fatal("Resolve(fakeprovider/x) succeeded, want unsupported provider")
+	}
+	// An independent check on the derived text's shape.
+	if wantPrefix := `unsupported provider "fakeprovider": supported providers are anthropic, `; !strings.HasPrefix(unsupported.Error(), wantPrefix) {
+		t.Fatalf("unsupported-provider text = %q, want prefix %q", unsupported.Error(), wantPrefix)
 	}
 
 	tests := []struct {

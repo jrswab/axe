@@ -325,25 +325,29 @@ func TestConnect(t *testing.T) {
 
 // TestConnect_DefaultBaseURL checks that Connect, given no base URL, builds
 // each provider with the same base URL its constructor uses when given none,
-// so a wrong default constant cannot send a key to another host.
+// or, for the OpenAI-compatible gateway rows that have no constructor of
+// their own, with the gateway's literal endpoint. A wrong default cannot send
+// a key to another host.
 func TestConnect_DefaultBaseURL(t *testing.T) {
 	const key = "k"
 	ctorDefault := map[string]func() (Provider, error){
-		"anthropic":        func() (Provider, error) { return NewAnthropic(key) },
-		"atlascloud":       func() (Provider, error) { return NewAtlasCloud(key, "") },
-		"cheaperinference": func() (Provider, error) { return NewCheaperInference(key, "") },
-		"litellm":          func() (Provider, error) { return NewLiteLLM(key, "") },
-		"openai":           func() (Provider, error) { return NewOpenAI(key) },
-		"ollama":           func() (Provider, error) { return NewOllama() },
-		"opencode":         func() (Provider, error) { return NewOpenCode(key) },
-		"google":           func() (Provider, error) { return NewGemini(key) },
-		"minimax":          func() (Provider, error) { return NewMiniMax(key) },
-		"openrouter":       func() (Provider, error) { return NewOpenRouter(key) },
-		"runcrate":         func() (Provider, error) { return NewRuncrate(key, "") },
-		"edenai":           func() (Provider, error) { return NewEdenAI(key, "") },
-		"standardcompute":  func() (Provider, error) { return NewStandardCompute(key, "") },
-		"llmtr":            func() (Provider, error) { return NewLLMTR(key, "") },
-		"morse":            func() (Provider, error) { return NewMorse(key, "") },
+		"anthropic":  func() (Provider, error) { return NewAnthropic(key) },
+		"litellm":    func() (Provider, error) { return NewLiteLLM(key, "") },
+		"openai":     func() (Provider, error) { return NewOpenAI(key) },
+		"ollama":     func() (Provider, error) { return NewOllama() },
+		"opencode":   func() (Provider, error) { return NewOpenCode(key) },
+		"google":     func() (Provider, error) { return NewGemini(key) },
+		"minimax":    func() (Provider, error) { return NewMiniMax(key) },
+		"openrouter": func() (Provider, error) { return NewOpenRouter(key) },
+		"edenai":     func() (Provider, error) { return NewEdenAI(key, "") },
+	}
+	gatewayDefault := map[string]string{
+		"atlascloud":       "https://api.atlascloud.ai/v1",
+		"cheaperinference": "https://api.cheaperinference.com/v1",
+		"runcrate":         "https://api.runcrate.ai/v1",
+		"standardcompute":  "https://api.stdcmpt.com/v1",
+		"llmtr":            "https://llmtr.com/v1",
+		"morse":            "https://inference.trymorse.ai/v1",
 	}
 
 	for _, row := range providerTable {
@@ -351,20 +355,24 @@ func TestConnect_DefaultBaseURL(t *testing.T) {
 			continue
 		}
 		t.Run(row.name, func(t *testing.T) {
-			ctor, ok := ctorDefault[row.name]
-			if !ok {
-				t.Fatalf("no constructor default registered for %q", row.name)
-			}
-			want, err := ctor()
-			if err != nil {
-				t.Fatalf("constructor error: %v", err)
+			want, isGateway := gatewayDefault[row.name]
+			if !isGateway {
+				ctor, ok := ctorDefault[row.name]
+				if !ok {
+					t.Fatalf("no constructor default registered for %q", row.name)
+				}
+				p, err := ctor()
+				if err != nil {
+					t.Fatalf("constructor error: %v", err)
+				}
+				want = baseURLOf(t, p)
 			}
 			got, err := Connect(Settings{Provider: row.name, APIKey: key})
 			if err != nil {
 				t.Fatalf("Connect error: %v", err)
 			}
-			if g, w := baseURLOf(t, got), baseURLOf(t, want); g != w {
-				t.Errorf("base URL = %q, want constructor default %q", g, w)
+			if g := baseURLOf(t, got); g != want {
+				t.Errorf("base URL = %q, want default %q", g, want)
 			}
 		})
 	}
@@ -378,21 +386,9 @@ func baseURLOf(t *testing.T, p Provider) string {
 		return v.baseURL
 	case *OpenAI:
 		return v.baseURL
-	case *AtlasCloud:
-		return v.baseURL
-	case *CheaperInference:
-		return v.baseURL
 	case *LiteLLM:
 		return v.baseURL
-	case *Runcrate:
-		return v.baseURL
 	case *EdenAI:
-		return v.baseURL
-	case *StandardCompute:
-		return v.baseURL
-	case *LLMTR:
-		return v.baseURL
-	case *Morse:
 		return v.baseURL
 	case *Ollama:
 		return v.baseURL
