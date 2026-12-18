@@ -341,6 +341,8 @@ func TestConnect_DefaultBaseURL(t *testing.T) {
 		"openrouter": func() (Provider, error) { return NewOpenRouter(key) },
 		"edenai":     func() (Provider, error) { return NewEdenAI(key, "") },
 	}
+	// These literals deliberately duplicate TestGatewayRows: an independent
+	// check of the gateway rows' default URLs.
 	gatewayDefault := map[string]string{
 		"atlascloud":       "https://api.atlascloud.ai/v1",
 		"cheaperinference": "https://api.cheaperinference.com/v1",

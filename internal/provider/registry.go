@@ -32,6 +32,8 @@ type providerRow struct {
 	// constructor derives it (Bedrock derives it from the region).
 	defaultURL string
 	extra      extraSetting
+	// gateway marks a row built by openAIGatewayRow.
+	gateway bool
 	// build constructs the provider from settings whose BaseURL already
 	// carries the row's default.
 	build func(s Settings) (Provider, error)
@@ -87,7 +89,7 @@ var providerTable = []providerRow{
 // @anchor:provider:entry Configure an OpenAI-compatible gateway's endpoint and require its API key.
 func openAIGatewayRow(name, keyEnv, label, defaultURL string) providerRow {
 	return providerRow{
-		name: name, keyEnv: keyEnv, keyRequired: true, defaultURL: defaultURL,
+		name: name, keyEnv: keyEnv, keyRequired: true, defaultURL: defaultURL, gateway: true,
 		build: func(s Settings) (Provider, error) {
 			if s.APIKey == "" {
 				return nil, &ProviderError{

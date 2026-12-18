@@ -42,6 +42,17 @@ func TestGatewayRows(t *testing.T) {
 		{name: "llmtr", defaultURL: "https://llmtr.com/v1", missingKey: "LLMTR API key is required; set LLMTR_API_KEY"},
 	}
 
+	// Every gateway row in the table must have an entry above.
+	listed := map[string]bool{}
+	for _, gw := range gateways {
+		listed[gw.name] = true
+	}
+	for _, row := range providerTable {
+		if row.gateway != listed[row.name] {
+			t.Errorf("provider table gateway row %q: gateway = %t, listed in TestGatewayRows = %t", row.name, row.gateway, listed[row.name])
+		}
+	}
+
 	for _, gw := range gateways {
 		t.Run(gw.name, func(t *testing.T) {
 			for _, tt := range []struct {
