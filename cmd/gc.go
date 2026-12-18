@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -127,28 +128,18 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		return &ExitError{Code: 2, Err: err}
 	}
 
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	region := globalCfg.ResolveRegion(provName)
-
-	// For bedrock, use region as apiKey parameter and clear baseURL
-	if provName == "bedrock" {
-		if region == "" {
-			return &ExitError{Code: 2, Err: fmt.Errorf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = "" // Don't pass baseURL to bedrock
+	settings, err := provider.Resolve(modelStr, globalCfg.Providers[provName], os.Getenv, provider.Overrides{})
+	if err != nil {
+		return gcConnectionError(err)
 	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return &ExitError{Code: 2, Err: fmt.Errorf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
-	}
+	// gc keeps its current behavior and does not send OpenRouter
+	// attribution headers.
+	settings.Attribution = provider.Attribution{}
 
 	// Step 8: Create provider (Req 3.7)
-	prov, err := provider.New(provName, apiKey, baseURL)
+	prov, err := provider.Connect(settings)
 	if err != nil {
-		return &ExitError{Code: 1, Err: err}
+		return gcConnectionError(err)
 	}
 
 	// Step 9: Build and send LLM request (Req 3.7)
@@ -246,4 +237,17 @@ func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
 	}
 
 	return nil
+}
+
+// gcConnectionError maps a Provider connection error to gc's exit codes: 2
+// for a missing setting, 1 otherwise. The message is the underlying error's.
+func gcConnectionError(err error) error {
+	var connErr *provider.ConnectionError
+	if errors.As(err, &connErr) {
+		if connErr.Kind == provider.KindConfig {
+			return &ExitError{Code: 2, Err: connErr.Err}
+		}
+		err = connErr.Err
+	}
+	return &ExitError{Code: 1, Err: err}
 }

@@ -379,8 +379,8 @@ axe/
 3. Implement request/response conversion
 4. Implement error handling and categorization
 5. Add constructor (e.g., `NewMyProvider()`)
-6. Register in `internal/provider/registry.go` `New()`
-7. Add to `Supported()` function
+6. Add a row to the provider table in `internal/provider/registry.go` (name, API key env var, whether a key is required, default URL, extra settings, and constructor)
+7. Add the row's cases to `TestProviderTable` and `TestResolve` in `internal/provider/connection_test.go`
 8. Write tests in `internal/provider/myprovider_test.go`
 9. Add integration test in `cmd/run_integration_test.go`
 10. Update documentation

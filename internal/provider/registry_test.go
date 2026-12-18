@@ -300,26 +300,6 @@ func TestNew_MissingAPIKeyOpenAI(t *testing.T) {
 	}
 }
 
-func TestSupported_KnownProviders(t *testing.T) {
-	for _, name := range []string{"anthropic", "atlascloud", "cheaperinference", "litellm", "openai", "ollama", "google", "minimax", "bedrock", "openrouter", "opencode", "runcrate", "edenai", "standardcompute", "llmtr", "morse"} {
-		if !Supported(name) {
-			t.Errorf("expected %q to be supported", name)
-		}
-	}
-}
-
-func TestSupported_UnknownProvider(t *testing.T) {
-	if Supported("groq") {
-		t.Error("expected 'groq' to not be supported")
-	}
-	if Supported("") {
-		t.Error("expected empty string to not be supported")
-	}
-	if Supported("Anthropic") {
-		t.Error("expected 'Anthropic' (mixed case) to not be supported")
-	}
-}
-
 func TestNew_OpenRouter(t *testing.T) {
 	p, err := New("openrouter", "test-key", "")
 	if err != nil {
@@ -350,12 +330,6 @@ func TestNew_OpenRouterMissingAPIKey(t *testing.T) {
 	}
 }
 
-func TestSupported_OpenRouter(t *testing.T) {
-	if !Supported("openrouter") {
-		t.Error("expected 'openrouter' to be supported")
-	}
-}
-
 func TestNew_OpenCode(t *testing.T) {
 	p, err := New("opencode", "test-key", "")
 	if err != nil {
@@ -383,12 +357,6 @@ func TestNew_OpenCodeMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_OpenCode(t *testing.T) {
-	if !Supported("opencode") {
-		t.Error("expected 'opencode' to be supported")
 	}
 }
 
@@ -434,12 +402,6 @@ func TestNew_GoogleMissingAPIKey(t *testing.T) {
 	}
 }
 
-func TestSupported_Google(t *testing.T) {
-	if !Supported("google") {
-		t.Error("expected 'google' to be supported")
-	}
-}
-
 func TestNew_MiniMax(t *testing.T) {
 	p, err := New("minimax", "test-key", "")
 	if err != nil {
@@ -467,12 +429,6 @@ func TestNew_MiniMaxMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_MiniMax(t *testing.T) {
-	if !Supported("minimax") {
-		t.Error("expected 'minimax' to be supported")
 	}
 }
 
@@ -510,11 +466,5 @@ func TestNew_EdenAIMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_EdenAI(t *testing.T) {
-	if !Supported("edenai") {
-		t.Error("expected 'edenai' to be supported")
 	}
 }

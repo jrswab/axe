@@ -16,10 +16,10 @@ import (
 	"github.com/jrswab/axe/internal/tool"
 )
 
-// newProviderFunc constructs a provider for a resolved provider name, API key
-// and base URL. Run injects provider.New; tests inject a fake so a Nested Run
-// can be exercised without an HTTP server.
-type newProviderFunc func(providerName, apiKey, baseURL string) (provider.Provider, error)
+// newProviderFunc constructs a provider from resolved Provider connection
+// settings. Run injects provider.Connect; tests inject a fake so a run can be
+// exercised without an HTTP server and its resolved settings asserted.
+type newProviderFunc func(settings provider.Settings) (provider.Provider, error)
 
 // @anchor:agent-run:ceiling The Ceiling-shaped value a Nested Run request
 // carries: remaining tokens (the parent's shared tracker), the per-level

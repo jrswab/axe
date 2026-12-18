@@ -123,7 +123,8 @@ model = "anthropic/claude-sonnet-4-20250514"
 	tracker := budget.New(20)
 	// The sibling spends the shared budget while this run's setup constructs
 	// the provider: the last setup step before the send.
-	newProvider := func(providerName, apiKey, baseURL string) (provider.Provider, error) {
+	newProvider := func(s provider.Settings) (provider.Provider, error) {
+		providerName := s.Provider
 		if providerName != "anthropic" {
 			t.Errorf("nested provider = %q, want anthropic", providerName)
 		}

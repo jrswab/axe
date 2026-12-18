@@ -1,133 +1,112 @@
 package provider
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// supportedProviders lists all provider names accepted by New.
-var supportedProviders = map[string]bool{
-	"anthropic":        true,
-	"atlascloud":       true,
-	"cheaperinference": true,
-	"litellm":          true,
-	"openai":           true,
-	"ollama":           true,
-	"opencode":         true,
-	"google":           true,
-	"minimax":          true,
-	"bedrock":          true,
-	"openrouter":       true,
-	"edenai":           true,
-	"runcrate":         true,
-	"standardcompute":  true,
-	"morse":            true,
-	"llmtr":            true,
+// extraSetting names the provider-specific settings a row resolves beyond the
+// API key and base URL.
+type extraSetting int
+
+const (
+	// The zero value resolves only the API key and base URL.
+	_ extraSetting = iota
+	// extraRegion resolves Settings.Region and nothing else: the row takes
+	// no API key and ignores any base URL (AWS Bedrock).
+	extraRegion
+	// extraAttribution also resolves Settings.Attribution (OpenRouter).
+	extraAttribution
+)
+
+// providerRow is one entry in the provider table.
+type providerRow struct {
+	// name is the model-string prefix, for example "anthropic".
+	name string
+	// keyEnv is the environment variable holding the API key; empty means
+	// the API key comes only from an override or config.toml.
+	keyEnv string
+	// keyRequired makes a missing API key a configuration error.
+	keyRequired bool
+	// defaultURL is used when no base URL is resolved; empty means the
+	// constructor derives it (Bedrock derives it from the region).
+	defaultURL string
+	extra      extraSetting
+	// build constructs the provider from settings whose BaseURL already
+	// carries the row's default.
+	build func(s Settings) (Provider, error)
 }
 
-// Supported reports whether providerName is a known provider.
-func Supported(providerName string) bool {
-	return supportedProviders[providerName]
+// providerTable lists every supported provider. Its order is the order of the
+// names in the unsupported-provider error.
+// @anchor:provider:configuration Provider table: model prefix, credential env var, key requirement, default URL and extra settings.
+var providerTable = []providerRow{
+	{name: "anthropic", keyEnv: "ANTHROPIC_API_KEY", keyRequired: true, defaultURL: defaultBaseURL,
+		build: func(s Settings) (Provider, error) { return NewAnthropic(s.APIKey, WithBaseURL(s.BaseURL)) }},
+	{name: "atlascloud", keyEnv: "ATLASCLOUD_API_KEY", keyRequired: true, defaultURL: defaultAtlasCloudBaseURL,
+		build: func(s Settings) (Provider, error) { return NewAtlasCloud(s.APIKey, s.BaseURL) }},
+	{name: "cheaperinference", keyEnv: "CHEAPER_INFERENCE_API_KEY", keyRequired: true, defaultURL: defaultCheaperInferenceBaseURL,
+		build: func(s Settings) (Provider, error) { return NewCheaperInference(s.APIKey, s.BaseURL) }},
+	{name: "litellm", keyEnv: "LITELLM_API_KEY", keyRequired: true, defaultURL: defaultLiteLLMBaseURL,
+		build: func(s Settings) (Provider, error) { return NewLiteLLM(s.APIKey, s.BaseURL) }},
+	{name: "openai", keyEnv: "OPENAI_API_KEY", keyRequired: true, defaultURL: defaultOpenAIBaseURL,
+		build: func(s Settings) (Provider, error) { return NewOpenAI(s.APIKey, WithOpenAIBaseURL(s.BaseURL)) }},
+	{name: "ollama", defaultURL: defaultOllamaBaseURL,
+		build: func(s Settings) (Provider, error) { return NewOllama(WithOllamaBaseURL(s.BaseURL)) }},
+	{name: "opencode", keyEnv: "OPENCODE_API_KEY", keyRequired: true, defaultURL: defaultOpenCodeBaseURL,
+		build: func(s Settings) (Provider, error) { return NewOpenCode(s.APIKey, WithOpenCodeBaseURL(s.BaseURL)) }},
+	{name: "google", keyEnv: "GEMINI_API_KEY", keyRequired: true, defaultURL: defaultGeminiBaseURL,
+		build: func(s Settings) (Provider, error) { return NewGemini(s.APIKey, WithGeminiBaseURL(s.BaseURL)) }},
+	{name: "minimax", keyEnv: "MINIMAX_API_KEY", keyRequired: true, defaultURL: defaultMiniMaxBaseURL,
+		build: func(s Settings) (Provider, error) { return NewMiniMax(s.APIKey, WithBaseURL(s.BaseURL)) }},
+	{name: "bedrock", extra: extraRegion,
+		build: func(s Settings) (Provider, error) { return NewBedrock(s.Region) }},
+	{name: "openrouter", keyEnv: "OPENROUTER_API_KEY", keyRequired: true, defaultURL: defaultOpenRouterBaseURL, extra: extraAttribution,
+		build: func(s Settings) (Provider, error) {
+			opts := []OpenRouterOption{WithOpenRouterBaseURL(s.BaseURL)}
+			if s.Attribution.Referer != "" {
+				opts = append(opts, WithReferer(s.Attribution.Referer))
+			}
+			if s.Attribution.Title != "" {
+				opts = append(opts, WithTitle(s.Attribution.Title))
+			}
+			if s.Attribution.Categories != "" {
+				opts = append(opts, WithCategories(s.Attribution.Categories))
+			}
+			return NewOpenRouter(s.APIKey, opts...)
+		}},
+	{name: "runcrate", keyEnv: "RUNCRATE_API_KEY", keyRequired: true, defaultURL: defaultRuncrateBaseURL,
+		build: func(s Settings) (Provider, error) { return NewRuncrate(s.APIKey, s.BaseURL) }},
+	{name: "edenai", keyEnv: "EDENAI_API_KEY", keyRequired: true, defaultURL: defaultEdenAIBaseURL,
+		build: func(s Settings) (Provider, error) { return NewEdenAI(s.APIKey, s.BaseURL) }},
+	{name: "standardcompute", keyEnv: "STANDARDCOMPUTE_API_KEY", keyRequired: true, defaultURL: defaultStandardComputeBaseURL,
+		build: func(s Settings) (Provider, error) { return NewStandardCompute(s.APIKey, s.BaseURL) }},
+	{name: "llmtr", keyEnv: "LLMTR_API_KEY", keyRequired: true, defaultURL: defaultLLMTRBaseURL,
+		build: func(s Settings) (Provider, error) { return NewLLMTR(s.APIKey, s.BaseURL) }},
+	{name: "morse", keyEnv: "MORSE_API_KEY", keyRequired: true, defaultURL: defaultMorseBaseURL,
+		build: func(s Settings) (Provider, error) { return NewMorse(s.APIKey, s.BaseURL) }},
 }
 
-// New creates a Provider by dispatching to the correct constructor based on providerName.
-// @anchor:provider:entry Select the provider implementation for a configured model prefix.
+// lookupProvider returns the table row for name, or an unsupported-provider
+// error listing every supported name.
+func lookupProvider(name string) (providerRow, error) {
+	names := make([]string, len(providerTable))
+	for i, row := range providerTable {
+		if row.name == name {
+			return row, nil
+		}
+		names[i] = row.name
+	}
+	return providerRow{}, fmt.Errorf("unsupported provider %q: supported providers are %s", name, strings.Join(names, ", "))
+}
+
+// New creates a Provider from a provider name, API key and base URL. For
+// bedrock, apiKey carries the region and baseURL is ignored. The Agent Run
+// uses Resolve and Connect instead.
 func New(providerName, apiKey, baseURL string) (Provider, error) {
-	switch providerName {
-	case "anthropic":
-		var opts []AnthropicOption
-		if baseURL != "" {
-			opts = append(opts, WithBaseURL(baseURL))
-		}
-		return NewAnthropic(apiKey, opts...)
-
-	case "atlascloud":
-		return NewAtlasCloud(apiKey, baseURL)
-
-	case "cheaperinference":
-		return NewCheaperInference(apiKey, baseURL)
-
-	case "litellm":
-		return NewLiteLLM(apiKey, baseURL)
-
-	case "openai":
-		var opts []OpenAIOption
-		if baseURL != "" {
-			opts = append(opts, WithOpenAIBaseURL(baseURL))
-		}
-		return NewOpenAI(apiKey, opts...)
-
-	case "ollama":
-		var opts []OllamaOption
-		if baseURL != "" {
-			opts = append(opts, WithOllamaBaseURL(baseURL))
-		}
-		return NewOllama(opts...)
-
-	case "opencode":
-		var opts []OpenCodeOption
-		if baseURL != "" {
-			opts = append(opts, WithOpenCodeBaseURL(baseURL))
-		}
-		return NewOpenCode(apiKey, opts...)
-
-	case "google":
-		var opts []GeminiOption
-		if baseURL != "" {
-			opts = append(opts, WithGeminiBaseURL(baseURL))
-		}
-		return NewGemini(apiKey, opts...)
-
-	case "minimax":
-		var opts []AnthropicOption
-		if baseURL != "" {
-			opts = append(opts, WithBaseURL(baseURL))
-		}
-		return NewMiniMax(apiKey, opts...)
-
-	case "bedrock":
-		// For bedrock, apiKey contains the region (set by cmd/run.go and cmd/gc.go)
-		// baseURL is not used for bedrock
-		return NewBedrock(apiKey)
-
-	case "openrouter":
-		var opts []OpenRouterOption
-		if baseURL != "" {
-			opts = append(opts, WithOpenRouterBaseURL(baseURL))
-		}
-		return NewOpenRouter(apiKey, opts...)
-
-	case "edenai":
-		return NewEdenAI(apiKey, baseURL)
-
-	case "runcrate":
-		return NewRuncrate(apiKey, baseURL)
-
-	case "standardcompute":
-		return NewStandardCompute(apiKey, baseURL)
-
-	case "morse":
-		return NewMorse(apiKey, baseURL)
-
-	case "llmtr":
-		return NewLLMTR(apiKey, baseURL)
-
-	default:
-		return nil, fmt.Errorf("unsupported provider %q: supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse", providerName)
+	s := Settings{Provider: providerName, APIKey: apiKey, BaseURL: baseURL}
+	if providerName == "bedrock" {
+		s = Settings{Provider: providerName, Region: apiKey}
 	}
-}
-
-// NewOpenRouterProvider creates an OpenRouter provider with attribution headers.
-func NewOpenRouterProvider(apiKey, baseURL, referer, title, categories string) (Provider, error) {
-	var opts []OpenRouterOption
-	if baseURL != "" {
-		opts = append(opts, WithOpenRouterBaseURL(baseURL))
-	}
-	if referer != "" {
-		opts = append(opts, WithReferer(referer))
-	}
-	if title != "" {
-		opts = append(opts, WithTitle(title))
-	}
-	if categories != "" {
-		opts = append(opts, WithCategories(categories))
-	}
-	return NewOpenRouter(apiKey, opts...)
+	return Connect(s)
 }
