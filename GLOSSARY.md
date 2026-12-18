@@ -32,3 +32,7 @@ _Avoid_: budget (for the imposed portion), quota, limit
 **Agent definition**:
 The declarative configuration of an agent — its TOML file (name, model, system prompt, skill, files, tools, sub-agents). A definition is static; an Agent Run is one execution of it. Never use "agent" alone when the distinction between definition and execution matters.
 _Avoid_: agent spec, agent config (when referring to the executed instance)
+
+**Provider connection**:
+Turning a `provider/model-name` string into a ready-to-use provider for one Agent Run or one `axe gc` call. It resolves each setting in a fixed order — an explicit override where one exists, then environment variables, then `config.toml` — and then constructs the provider, using the provider's default base URL when none was resolved. Both the Agent Run and `axe gc` connect through it. Execution policy that belongs to the Agent Run, such as the token budget and retry, is applied around the connected provider, not inside the connection.
+_Avoid_: provider setup, provider factory, provider registry (for the whole concept)

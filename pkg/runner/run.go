@@ -48,7 +48,7 @@ type toolExecResult struct {
 
 // Run executes an agent with the given options and returns the result.
 func Run(ctx context.Context, opts Options) (*Result, error) {
-	return run(ctx, opts, provider.New)
+	return run(ctx, opts, provider.Connect)
 }
 
 func mcpServerConfigs(in []MCPServer) []agent.MCPServerConfig {
@@ -650,50 +650,17 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		cancel = timeoutCancel
 	}
 
-	// Step 14: Resolve API key and validate
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	if opts.APIKey != "" {
-		apiKey = opts.APIKey
-	}
-	if opts.BaseURL != "" {
-		baseURL = opts.BaseURL
-	}
-	region := globalCfg.ResolveRegion(provName)
-
-	if provName == "bedrock" {
-		// @anchor:provider:configuration Match Main's Bedrock region and AWS
-		// credential setup for Nested Runs.
-		if region == "" {
-			return nil, nil, &ConfigError{Msg: fmt.Sprintf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = ""
-	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return nil, nil, &ConfigError{Msg: fmt.Sprintf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
-	}
-
-	// Step 15: Create provider
-	var prov provider.Provider
-	if provName == "openrouter" {
-		// OpenRouter is the one provider that bypasses the injected seam: its
-		// attribution headers resolve from the global config, which the seam's
-		// (provider name, apiKey, baseURL) signature cannot carry.
-		prov, err = provider.NewOpenRouterProvider(apiKey, baseURL, globalCfg.ResolveReferer(provName), globalCfg.ResolveTitle(provName), globalCfg.ResolveCategories(provName))
-	} else {
-		prov, err = newProvider(provName, apiKey, baseURL)
-	}
+	// Step 14-15: Connect the provider.
+	// @anchor:provider:configuration Main and Nested Runs connect through the
+	// same Provider connection, so Bedrock region validation and AWS credential
+	// setup match; only a Nested Bedrock setup error is cleaned up here.
+	settings, err := provider.Resolve(cfg.Model, globalCfg.Providers[provName], os.Getenv, provider.Overrides{APIKey: opts.APIKey, BaseURL: opts.BaseURL})
 	if err != nil {
-		if nested != nil && provName == "bedrock" {
-			// Keep Nested Bedrock setup diagnostics free of local
-			// credential-file details, as before the move (see
-			// provider.BedrockSetupDiagnostic).
-			return nil, nil, &RuntimeError{Msg: "failed to create provider", Err: errors.New(provider.BedrockSetupDiagnostic(err))}
-		}
-		return nil, nil, &RuntimeError{Msg: "failed to create provider", Err: err}
+		return nil, nil, providerSetupError(err, nested != nil && provName == "bedrock")
+	}
+	prov, err := newProvider(settings)
+	if err != nil {
+		return nil, nil, providerSetupError(err, nested != nil && provName == "bedrock")
 	}
 
 	// @anchor:provider:budget The budget guard sits under the retry decorator:
@@ -1656,19 +1623,23 @@ func truncateOutput(s string) string {
 }
 
 func parseModel(model string) (providerName, modelName string, err error) {
-	idx := strings.Index(model, "/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("invalid model format %q: expected provider/model-name", model)
+	return provider.ParseModel(model)
+}
+
+// providerSetupError maps a Provider connection error onto the Agent Run's
+// error types: a KindConfig error becomes a ConfigError carrying its message,
+// anything else a RuntimeError. nestedBedrock keeps a Nested Bedrock setup
+// error free of local credential-file details (see
+// provider.BedrockSetupDiagnostic).
+func providerSetupError(err error, nestedBedrock bool) error {
+	kind, err := provider.ClassifyConnectionError(err)
+	if kind == provider.KindConfig {
+		return &ConfigError{Msg: err.Error()}
 	}
-	providerName = model[:idx]
-	modelName = model[idx+1:]
-	if providerName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty provider", model)
+	if nestedBedrock {
+		return &RuntimeError{Msg: "failed to create provider", Err: errors.New(provider.BedrockSetupDiagnostic(err))}
 	}
-	if modelName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
-	}
-	return providerName, modelName, nil
+	return &RuntimeError{Msg: "failed to create provider", Err: err}
 }
 
 // @anchor:provider:budget budgetGuardProvider refuses a send once the shared

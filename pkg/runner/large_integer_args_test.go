@@ -404,7 +404,8 @@ tools = ["read_file"]
 			return ToolDecision{Action: ToolAllow}, nil
 		},
 		ToolObserver: func(_ context.Context, event ToolEvent) { events = append(events, event) },
-	}, func(name, region, baseURL string) (provider.Provider, error) {
+	}, func(s provider.Settings) (provider.Provider, error) {
+		name, region, baseURL := s.Provider, s.Region, s.BaseURL
 		if name != "bedrock" || region != "us-east-1" || baseURL != "" {
 			t.Errorf("provider args = %q %q %q", name, region, baseURL)
 		}

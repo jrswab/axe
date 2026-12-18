@@ -374,13 +374,34 @@ axe/
 
 ### Adding a New Provider
 
+#### OpenAI-compatible gateway
+
+A gateway that needs only an API key and a base URL is one table row:
+
+1. Add `openAIGatewayRow(name, keyEnv, label, defaultURL)` to `providerTable` in `internal/provider/registry.go`. The missing-key error is `<label> API key is required; set <keyEnv>`.
+2. Add an entry to `TestGatewayRows` in `internal/provider/gateway_test.go` with the literal default URL and the exact missing-key text.
+3. Add the env var to `wantKeyEnv` in `TestProviderTable` in `internal/provider/connection_test.go`.
+4. Add the literal default URL to `gatewayDefault` in `TestConnect_DefaultBaseURL` in `internal/provider/connection_test.go`.
+5. Every new provider also changes the supported-provider list in the unknown-provider error. Update these literal strings, which deliberately do not derive the list from the table:
+   - `TestResolve` and `TestConnect` in `internal/provider/connection_test.go`
+   - `TestNew_UnsupportedProvider` in `internal/provider/registry_test.go`
+   - `TestRun_ProviderConnectionThroughHook` in `pkg/runner/provider_connection_test.go`
+   - `TestRun_UnsupportedProvider` in `cmd/run_test.go`
+6. Add the provider to the provider tables in `README.md` (`## Providers`) and `docs/src/providers.md`. Because the row is an OpenAI provider, also add it to the lists of providers that send `temperature`, `reasoning_effort` and `response_format` in `README.md` and `docs/src/configuration/agent-config.md`, and to the `TemperatureSet` and `ReasoningEffort` comments in `internal/provider/provider.go`.
+
+#### Other providers
+
 1. Create `internal/provider/myprovider.go`
 2. Implement `Provider` interface with `Send()` method
 3. Implement request/response conversion
 4. Implement error handling and categorization
 5. Add constructor (e.g., `NewMyProvider()`)
-6. Register in `internal/provider/registry.go` `New()`
-7. Add to `Supported()` function
+6. Add a row to the provider table in `internal/provider/registry.go` (name, API key env var, whether a key is required, default URL, extra settings, and constructor)
+7. In `internal/provider/connection_test.go`: add the env var to `wantKeyEnv` in `TestProviderTable` (or to `keyless` if it takes no key), add cases to `TestResolve`, and in `TestConnect_DefaultBaseURL` add the constructor to `ctorDefault` and the provider type to the `baseURLOf` type switch. Every new provider also changes the supported-provider list in the unknown-provider error. Update these literal strings, which deliberately do not derive the list from the table:
+   - `TestResolve` and `TestConnect` in `internal/provider/connection_test.go`
+   - `TestNew_UnsupportedProvider` in `internal/provider/registry_test.go`
+   - `TestRun_ProviderConnectionThroughHook` in `pkg/runner/provider_connection_test.go`
+   - `TestRun_UnsupportedProvider` in `cmd/run_test.go`
 8. Write tests in `internal/provider/myprovider_test.go`
 9. Add integration test in `cmd/run_integration_test.go`
 10. Update documentation

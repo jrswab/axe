@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `axe gc` now sends the OpenRouter attribution headers (`HTTP-Referer`, `X-OpenRouter-Title`, `X-OpenRouter-Categories`) configured through `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE`, `AXE_OPENROUTER_CATEGORIES` or `config.toml`, as an Agent Run already does. Nothing is sent when they are unset.
+- `axe gc` now retries per the agent's `[retry]` block, as an Agent Run does. Retries stay off unless `[retry]` is set.
+- `axe gc` now uses the agent's `timeout` for its analysis request instead of always 120 seconds. It stays 120 seconds when `timeout` is unset.
 - Honour a sub-agent's own `[retry]`, `params.response_format` and `stream` settings. A Nested Run now retries transient provider errors, sends its configured response format, and streams internally exactly as a top-level Agent Run with the same TOML does. Streamed text stays inside the Nested Run and the Nested Outcome remains the final text.
 - A Nested Run now resolves its own artifact lifecycle. An explicitly configured `artifacts.dir` persists and its files appear in the parent `Result` attributed to the sub-agent; an auto-created nested artifact directory is removed before the Nested Outcome returns. Artifact routing works at any nesting depth, and a sub-agent no longer writes into its parent's artifact directory.
 - A Nested Run rejects an `artifacts.dir` inside an ancestor's auto-created artifact directory that is removed when that ancestor ends, with `Error [config]: ...`, instead of reporting artifacts in the parent `Result` that no longer exist. `--keep-artifacts` keeps such a top-level directory, so the same configuration is accepted with it.

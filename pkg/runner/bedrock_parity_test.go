@@ -143,7 +143,7 @@ func parityNested(t *testing.T, ctx context.Context, task, taskContext string) p
 		searchDirs:    agent.BuildSearchDirs("", ""),
 		globalConfig:  cfg,
 		stderr:        io.Discard,
-		newProvider:   provider.New,
+		newProvider:   provider.Connect,
 		ceiling:       ceiling{ctx: ctx, maxDepth: 3},
 	})
 }

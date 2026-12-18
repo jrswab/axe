@@ -98,13 +98,14 @@ type Options struct {
 	// starts receives its own Options.CommandEnv.
 	CommandEnv []string
 
-	// APIKey, when non-empty, is used instead of the ResolveAPIKey lookup.
+	// APIKey, when non-empty, is used instead of the provider's API key env var
+	// and config.toml api_key.
 	// Precedence is Options > env var > config.toml. An empty value means unset.
 	// The value is never printed; sub-agents do not inherit the value.
 	// Ignored when the provider is bedrock.
 	APIKey string
 
-	// BaseURL, when non-empty, is used instead of the ResolveBaseURL lookup
+	// BaseURL, when non-empty, is used instead of the base URL lookup
 	// (AXE_<PROVIDER>_BASE_URL env var, then config.toml).
 	// Precedence is Options > env var > config.toml. An empty value means unset.
 	// The value is never printed; sub-agents do not inherit the value.

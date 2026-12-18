@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -116,7 +117,7 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		modelStr = modelFlag
 	}
 
-	provName, modelName, err := parseModel(modelStr)
+	provName, modelName, err := provider.ParseModel(modelStr)
 	if err != nil {
 		return &ExitError{Code: 1, Err: err}
 	}
@@ -127,29 +128,25 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		return &ExitError{Code: 2, Err: err}
 	}
 
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	region := globalCfg.ResolveRegion(provName)
-
-	// For bedrock, use region as apiKey parameter and clear baseURL
-	if provName == "bedrock" {
-		if region == "" {
-			return &ExitError{Code: 2, Err: fmt.Errorf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = "" // Don't pass baseURL to bedrock
-	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return &ExitError{Code: 2, Err: fmt.Errorf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
+	settings, err := provider.Resolve(modelStr, globalCfg.Providers[provName], os.Getenv, provider.Overrides{})
+	if err != nil {
+		return gcConnectionError(err)
 	}
 
 	// Step 8: Create provider (Req 3.7)
-	prov, err := provider.New(provName, apiKey, baseURL)
+	prov, err := provider.Connect(settings)
 	if err != nil {
-		return &ExitError{Code: 1, Err: err}
+		return gcConnectionError(err)
 	}
+	// @anchor:provider:policy Apply the agent's [retry] and timeout around gc's Provider connection.
+	// Like the Agent Run, retries stay off unless [retry] is set.
+	prov = provider.NewRetry(prov, provider.RetryConfig{
+		MaxRetries:     cfg.Retry.MaxRetries,
+		Backoff:        cfg.Retry.Backoff,
+		InitialDelayMs: cfg.Retry.InitialDelayMs,
+		MaxDelayMs:     cfg.Retry.MaxDelayMs,
+		Stderr:         cmd.ErrOrStderr(),
+	})
 
 	// Step 9: Build and send LLM request (Req 3.7)
 	req := &provider.Request{
@@ -160,12 +157,12 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		MaxTokens:   4096,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), gcTimeout(cfg))
 	defer cancel()
 
 	resp, err := prov.Send(ctx, req)
 	if err != nil {
-		return mapProviderError(err)
+		return gcSendError(err)
 	}
 
 	// Step 10: Print analysis (Req 3.9)
@@ -246,4 +243,33 @@ func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
 	}
 
 	return nil
+}
+
+// gcConnectionError maps a Provider connection error to gc's exit codes: 2
+// for a missing setting, 1 otherwise. The message is the underlying error's.
+func gcConnectionError(err error) error {
+	kind, err := provider.ClassifyConnectionError(err)
+	if kind == provider.KindConfig {
+		return &ExitError{Code: 2, Err: err}
+	}
+	return &ExitError{Code: 1, Err: err}
+}
+
+// gcSendError maps a failed analysis request to gc's exit codes; see
+// providerErrorExitCode.
+func gcSendError(err error) error {
+	var provErr *provider.ProviderError
+	if errors.As(err, &provErr) {
+		return &ExitError{Code: providerErrorExitCode(provErr.Category), Err: provErr}
+	}
+	return &ExitError{Code: 1, Err: err}
+}
+
+// gcTimeout returns the analysis request timeout: the agent TOML timeout in
+// seconds, or 120 seconds when it is unset, matching the Agent Run default.
+func gcTimeout(cfg *agent.AgentConfig) time.Duration {
+	if cfg.Timeout > 0 {
+		return time.Duration(cfg.Timeout) * time.Second
+	}
+	return 120 * time.Second
 }

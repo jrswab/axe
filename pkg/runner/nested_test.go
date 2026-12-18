@@ -193,9 +193,10 @@ func errReply(err error) seamReply {
 // resolves a different provider.
 func nestedSeam(t *testing.T, prov *seamProvider) newProviderFunc {
 	t.Helper()
-	return func(providerName, apiKey, baseURL string) (provider.Provider, error) {
+	return func(s provider.Settings) (provider.Provider, error) {
+		providerName := s.Provider
 		prov.mu.Lock()
-		prov.constructions = append(prov.constructions, seamConstruction{name: providerName, apiKey: apiKey, baseURL: baseURL})
+		prov.constructions = append(prov.constructions, seamConstruction{name: providerName, apiKey: s.APIKey, baseURL: s.BaseURL})
 		prov.mu.Unlock()
 		if providerName != "anthropic" {
 			t.Errorf("nested provider = %q, want anthropic", providerName)
@@ -1618,7 +1619,8 @@ max_turns = 2
 			OutputTokens: 0,
 		}, nil
 	}
-	newProv := func(providerName, _, _ string) (provider.Provider, error) {
+	newProv := func(s provider.Settings) (provider.Provider, error) {
+		providerName := s.Provider
 		if n := atomic.AddInt32(&constructions, 1); n == 2 {
 			deadline := time.Now().Add(5 * time.Second)
 			for !tracker.Exceeded() {
