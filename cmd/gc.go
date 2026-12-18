@@ -138,9 +138,8 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 	if err != nil {
 		return gcConnectionError(err)
 	}
-	// @anchor:provider:policy gc connects through the same Provider
-	// connection as the Agent Run and, like it, retries per the agent's
-	// [retry] block (off unless set) within the agent's timeout.
+	// @anchor:provider:policy Apply the agent's [retry] and timeout around gc's Provider connection.
+	// Like the Agent Run, retries stay off unless [retry] is set.
 	prov = provider.NewRetry(prov, provider.RetryConfig{
 		MaxRetries:     cfg.Retry.MaxRetries,
 		Backoff:        cfg.Retry.Backoff,

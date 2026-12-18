@@ -12,15 +12,21 @@ import (
 	"time"
 
 	"github.com/jrswab/axe/internal/agent"
+	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 )
-
-const gcUnsupportedProviderText = `unsupported provider "fakeprovider": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`
 
 // TestGC_ProviderConnectionErrors checks gc's exit codes and messages for
 // failures before the analysis request: a model parse error exits 1, a
 // missing setting 2, an unknown provider 1.
 func TestGC_ProviderConnectionErrors(t *testing.T) {
+	// The unsupported-provider text comes from the Provider connection, so
+	// the expected message follows the provider table.
+	_, unsupported := provider.Resolve("fakeprovider/x", config.ProviderConfig{}, func(string) string { return "" }, provider.Overrides{})
+	if unsupported == nil {
+		t.Fatal("Resolve(fakeprovider/x) succeeded, want unsupported provider")
+	}
+
 	tests := []struct {
 		name     string
 		model    string
@@ -47,7 +53,7 @@ func TestGC_ProviderConnectionErrors(t *testing.T) {
 			name:     "unknown provider",
 			model:    "fakeprovider/x",
 			wantCode: 1,
-			wantText: gcUnsupportedProviderText,
+			wantText: unsupported.Error(),
 		},
 		{
 			name:     "model parse error",
@@ -117,10 +123,15 @@ func TestGC_ProviderSend(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}
 	}
-	serverError := func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"api_error","message":"internal server error"}}`))
+	errorReply := func(status int, errType, message string) reply {
+		return func(w http.ResponseWriter, _ *http.Request, _ int) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"` + errType + `","message":"` + message + `"}}`))
+		}
+	}
+	serverError := func(w http.ResponseWriter, r *http.Request) {
+		errorReply(http.StatusInternalServerError, "api_error", "internal server error")(w, r, 0)
 	}
 
 	tests := []struct {
@@ -134,7 +145,9 @@ func TestGC_ProviderSend(t *testing.T) {
 		wantCode     int // 0 means success
 		wantCategory provider.ErrorCategory
 		wantRequests int
+		wantText     string // exact error text when non-empty
 		wantHeaders  map[string]string
+		wantNoHeader []string
 	}{
 		{
 			name:       "openrouter attribution headers from env and toml",
@@ -151,6 +164,35 @@ func TestGC_ProviderSend(t *testing.T) {
 				"X-OpenRouter-Title":      "TomlTitle",
 				"X-OpenRouter-Categories": "env-cat",
 			},
+		},
+		{
+			name:  "openrouter attribution unset sends no headers",
+			model: "openrouter/openai/gpt-4o",
+			env: map[string]string{
+				"OPENROUTER_API_KEY": "test-key", "AXE_OPENROUTER_REFERER": "",
+				"AXE_OPENROUTER_TITLE": "", "AXE_OPENROUTER_CATEGORIES": "",
+			},
+			reply:        okReply(gcOpenRouterOK),
+			wantRequests: 1,
+			wantNoHeader: []string{"HTTP-Referer", "X-OpenRouter-Title", "X-OpenRouter-Categories"},
+		},
+		{
+			name:         "bad request exits 1",
+			model:        "anthropic/claude-sonnet-4-20250514",
+			reply:        errorReply(http.StatusBadRequest, "invalid_request_error", "max_tokens: too large"),
+			wantCode:     1,
+			wantCategory: provider.ErrCategoryBadRequest,
+			wantRequests: 1,
+			wantText:     "bad_request: max_tokens: too large",
+		},
+		{
+			name:         "overloaded exits 3 without retry",
+			model:        "anthropic/claude-sonnet-4-20250514",
+			reply:        errorReply(529, "overloaded_error", "Overloaded"),
+			wantCode:     3,
+			wantCategory: provider.ErrCategoryOverloaded,
+			wantRequests: 1,
+			wantText:     "overloaded: Overloaded",
 		},
 		{
 			name:        "retry set retries a server error",
@@ -177,6 +219,9 @@ func TestGC_ProviderSend(t *testing.T) {
 			name:     "agent timeout is honoured",
 			agentTop: "timeout = 1\n",
 			model:    "anthropic/claude-sonnet-4-20250514",
+			// The handler stalls until the request or subtest ends. The
+			// 5s bound only keeps a regression (a timeout above 1s) from
+			// hanging: gc then succeeds and the expected exit 3 fails.
 			reply: func(w http.ResponseWriter, r *http.Request, n int) {
 				select {
 				case <-r.Context().Done():
@@ -247,6 +292,9 @@ func TestGC_ProviderSend(t *testing.T) {
 				if !errors.As(err, &provErr) || provErr.Category != tt.wantCategory {
 					t.Errorf("error = %v, want provider category %q", err, tt.wantCategory)
 				}
+				if tt.wantText != "" && exitErr.Err.Error() != tt.wantText {
+					t.Errorf("error text = %q, want %q", exitErr.Err.Error(), tt.wantText)
+				}
 			}
 
 			mu.Lock()
@@ -257,6 +305,11 @@ func TestGC_ProviderSend(t *testing.T) {
 			for k, want := range tt.wantHeaders {
 				if got := headers.Get(k); got != want {
 					t.Errorf("header %s = %q, want %q", k, got, want)
+				}
+			}
+			for _, k := range tt.wantNoHeader {
+				if v, ok := headers[http.CanonicalHeaderKey(k)]; ok {
+					t.Errorf("header %s = %q, want absent", k, v)
 				}
 			}
 		})
@@ -276,6 +329,29 @@ func TestGCTimeout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := gcTimeout(&agent.AgentConfig{Timeout: tt.timeout}); got != tt.want {
 				t.Errorf("gcTimeout = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProviderErrorExitCode(t *testing.T) {
+	tests := []struct {
+		cat  provider.ErrorCategory
+		want int
+	}{
+		{provider.ErrCategoryAuth, 3},
+		{provider.ErrCategoryRateLimit, 3},
+		{provider.ErrCategoryTimeout, 3},
+		{provider.ErrCategoryOverloaded, 3},
+		{provider.ErrCategoryServer, 3},
+		{provider.ErrCategoryBadRequest, 1},
+		{"", 1},
+		{"unknown_category", 1},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.cat), func(t *testing.T) {
+			if got := providerErrorExitCode(tt.cat); got != tt.want {
+				t.Errorf("providerErrorExitCode(%q) = %d, want %d", tt.cat, got, tt.want)
 			}
 		})
 	}
