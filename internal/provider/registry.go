@@ -103,8 +103,8 @@ func lookupProvider(name string) (providerRow, error) {
 // New creates a Provider from a provider name, API key and base URL. For
 // bedrock, apiKey carries the region and baseURL is ignored. It is a
 // compatibility path kept only for the existing provider tests and has no
-// production callers; production code uses Resolve and Connect. It is removed
-// when the gateway tests are replaced (milestone 003).
+// production callers; production code uses Resolve and Connect. It is slated
+// for removal once its remaining tests move to Connect.
 func New(providerName, apiKey, baseURL string) (Provider, error) {
 	s := Settings{Provider: providerName, APIKey: apiKey, BaseURL: baseURL}
 	if providerName == "bedrock" {

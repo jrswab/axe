@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -62,6 +63,18 @@ type ConnectionError struct {
 func (e *ConnectionError) Error() string { return e.Err.Error() }
 
 func (e *ConnectionError) Unwrap() error { return e.Err }
+
+// ClassifyConnectionError returns the kind of a Provider connection error and
+// the underlying error, whose message is the one to report. An error not
+// marked by Resolve or Connect, such as one from a test hook, is KindRuntime
+// and returned unchanged.
+func ClassifyConnectionError(err error) (ErrorKind, error) {
+	var connErr *ConnectionError
+	if errors.As(err, &connErr) {
+		return connErr.Kind, connErr.Err
+	}
+	return KindRuntime, err
+}
 
 // ParseModel splits a "provider/model-name" string into provider and model
 // parts. Only the first slash separates them.

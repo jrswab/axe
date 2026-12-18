@@ -1632,12 +1632,9 @@ func parseModel(model string) (providerName, modelName string, err error) {
 // error free of local credential-file details (see
 // provider.BedrockSetupDiagnostic).
 func providerSetupError(err error, nestedBedrock bool) error {
-	var connErr *provider.ConnectionError
-	if errors.As(err, &connErr) {
-		if connErr.Kind == provider.KindConfig {
-			return &ConfigError{Msg: connErr.Err.Error()}
-		}
-		err = connErr.Err
+	kind, err := provider.ClassifyConnectionError(err)
+	if kind == provider.KindConfig {
+		return &ConfigError{Msg: err.Error()}
 	}
 	if nestedBedrock {
 		return &RuntimeError{Msg: "failed to create provider", Err: errors.New(provider.BedrockSetupDiagnostic(err))}
