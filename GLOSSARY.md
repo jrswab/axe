@@ -34,5 +34,5 @@ The declarative configuration of an agent — its TOML file (name, model, system
 _Avoid_: agent spec, agent config (when referring to the executed instance)
 
 **Provider connection**:
-Turning a `provider/model-name` string into a ready-to-use provider for one Agent Run or one `axe gc` call. It resolves the provider's settings in a fixed precedence — explicit override, then environment variable, then `config.toml`, then default — and then constructs the provider from those settings. Every caller that talks to a model goes through the same Provider connection. Execution policy that belongs to the Agent Run, such as the token budget and retry, is applied around the connected provider, not inside the connection.
+Turning a `provider/model-name` string into a ready-to-use provider for one Agent Run or one `axe gc` call. It resolves each setting in a fixed order — an explicit override where one exists, then environment variables, then `config.toml` — and then constructs the provider, using the provider's default base URL when none was resolved. Both the Agent Run and `axe gc` connect through it. Execution policy that belongs to the Agent Run, such as the token budget and retry, is applied around the connected provider, not inside the connection.
 _Avoid_: provider setup, provider factory, provider registry (for the whole concept)

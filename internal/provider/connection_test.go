@@ -199,6 +199,13 @@ func TestResolve(t *testing.T) {
 			env:   map[string]string{"AXE_OPENAI_REFERER": "https://env.example"},
 			want:  Settings{Provider: "openai", Model: "gpt", APIKey: "k"},
 		},
+		{
+			name:  "multi-word provider reads its key and base url env vars",
+			model: "cheaperinference/m",
+			entry: config.ProviderConfig{APIKey: "toml-key", BaseURL: "http://toml"},
+			env:   map[string]string{"CHEAPER_INFERENCE_API_KEY": "env-key", "AXE_CHEAPERINFERENCE_BASE_URL": "http://env"},
+			want:  Settings{Provider: "cheaperinference", Model: "m", APIKey: "env-key", BaseURL: "http://env"},
+		},
 		// Errors.
 		{
 			name:     "unknown provider is a runtime error",
@@ -206,6 +213,18 @@ func TestResolve(t *testing.T) {
 			entry:    config.ProviderConfig{APIKey: "k"},
 			wantKind: KindRuntime,
 			wantErr:  `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`,
+		},
+		{
+			name:     "empty provider is a config error",
+			model:    "/model",
+			wantKind: KindConfig,
+			wantErr:  `invalid model format "/model": empty provider`,
+		},
+		{
+			name:     "empty model name is a config error",
+			model:    "provider/",
+			wantKind: KindConfig,
+			wantErr:  `invalid model format "provider/": empty model name`,
 		},
 		{
 			name:     "invalid model is a config error",
@@ -301,5 +320,90 @@ func TestConnect(t *testing.T) {
 				t.Errorf("error = %q, want %q", err.Error(), tt.wantErr)
 			}
 		})
+	}
+}
+
+// TestConnect_DefaultBaseURL checks that Connect, given no base URL, builds
+// each provider with the same base URL its constructor uses when given none,
+// so a wrong default constant cannot send a key to another host.
+func TestConnect_DefaultBaseURL(t *testing.T) {
+	const key = "k"
+	ctorDefault := map[string]func() (Provider, error){
+		"anthropic":        func() (Provider, error) { return NewAnthropic(key) },
+		"atlascloud":       func() (Provider, error) { return NewAtlasCloud(key, "") },
+		"cheaperinference": func() (Provider, error) { return NewCheaperInference(key, "") },
+		"litellm":          func() (Provider, error) { return NewLiteLLM(key, "") },
+		"openai":           func() (Provider, error) { return NewOpenAI(key) },
+		"ollama":           func() (Provider, error) { return NewOllama() },
+		"opencode":         func() (Provider, error) { return NewOpenCode(key) },
+		"google":           func() (Provider, error) { return NewGemini(key) },
+		"minimax":          func() (Provider, error) { return NewMiniMax(key) },
+		"openrouter":       func() (Provider, error) { return NewOpenRouter(key) },
+		"runcrate":         func() (Provider, error) { return NewRuncrate(key, "") },
+		"edenai":           func() (Provider, error) { return NewEdenAI(key, "") },
+		"standardcompute":  func() (Provider, error) { return NewStandardCompute(key, "") },
+		"llmtr":            func() (Provider, error) { return NewLLMTR(key, "") },
+		"morse":            func() (Provider, error) { return NewMorse(key, "") },
+	}
+
+	for _, row := range providerTable {
+		if row.name == "bedrock" {
+			continue
+		}
+		t.Run(row.name, func(t *testing.T) {
+			ctor, ok := ctorDefault[row.name]
+			if !ok {
+				t.Fatalf("no constructor default registered for %q", row.name)
+			}
+			want, err := ctor()
+			if err != nil {
+				t.Fatalf("constructor error: %v", err)
+			}
+			got, err := Connect(Settings{Provider: row.name, APIKey: key})
+			if err != nil {
+				t.Fatalf("Connect error: %v", err)
+			}
+			if g, w := baseURLOf(t, got), baseURLOf(t, want); g != w {
+				t.Errorf("base URL = %q, want constructor default %q", g, w)
+			}
+		})
+	}
+}
+
+// baseURLOf returns the base URL a built provider sends requests to.
+func baseURLOf(t *testing.T, p Provider) string {
+	t.Helper()
+	switch v := p.(type) {
+	case *Anthropic:
+		return v.baseURL
+	case *OpenAI:
+		return v.baseURL
+	case *AtlasCloud:
+		return v.baseURL
+	case *CheaperInference:
+		return v.baseURL
+	case *LiteLLM:
+		return v.baseURL
+	case *Runcrate:
+		return v.baseURL
+	case *EdenAI:
+		return v.baseURL
+	case *StandardCompute:
+		return v.baseURL
+	case *LLMTR:
+		return v.baseURL
+	case *Morse:
+		return v.baseURL
+	case *Ollama:
+		return v.baseURL
+	case *OpenCode:
+		return v.baseURL
+	case *Gemini:
+		return v.baseURL
+	case *OpenRouter:
+		return v.baseURL
+	default:
+		t.Fatalf("unhandled provider type %T", p)
+		return ""
 	}
 }

@@ -95,7 +95,7 @@ func ParseModel(model string) (providerName, modelName string, err error) {
 // env looks up environment variables (os.Getenv in production). A missing
 // required key or region is a KindConfig error; an unparsable model string is
 // also KindConfig; an unknown provider is a KindRuntime error.
-// @anchor:provider:configuration Resolve provider settings: override, env var, config.toml, then default.
+// @anchor:provider:configuration Resolve each provider setting in its fixed order: override where one exists, env vars, then config.toml.
 func Resolve(model string, entry config.ProviderConfig, env func(string) string, overrides Overrides) (Settings, error) {
 	provName, modelName, err := ParseModel(model)
 	if err != nil {
