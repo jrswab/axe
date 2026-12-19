@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jrswab/axe/internal/provider"
 )
@@ -415,5 +416,28 @@ func TestRunCommand_CommandEnvDoesNotMutateCallerSlice(t *testing.T) {
 	}
 	if !reflect.DeepEqual(commandEnv, []string{"HTTPS_PROXY=http://proxy.example:8443"}) {
 		t.Errorf("caller's CommandEnv slice mutated: %v", commandEnv)
+	}
+}
+
+// Arabic output is 2 bytes per letter, so the 100KB cut lands inside a rune
+// and used to leave a lone byte that JSON encoding turns into U+FFFD.
+func TestRunCommand_OutputTruncationKeepsUTF8(t *testing.T) {
+	tmpdir := t.TempDir()
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-utf8",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "printf a; yes 'م' | head -n 60000 | tr -d '\\n'"},
+	}, ExecContext{Workdir: tmpdir})
+
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "[output truncated, exceeded 100KB]") {
+		t.Fatal("Content should contain truncation notice")
+	}
+	if !utf8.ValidString(result.Content) {
+		t.Error("truncated output is not valid UTF-8")
 	}
 }

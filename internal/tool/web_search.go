@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/toolname"
 )
 
@@ -68,7 +69,7 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	defer func() {
 		loggedQuery := query
 		if len(loggedQuery) > webSearchQueryLogMax {
-			loggedQuery = loggedQuery[:webSearchQueryLogMax] + "..."
+			loggedQuery = textutil.TruncateBytes(loggedQuery, webSearchQueryLogMax) + "..."
 		}
 		summary := fmt.Sprintf("query %q", loggedQuery)
 		if result.IsError {
@@ -130,7 +131,7 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		errorBody := string(respBody)
 		if len(errorBody) > tavilyErrorBodyMax {
-			errorBody = errorBody[:tavilyErrorBodyMax]
+			errorBody = textutil.TruncateBytes(errorBody, tavilyErrorBodyMax)
 		}
 		return provider.ToolResult{
 			CallID:  call.ID,
@@ -163,5 +164,5 @@ func truncateResultSummary(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return textutil.TruncateBytes(s, maxLen) + "..."
 }

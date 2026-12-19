@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Report mid-stream Ollama errors instead of treating partial output as a successful response.
+- Truncating `run_command` output, `url_fetch` responses, memory entries and verbose log previews no longer splits a multi-byte character, so Arabic, CJK and emoji text stays valid UTF-8 in tool results and memory files.
 
 ## [1.14.0] - 2026-12-09
 
