@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-20
+
+### Added
+- Optional `context_search` tool using Context.dev Highlights and source URLs; select it in `tools` and set `CONTEXT_DEV_API_KEY`. Existing Tavily `web_search` is unchanged.
+
 ### Fixed
 - `axe gc` now sends the OpenRouter attribution headers (`HTTP-Referer`, `X-OpenRouter-Title`, `X-OpenRouter-Categories`) configured through `AXE_OPENROUTER_REFERER`, `AXE_OPENROUTER_TITLE`, `AXE_OPENROUTER_CATEGORIES` or `config.toml`, as an Agent Run already does. Nothing is sent when they are unset.
 - `axe gc` now retries per the agent's `[retry]` block, as an Agent Run does. Retries stay off unless `[retry]` is set.
@@ -18,11 +23,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `write_file` again writes through symlinks whose targets stay inside the workdir or artifact directory, including absolute targets under a relative `--workdir` and targets that do not exist yet; targets outside it, including through a dangling link chain, are still rejected.
 - A verbose Nested Run again prints the `[sub-agent]` `max_entries` memory warning with the `axe gc` hint.
 - The `call_agent` tool result now names a closed cause: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline, `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context. A token-ceiling stop is no longer reported as success; a mid-run budget stop keeps the partial text under a `Partial result:` marker. Top-level Agent Runs and `--json` field names, types and meanings are unchanged.
-
-### Added
-- Optional `context_search` tool using Context.dev Highlights and source URLs; select it in `tools` and set `CONTEXT_DEV_API_KEY`. Existing Tavily `web_search` is unchanged.
-
-### Fixed
 - Report mid-stream Ollama errors instead of treating partial output as a successful response.
 - Truncating `run_command` output, `url_fetch` responses, memory entries and verbose log previews no longer splits a multi-byte character, so Arabic, CJK and emoji text stays valid UTF-8 in tool results and memory files.
 
@@ -219,7 +219,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - staticcheck/errcheck lint issues
 - Duplicate error silencing, glob validation, and nil ExitError guard
 
-[unreleased]: https://github.com/jrswab/axe/compare/v1.14.0...HEAD
+[unreleased]: https://github.com/jrswab/axe/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/jrswab/axe/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/jrswab/axe/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/jrswab/axe/compare/v1.13.0...v1.13.1
 [1.13.0]: https://github.com/jrswab/axe/compare/v1.12.0...v1.13.0
