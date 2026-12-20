@@ -13,6 +13,7 @@ import (
 	"github.com/jrswab/axe/internal/budget"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/tool"
 )
 
@@ -134,7 +135,7 @@ func executeCallAgent(nReq nestedRun) provider.ToolResult {
 	if nReq.verbose && nReq.stderr != nil {
 		taskPreview := args.Task
 		if len(taskPreview) > 80 {
-			taskPreview = taskPreview[:80] + "..."
+			taskPreview = textutil.TruncateBytes(taskPreview, 80) + "..."
 		}
 		_, _ = fmt.Fprintf(nReq.stderr, "[sub-agent] Calling %q (depth %d) with task: %s\n", args.Agent, nReq.ceiling.depth, taskPreview)
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // --- FilePath tests ---
@@ -922,5 +923,25 @@ func TestCountEntries_NoEntries(t *testing.T) {
 	}
 	if got != 0 {
 		t.Errorf("CountEntries() = %d, want 0", got)
+	}
+}
+
+// An Arabic result is 2 bytes per letter, so the 1000-byte cut used to land
+// inside a rune and persist invalid UTF-8 into the memory file.
+func TestAppendEntry_ResultTruncationKeepsUTF8(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.md")
+
+	longResult := "a" + strings.Repeat("مرحبا", 500)
+	if err := AppendEntry(path, "task", longResult); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read file: %v", err)
+	}
+	if !utf8.Valid(data) {
+		t.Error("memory file contains invalid UTF-8 after truncation")
 	}
 }

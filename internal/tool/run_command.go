@@ -7,6 +7,7 @@ import (
 	"os/exec"
 
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/toolname"
 )
 
@@ -15,7 +16,7 @@ func truncateCommand(cmd string, maxLen int) string {
 	if len(cmd) <= maxLen {
 		return cmd
 	}
-	return cmd[:maxLen] + "..."
+	return textutil.TruncateBytes(cmd, maxLen) + "..."
 }
 
 const maxOutputBytes = 100 * 1024 // 102400 bytes
@@ -90,7 +91,7 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 	// Truncate output if it exceeds 100KB.
 	outStr := string(output)
 	if len(output) > maxOutputBytes {
-		outStr = string(output[:maxOutputBytes]) + "\n... [output truncated, exceeded 100KB]"
+		outStr = textutil.TruncateBytes(outStr, maxOutputBytes) + "\n... [output truncated, exceeded 100KB]"
 	}
 
 	if err == nil {

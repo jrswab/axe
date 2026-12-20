@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
@@ -855,5 +856,28 @@ func TestURLFetch_AllowlistAndIPChecks(t *testing.T) {
 				t.Errorf("Content = %q, want substring %q", result.Content, tc.wantContains)
 			}
 		})
+	}
+}
+
+// A page in Arabic is 2 bytes per letter; the 10000-byte cut used to land
+// inside a rune and leave invalid UTF-8 in the tool result.
+func TestURLFetch_TruncationKeepsUTF8(t *testing.T) {
+	body := "a" + strings.Repeat("مرحبا", 5000)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer ts.Close()
+
+	f := newTestURLFetcher()
+	result := f.execute(context.Background(), provider.ToolCall{ID: "uf-utf8", Arguments: map[string]string{"url": ts.URL}}, ExecContext{})
+
+	if result.IsError {
+		t.Fatalf("expected IsError false, got true with content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "[response truncated, exceeded 10000 characters]") {
+		t.Fatalf("Content missing truncation notice")
+	}
+	if !utf8.ValidString(result.Content) {
+		t.Error("truncated response is not valid UTF-8")
 	}
 }
