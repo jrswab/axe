@@ -127,7 +127,7 @@ A sub-agent does not inherit its parent's artifact directory or settings; it use
 
 ### Path Security and Untrusted Project Configs
 
-For every config, trusted or not, `files` glob matches reached through intermediate symlinked directories that point outside the workdir are skipped (a `leak -> /outside` directory joined by a glob), matching the long-documented promise that symlinks pointing outside the workdir are skipped. A symlinked directory whose target stays inside the workdir keeps resolving.
+For trusted configs, `files` glob matches reached through intermediate symlinked directories that point outside the workdir are skipped (a `leak -> /outside` directory joined by a glob), matching the long-documented promise that symlinks pointing outside the workdir are skipped. For untrusted configs, static-prefix escapes such as `leak/*` (where `leak` links outside the project root) are rejected at config load, matches inside the project root but outside the workdir are skipped, and matches that leave the project root fail config load. A symlinked directory whose target stays inside the workdir keeps resolving.
 
 Agents loaded from the global config directory (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, or `Options.AgentsDirs` are trusted and keep the full path behavior: `workdir`, `skill`, `memory.path`, and `artifacts.dir` may be absolute or outside the project, and `files` globs resolve from `workdir`.
 

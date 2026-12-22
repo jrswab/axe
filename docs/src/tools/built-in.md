@@ -30,11 +30,11 @@ tools = ["read_file", "list_directory", "run_command"]
 
 `web_search` uses Tavily and requires `TAVILY_API_KEY`. It posts to `AXE_TAVILY_BASE_URL` when set, otherwise `https://api.tavily.com`.
 
-When `allowed_hosts` is configured, the host of that effective base URL must be listed: include `api.tavily.com` for the default endpoint, or the proxy's hostname when `AXE_TAVILY_BASE_URL` is set. A disallowed host fails before any request with an error naming the host to add, and redirect destinations are re-validated against `allowed_hosts`. Because the base URL is operator-set through the environment, neither it nor its redirects are subject to the private-IP block.
+When `allowed_hosts` is configured, the host of that effective base URL must be listed: include `api.tavily.com` for the default endpoint, or the proxy's hostname when `AXE_TAVILY_BASE_URL` is set. A disallowed host fails before any request with an error naming the host to add. Because the base URL is operator-set through the environment, it is exempt from the private/reserved-IP block; redirect destinations are always checked for private/reserved IPs and against `allowed_hosts` when configured.
 
 ## URL host checks
 
-`url_fetch` and the MCP host guard for untrusted configs reject loopback, private, and reserved IP addresses. The blocked ranges are `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255/32`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, and `ff00::/8`. Raw IP literals are checked without DNS, and a hostname is rejected if any DNS answer falls in one of these ranges.
+`url_fetch`, the MCP host guard for untrusted configs, and `web_search` redirect destinations reject loopback, private, and reserved IP addresses (the operator-set `web_search` base URL is exempt). The blocked ranges are `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255/32`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, and `ff00::/8`. Raw IP literals are checked without DNS, and a hostname is rejected if any DNS answer falls in one of these ranges.
 
 ## Context search
 
@@ -92,7 +92,7 @@ On macOS the same `command_sandbox` setting wraps the child as `sandbox-exec -p 
 
 Network access stays allowed on macOS too: the profile allows network operations and does not confine network traffic, so use Docker when you need network isolation. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; that warning is expected and does not fail the command.
 
-Apple has deprecated `sandbox-exec`, so it may disappear in a future macOS. The availability probe checks that `/usr/bin/sandbox-exec` exists and can start (a successful probe is remembered for the lifetime of the process); when it is missing or fails, `run_command` fails with a hard, actionable error pointing at Docker (or `--trust-project-agents` for an untrusted config) and never silently falls back to the heuristic-only guard. Docker remains the fallback for full isolation including network.
+Apple has deprecated `sandbox-exec`, so it may disappear in a future macOS. The availability probe checks that `/usr/bin/sandbox-exec` exists and can start (a successful probe is remembered for the lifetime of the process); when it is missing or fails, `run_command` fails with a hard, actionable error pointing at Docker (or `--trust-project-agents` for an untrusted config) and never silently falls back to the heuristic-only guard. Docker remains the fallback for full isolation; add an explicit Docker network restriction such as `--network=none` or an egress policy for network isolation.
 
 The sandbox requires Linux 5.13 or newer with Landlock enabled on Linux, or a working `/usr/bin/sandbox-exec` on macOS. If `command_sandbox` is requested where the platform sandbox is unavailable, `run_command` fails with a hard, actionable error naming the requirement; it never silently falls back to the heuristic-only guard. An untrusted project config that lists `run_command` is refused at load in that situation unless `--trust-project-agents` / `Options.TrustProjectAgents` is set.
 
