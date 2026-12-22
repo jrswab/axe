@@ -20,7 +20,7 @@ const (
 // would return when it cannot. The runner uses it to refuse an untrusted
 // config that lists run_command where the forced sandbox is unavailable.
 func CommandSandboxAvailable() error {
-	return commandSandboxAvailability()
+	return commandSandboxAvailability(context.Background())
 }
 
 // selfReexecSandboxCommand builds the Linux child wrapper command: the axe

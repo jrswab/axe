@@ -57,6 +57,11 @@ jobs:
     - name: Build
       run: go build ./...
 
+    - name: Require sandbox-exec
+      run: |
+        test -x /usr/bin/sandbox-exec
+        /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+
     - name: Run macOS sandbox tests
       run: |
         go test ./internal/tool -run 'TestCommandSandbox|TestRunCommand_CommandSandbox' -v

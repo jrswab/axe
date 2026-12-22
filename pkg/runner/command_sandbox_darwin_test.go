@@ -100,6 +100,47 @@ func TestCommandSandboxDarwin_ZeroValueKeepsHeuristicOnly(t *testing.T) {
 	}
 }
 
+func TestUntrustedProjectConfig_DarwinRunCommandRefusedWhenSandboxExecUnavailable(t *testing.T) {
+	// A failing macOS availability probe (sandbox-exec missing or unable to
+	// start) refuses an untrusted project config listing run_command at
+	// load, with the sandbox-exec error text, before any provider call.
+	old := commandSandboxAvailability
+	commandSandboxAvailability = func() error {
+		return fmt.Errorf("command_sandbox is enabled but sandbox-exec is unavailable on this system (/usr/bin/sandbox-exec probe failed: exit status 1): the run_command sandbox on macOS requires /usr/bin/sandbox-exec to exist and start; Apple has deprecated sandbox-exec and it may be missing in a future macOS; disable command_sandbox, use --trust-project-agents for an untrusted project config, or run axe in Docker for isolation")
+	}
+	t.Cleanup(func() { commandSandboxAvailability = old })
+
+	projectDir := t.TempDir()
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["run_command"]
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	_, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	trustErrorChecks(t, err, "run_command")
+	for _, want := range []string{
+		"sandbox-exec is unavailable",
+		"/usr/bin/sandbox-exec",
+		"Docker",
+		"--trust-project-agents",
+		"untrusted-config policy forces the sandbox",
+		"config cannot disable it",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to mention %q", err.Error(), want)
+		}
+	}
+}
+
 func TestUntrustedProjectConfig_DarwinForcesCommandSandbox(t *testing.T) {
 	requireSandboxExecRunner(t)
 	cases := []struct {

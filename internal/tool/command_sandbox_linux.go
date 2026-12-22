@@ -140,7 +140,7 @@ func init() {
 	}
 }
 
-func commandSandboxAvailability() error {
+func commandSandboxAvailability(_ context.Context) error {
 	abi, err := probeLandlockABI()
 	if err != nil {
 		return commandSandboxUnavailableError(err)
@@ -152,7 +152,7 @@ func commandSandboxAvailability() error {
 }
 
 func newCommandSandbox(ctx context.Context, workdir, command string, env []string) (*exec.Cmd, error) {
-	if err := commandSandboxAvailability(); err != nil {
+	if err := commandSandboxAvailability(ctx); err != nil {
 		return nil, err
 	}
 	return selfReexecSandboxCommand(ctx, workdir, command, env)

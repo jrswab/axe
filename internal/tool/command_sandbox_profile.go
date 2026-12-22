@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist, /dev read+write, sysctl-read denied broadly with a small allowlist, and network allowed.
+// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist, /dev read+write, sysctl-read denied broadly with a small allowlist, unfiltered mach-lookup allowed for dyld/libsystem IPC, and network allowed.
 //
 // The workdir is interpolated as a single quoted SBPL string literal via
 // sbplQuote, so parentheses or quotes in the path cannot inject profile rules.
@@ -16,6 +16,9 @@ import (
 // sysctl-read is denied by default and allows only the small subset commands
 // need; sensitive process-environment keys (kern.procargs2, kern.procinfo,
 // kern.memstat) are intentionally absent because macOS has no /proc.
+// mach-lookup is allowed without a name filter because dyld and libsystem
+// require Mach IPC service lookup at process startup; the profile confines
+// files and sysctl, not the Mach IPC surface.
 const sandboxExecProfileTemplate = `(version 1)
 (deny default)
 (allow process-exec*)

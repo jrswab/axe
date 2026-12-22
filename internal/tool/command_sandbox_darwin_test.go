@@ -3,10 +3,13 @@
 package tool
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,9 +20,26 @@ import (
 
 func requireSandboxExec(t *testing.T) {
 	t.Helper()
-	if err := sandboxExecAvailable(); err != nil {
+	if err := sandboxExecAvailable(context.Background()); err != nil {
 		t.Skipf("sandbox-exec unavailable on this macOS host: %v", err)
 	}
+}
+
+// withSandboxExecPath points the probe at path for the duration of the test.
+// It does not touch the memoized-success flag; tests that need a fresh probe
+// call resetSandboxExecProbeMemo as well.
+func withSandboxExecPath(t *testing.T, path string) {
+	t.Helper()
+	orig := sandboxExecPath
+	sandboxExecPath = path
+	t.Cleanup(func() { sandboxExecPath = orig })
+}
+
+func resetSandboxExecProbeMemo(t *testing.T) {
+	t.Helper()
+	orig := sandboxExecProbeOK.Load()
+	sandboxExecProbeOK.Store(false)
+	t.Cleanup(func() { sandboxExecProbeOK.Store(orig) })
 }
 
 func writeDarwinSandboxScript(t *testing.T, workdir, script string) {
@@ -43,12 +63,12 @@ func TestCommandSandboxDarwinAvailabilityProbeSeam(t *testing.T) {
 	orig := probeSandboxExec
 	t.Cleanup(func() { probeSandboxExec = orig })
 
-	probeSandboxExec = func() error { return nil }
+	probeSandboxExec = func(context.Context) error { return nil }
 	if err := CommandSandboxAvailable(); err != nil {
 		t.Fatalf("CommandSandboxAvailable() with passing probe = %v, want nil", err)
 	}
 
-	probeSandboxExec = func() error { return errors.New("simulated missing /usr/bin/sandbox-exec") }
+	probeSandboxExec = func(context.Context) error { return errors.New("simulated missing /usr/bin/sandbox-exec") }
 	err := CommandSandboxAvailable()
 	if err == nil {
 		t.Fatal("CommandSandboxAvailable() with failing probe = nil, want error")
@@ -77,7 +97,7 @@ func TestCommandSandboxDarwinLiveProbe(t *testing.T) {
 
 func TestCommandSandboxDarwinCommandWrapper(t *testing.T) {
 	orig := probeSandboxExec
-	probeSandboxExec = func() error { return nil }
+	probeSandboxExec = func(context.Context) error { return nil }
 	t.Cleanup(func() { probeSandboxExec = orig })
 
 	workdir := t.TempDir()
@@ -121,6 +141,87 @@ func TestCommandSandboxDarwinCommandWrapper(t *testing.T) {
 	}
 }
 
+func TestCommandSandboxDarwinProbeMemoizesSuccess(t *testing.T) {
+	if err := sandboxExecAvailable(context.Background()); err != nil {
+		t.Skipf("sandbox-exec unavailable on this macOS host: %v", err)
+	}
+	// Once a probe succeeds it is remembered for the process; breaking the
+	// path afterwards must not trigger another spawn or a failure.
+	withSandboxExecPath(t, filepath.Join(t.TempDir(), "no-such-sandbox-exec"))
+	if err := sandboxExecAvailable(context.Background()); err != nil {
+		t.Errorf("memoized availability re-probed after success: %v", err)
+	}
+}
+
+func TestCommandSandboxDarwinProbeMissingBinary(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-sandbox-exec")
+	withSandboxExecPath(t, missing)
+	resetSandboxExecProbeMemo(t)
+
+	err := sandboxExecAvailable(context.Background())
+	if err == nil {
+		t.Fatal("sandboxExecAvailable() with missing binary = nil, want error")
+	}
+	if !strings.Contains(err.Error(), missing) {
+		t.Errorf("probe error %q should name the missing path %q", err.Error(), missing)
+	}
+
+	availErr := commandSandboxAvailability(context.Background())
+	if availErr == nil {
+		t.Fatal("commandSandboxAvailability() with missing binary = nil, want actionable error")
+	}
+	for _, want := range []string{"command_sandbox", "sandbox-exec is unavailable", "/usr/bin/sandbox-exec", "Docker", "--trust-project-agents"} {
+		if !strings.Contains(availErr.Error(), want) {
+			t.Errorf("availability error %q should mention %q", availErr.Error(), want)
+		}
+	}
+}
+
+func TestCommandSandboxDarwinProbeNonzeroExit(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/false"); err != nil {
+		t.Skipf("/usr/bin/false is missing on this macOS host: %v", err)
+	}
+	withSandboxExecPath(t, "/usr/bin/false")
+	resetSandboxExecProbeMemo(t)
+
+	err := sandboxExecAvailable(context.Background())
+	if err == nil {
+		t.Fatal("sandboxExecAvailable() with nonzero-exit binary = nil, want error")
+	}
+	for _, want := range []string{"probe failed", "exit status"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("probe error %q should mention %q", err.Error(), want)
+		}
+	}
+
+	availErr := commandSandboxAvailability(context.Background())
+	if availErr == nil {
+		t.Fatal("commandSandboxAvailability() with nonzero-exit binary = nil, want actionable error")
+	}
+	for _, want := range []string{"command_sandbox", "sandbox-exec is unavailable", "/usr/bin/sandbox-exec", "Docker", "--trust-project-agents"} {
+		if !strings.Contains(availErr.Error(), want) {
+			t.Errorf("availability error %q should mention %q", availErr.Error(), want)
+		}
+	}
+}
+
+func TestCommandSandboxDarwinProbeFailureRefusesRunCommand(t *testing.T) {
+	withSandboxExecPath(t, filepath.Join(t.TempDir(), "no-such-sandbox-exec"))
+	resetSandboxExecProbeMemo(t)
+
+	workdir := t.TempDir()
+	writeDarwinSandboxScript(t, workdir, "#!/bin/sh\necho hi\n")
+	result := runDarwinSandboxedScript(t, workdir, true)
+	if !result.IsError {
+		t.Fatalf("run_command with failing darwin probe = %q, want error", result.Content)
+	}
+	for _, want := range []string{"command_sandbox", "sandbox-exec is unavailable", "/usr/bin/sandbox-exec", "Docker", "--trust-project-agents"} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("run_command error %q should mention %q", result.Content, want)
+		}
+	}
+}
+
 func TestCommandSandboxDarwinStrictProfile(t *testing.T) {
 	requireSandboxExec(t)
 
@@ -137,13 +238,21 @@ func TestCommandSandboxDarwinStrictProfile(t *testing.T) {
 if cat %s/secret.txt 2>/dev/null; then echo OUTSIDE_READ_ALLOWED; else echo OUTSIDE_READ_BLOCKED; fi
 if cat /etc/passwd 2>/dev/null; then echo PASSWD_READ_ALLOWED; else echo PASSWD_READ_BLOCKED; fi
 if sysctl -n kern.boottime 2>/dev/null; then echo BOOTTIME_READ_ALLOWED; else echo BOOTTIME_READ_BLOCKED; fi
-if sysctl -n kern.procargs2 2>/dev/null; then echo PROCARGS_READ_ALLOWED; else echo PROCARGS_READ_BLOCKED; fi
+if sysctl -n kern.procargs2 $$ 2>/dev/null; then echo PROCARGS_READ_ALLOWED; else echo PROCARGS_READ_BLOCKED; fi
 if echo wrote > %s 2>/dev/null; then echo TMP_WRITE_ALLOWED; else echo TMP_WRITE_BLOCKED; fi
 echo INSIDE-OK > inside.txt && cat inside.txt
 echo DEV-OK > /dev/null && echo DEV_NULL_OK
 sysctl -n kern.ostype
 `, outside, tmpTarget)
 	writeDarwinSandboxScript(t, workdir, script)
+
+	// Positive control: querying kern.procargs2 for a same-uid PID succeeds
+	// outside the profile, so the sandboxed result is not a vacuous EINVAL
+	// from querying the OID without a PID.
+	control := exec.Command("/bin/sh", "-c", "sysctl -n kern.procargs2 $$ >/dev/null 2>&1")
+	if out, err := control.CombinedOutput(); err != nil {
+		t.Fatalf("unsandboxed kern.procargs2 control failed (err=%v, out=%q); the sandboxed blocked assertion would be vacuous", err, out)
+	}
 
 	result := runDarwinSandboxedScript(t, workdir, true)
 	if result.IsError {
@@ -252,6 +361,89 @@ if cat %s 2>/dev/null; then echo HOME_READ_ALLOWED; else echo HOME_READ_BLOCKED;
 		if strings.Contains(result.Content, forbidden) {
 			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
 		}
+	}
+}
+
+func TestCommandSandboxDarwinWorkdirUnderUsers(t *testing.T) {
+	requireSandboxExec(t)
+
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skipf("cannot resolve real user home directory: %v", err)
+	}
+	workdir, err := os.MkdirTemp(home, ".axe-sandbox-users-workdir-*")
+	if err != nil {
+		t.Skipf("real user home %q is not writable: %v", home, err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(workdir) })
+
+	script := `#!/bin/sh
+echo INSIDE-OK > inside.txt && cat inside.txt
+if cat /etc/passwd 2>/dev/null; then echo PASSWD_READ_ALLOWED; else echo PASSWD_READ_BLOCKED; fi
+`
+	writeDarwinSandboxScript(t, workdir, script)
+
+	result := runDarwinSandboxedScript(t, workdir, true)
+	if result.IsError {
+		t.Fatalf("sandboxed script with workdir under %q failed: %s", home, result.Content)
+	}
+	for _, want := range []string{"INSIDE-OK", "PASSWD_READ_BLOCKED"} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("output missing %q:\n%s", want, result.Content)
+		}
+	}
+	for _, forbidden := range []string{"root:", "PASSWD_READ_ALLOWED"} {
+		if strings.Contains(result.Content, forbidden) {
+			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(workdir, "inside.txt")); err != nil || strings.TrimSpace(string(got)) != "INSIDE-OK" {
+		t.Errorf("inside-workdir file = %q, %v; want INSIDE-OK", string(got), err)
+	}
+}
+
+func TestCommandSandboxDarwinNetworkAllowed(t *testing.T) {
+	requireSandboxExec(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen on loopback: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			br := bufio.NewReader(conn)
+			for {
+				line, err := br.ReadString('\n')
+				if err != nil || line == "\r\n" || line == "\n" {
+					break
+				}
+			}
+			_, _ = conn.Write([]byte("HTTP/1.0 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+			_ = conn.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	// curl ships with macOS at /usr/bin/curl, so the live loopback check
+	// needs no extra tooling. The IP literal avoids DNS.
+	workdir := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+curl -s --max-time 10 http://127.0.0.1:%d/ && echo NETWORK_OK
+`, port)
+	writeDarwinSandboxScript(t, workdir, script)
+
+	result := runDarwinSandboxedScript(t, workdir, true)
+	if result.IsError {
+		t.Fatalf("sandboxed curl to loopback failed: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "ok") || !strings.Contains(result.Content, "NETWORK_OK") {
+		t.Errorf("sandboxed loopback connection did not succeed: %q", result.Content)
 	}
 }
 

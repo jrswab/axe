@@ -48,6 +48,36 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 	}
 }
 
+func TestCommandSandboxProfileRuntimeAllowlistIsReadOnly(t *testing.T) {
+	profile, err := sandboxExecProfile("/Users/alice/project")
+	if err != nil {
+		t.Fatalf("sandboxExecProfile() error = %v", err)
+	}
+	// The runtime allowlist must be one exact read-only rule; a change to
+	// file-read* file-write* on those subpaths fails this assertion on Linux.
+	wantRule := `(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))`
+	if !strings.Contains(profile, wantRule) {
+		t.Errorf("profile missing exact read-only runtime allowlist rule %q:\n%s", wantRule, profile)
+	}
+	// /dev keeps its read+write rule.
+	if !strings.Contains(profile, `(allow file-read* file-write* (subpath "/dev"))`) {
+		t.Errorf("profile missing /dev read+write rule:\n%s", profile)
+	}
+	// No write rule may reference the runtime allowlist subpaths or /Users
+	// as a whole (the workdir rule may name a directory under /Users).
+	writeForbidden := []string{"/usr", "/System", "/Library", "/bin", "/sbin", "/Applications", "/private/var/db/dyld", "/Users"}
+	for _, line := range strings.Split(profile, "\n") {
+		if !strings.Contains(line, "file-write*") {
+			continue
+		}
+		for _, sub := range writeForbidden {
+			if strings.Contains(line, `(subpath "`+sub+`")`) {
+				t.Errorf("write-access rule references %q: %s", sub, line)
+			}
+		}
+	}
+}
+
 func TestCommandSandboxProfileEscapesWorkdir(t *testing.T) {
 	tests := []struct {
 		name          string
