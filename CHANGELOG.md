@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional `searchapi_search` tool for Google results through SearchApi; select it in `tools` and set `SEARCHAPI_API_KEY`. Existing Tavily `web_search` is unchanged.
+
 ## [1.15.0] - 2026-12-20
 
 ### Added

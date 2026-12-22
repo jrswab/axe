@@ -4,14 +4,14 @@ import "testing"
 
 func TestValidNames_ReturnsExpectedCount(t *testing.T) {
 	names := ValidNames()
-	if len(names) != 8 {
-		t.Errorf("ValidNames() returned %d entries, want 8", len(names))
+	if len(names) != 9 {
+		t.Errorf("ValidNames() returned %d entries, want 9", len(names))
 	}
 }
 
 func TestValidNames_ContainsAllExpectedNames(t *testing.T) {
 	names := ValidNames()
-	expected := []string{ListDirectory, ReadFile, WriteFile, EditFile, RunCommand, URLFetch, WebSearch, ContextSearch}
+	expected := []string{ListDirectory, ReadFile, WriteFile, EditFile, RunCommand, URLFetch, WebSearch, ContextSearch, SearchAPISearch}
 	for _, name := range expected {
 		if !names[name] {
 			t.Errorf("ValidNames() missing %q", name)
@@ -51,6 +51,7 @@ func TestConstants_Values(t *testing.T) {
 		{"URLFetch", URLFetch, "url_fetch"},
 		{"WebSearch", WebSearch, "web_search"},
 		{"ContextSearch", ContextSearch, "context_search"},
+		{"SearchAPISearch", SearchAPISearch, "searchapi_search"},
 	}
 
 	for _, tt := range tests {

@@ -82,4 +82,5 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `AXE_OPENAI_BASE_URL` | No | Override OpenAI API endpoint |
 | `AXE_OPENCODE_BASE_URL` | No | Override OpenCode API endpoint |
 | `TAVILY_API_KEY` | If using web_search | Tavily web search API key |
+| `SEARCHAPI_API_KEY` | If using searchapi_search | SearchApi API key |
 | `AXE_WEB_SEARCH_BASE_URL` | No | Override web search endpoint |
