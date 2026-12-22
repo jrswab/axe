@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package tool
 
@@ -11,7 +11,7 @@ import (
 func TestCommandSandboxAvailableNonLinux(t *testing.T) {
 	err := CommandSandboxAvailable()
 	if err == nil {
-		t.Fatal("CommandSandboxAvailable() on non-Linux = nil, want error")
+		t.Fatal("CommandSandboxAvailable() on unsupported platform = nil, want error")
 	}
 	for _, want := range []string{"command_sandbox", "only available on Linux", runtime.GOOS} {
 		if !strings.Contains(err.Error(), want) {

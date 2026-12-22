@@ -102,7 +102,7 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 	env := append(sandboxEnv(workdir), ec.CommandEnv...)
 	var cmd *exec.Cmd
 	if ec.CommandSandbox {
-		// @anchor:command-sandbox:boundary Run the child through the self-re-exec wrapper so Landlock confines only the command process, never axe.
+		// @anchor:command-sandbox:boundary Run the child through the platform sandbox wrapper (Linux self-re-exec Landlock; macOS sandbox-exec) so only the command process is confined, never axe.
 		cmd, err = newCommandSandbox(ctx, workdir, command, env)
 		if err != nil {
 			return provider.ToolResult{

@@ -1,0 +1,273 @@
+//go:build darwin
+
+package tool
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jrswab/axe/internal/provider"
+)
+
+func requireSandboxExec(t *testing.T) {
+	t.Helper()
+	if err := sandboxExecAvailable(); err != nil {
+		t.Skipf("sandbox-exec unavailable on this macOS host: %v", err)
+	}
+}
+
+func writeDarwinSandboxScript(t *testing.T, workdir, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(workdir, "run.sh"), []byte(script), 0o644); err != nil {
+		t.Fatalf("write script: %v", err)
+	}
+}
+
+func runDarwinSandboxedScript(t *testing.T, workdir string, sandbox bool) provider.ToolResult {
+	t.Helper()
+	entry := runCommandEntry()
+	return entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "darwin-sandbox-test",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "sh run.sh"},
+	}, ExecContext{Workdir: workdir, CommandSandbox: sandbox})
+}
+
+func TestCommandSandboxDarwinAvailabilityProbeSeam(t *testing.T) {
+	orig := probeSandboxExec
+	t.Cleanup(func() { probeSandboxExec = orig })
+
+	probeSandboxExec = func() error { return nil }
+	if err := CommandSandboxAvailable(); err != nil {
+		t.Fatalf("CommandSandboxAvailable() with passing probe = %v, want nil", err)
+	}
+
+	probeSandboxExec = func() error { return errors.New("simulated missing /usr/bin/sandbox-exec") }
+	err := CommandSandboxAvailable()
+	if err == nil {
+		t.Fatal("CommandSandboxAvailable() with failing probe = nil, want error")
+	}
+	for _, want := range []string{"command_sandbox", "sandbox-exec", "Docker", "--trust-project-agents"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err.Error(), want)
+		}
+	}
+
+	cmd, cmdErr := newCommandSandbox(context.Background(), t.TempDir(), "echo hi", nil)
+	if cmdErr == nil || cmd != nil {
+		t.Fatalf("newCommandSandbox() with failing probe = (%v, %v), want (nil, error)", cmd, cmdErr)
+	}
+	if !strings.Contains(cmdErr.Error(), "sandbox-exec") {
+		t.Errorf("newCommandSandbox() error %q should mention sandbox-exec", cmdErr)
+	}
+}
+
+func TestCommandSandboxDarwinLiveProbe(t *testing.T) {
+	requireSandboxExec(t)
+	if err := CommandSandboxAvailable(); err != nil {
+		t.Fatalf("CommandSandboxAvailable() on macOS with sandbox-exec = %v, want nil", err)
+	}
+}
+
+func TestCommandSandboxDarwinCommandWrapper(t *testing.T) {
+	orig := probeSandboxExec
+	probeSandboxExec = func() error { return nil }
+	t.Cleanup(func() { probeSandboxExec = orig })
+
+	workdir := t.TempDir()
+	env := []string{"HOME=" + workdir, "PATH=/usr/bin:/bin"}
+	cmd, err := newCommandSandbox(context.Background(), workdir, "echo sandbox-ok", env)
+	if err != nil {
+		t.Fatalf("newCommandSandbox() error = %v", err)
+	}
+	wantArgs := []string{sandboxExecPath, "-p", "", "/bin/sh", "-c", "echo sandbox-ok"}
+	if len(cmd.Args) != len(wantArgs) {
+		t.Fatalf("args = %q, want %d args", cmd.Args, len(wantArgs))
+	}
+	for i, want := range wantArgs {
+		if i == 2 {
+			continue
+		}
+		if cmd.Args[i] != want {
+			t.Errorf("args[%d] = %q, want %q", i, cmd.Args[i], want)
+		}
+	}
+	absWorkdir, err := filepath.Abs(workdir)
+	if err != nil {
+		t.Fatalf("filepath.Abs: %v", err)
+	}
+	if cmd.Dir != absWorkdir {
+		t.Errorf("cmd.Dir = %q, want %q", cmd.Dir, absWorkdir)
+	}
+	if strings.Join(cmd.Env, "\x00") != strings.Join(env, "\x00") {
+		t.Errorf("cmd.Env = %q, want %q", cmd.Env, env)
+	}
+	profileWorkdir := absWorkdir
+	if resolved, err := filepath.EvalSymlinks(absWorkdir); err == nil {
+		profileWorkdir = resolved
+	}
+	quoted, err := sbplQuote(profileWorkdir)
+	if err != nil {
+		t.Fatalf("sbplQuote: %v", err)
+	}
+	if !strings.Contains(cmd.Args[2], "(subpath "+quoted+")") {
+		t.Errorf("profile does not interpolate workdir %q:\n%s", profileWorkdir, cmd.Args[2])
+	}
+}
+
+func TestCommandSandboxDarwinStrictProfile(t *testing.T) {
+	requireSandboxExec(t)
+
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE-SECRET"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	tmpTarget := filepath.Join("/tmp", fmt.Sprintf("axe-sandbox-exec-test-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	t.Cleanup(func() { _ = os.Remove(tmpTarget) })
+	_ = os.Remove(tmpTarget)
+
+	script := fmt.Sprintf(`#!/bin/sh
+if cat %s/secret.txt 2>/dev/null; then echo OUTSIDE_READ_ALLOWED; else echo OUTSIDE_READ_BLOCKED; fi
+if cat /etc/passwd 2>/dev/null; then echo PASSWD_READ_ALLOWED; else echo PASSWD_READ_BLOCKED; fi
+if sysctl -n kern.boottime 2>/dev/null; then echo BOOTTIME_READ_ALLOWED; else echo BOOTTIME_READ_BLOCKED; fi
+if sysctl -n kern.procargs2 2>/dev/null; then echo PROCARGS_READ_ALLOWED; else echo PROCARGS_READ_BLOCKED; fi
+if echo wrote > %s 2>/dev/null; then echo TMP_WRITE_ALLOWED; else echo TMP_WRITE_BLOCKED; fi
+echo INSIDE-OK > inside.txt && cat inside.txt
+echo DEV-OK > /dev/null && echo DEV_NULL_OK
+sysctl -n kern.ostype
+`, outside, tmpTarget)
+	writeDarwinSandboxScript(t, workdir, script)
+
+	result := runDarwinSandboxedScript(t, workdir, true)
+	if result.IsError {
+		t.Fatalf("sandboxed script failed: %s", result.Content)
+	}
+	for _, want := range []string{
+		"OUTSIDE_READ_BLOCKED",
+		"PASSWD_READ_BLOCKED",
+		"BOOTTIME_READ_BLOCKED",
+		"PROCARGS_READ_BLOCKED",
+		"TMP_WRITE_BLOCKED",
+		"INSIDE-OK",
+		"DEV_NULL_OK",
+		"Darwin",
+	} {
+		if !strings.Contains(result.Content, want) {
+			t.Errorf("output missing %q:\n%s", want, result.Content)
+		}
+	}
+	for _, forbidden := range []string{
+		"OUTSIDE-SECRET",
+		"OUTSIDE_READ_ALLOWED",
+		"root:",
+		"PASSWD_READ_ALLOWED",
+		"BOOTTIME_READ_ALLOWED",
+		"PROCARGS_READ_ALLOWED",
+		"TMP_WRITE_ALLOWED",
+	} {
+		if strings.Contains(result.Content, forbidden) {
+			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
+		}
+	}
+	if _, err := os.Stat(tmpTarget); !os.IsNotExist(err) {
+		t.Errorf("sandboxed write to %s happened (stat err=%v)", tmpTarget, err)
+	}
+}
+
+func TestCommandSandboxDarwinNormalCommands(t *testing.T) {
+	requireSandboxExec(t)
+
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "marker.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{name: "sh", command: "sh -c 'echo sandbox-sh-ok'", want: "sandbox-sh-ok"},
+		{name: "ls", command: "ls", want: "marker.txt"},
+		{name: "git", command: "git --version", want: "git version"},
+	}
+	entry := runCommandEntry()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := entry.Execute(context.Background(), provider.ToolCall{
+				ID:        "darwin-sandbox-normal-" + tt.name,
+				Name:      "run_command",
+				Arguments: map[string]string{"command": tt.command},
+			}, ExecContext{Workdir: workdir, CommandSandbox: true})
+			if result.IsError {
+				t.Fatalf("%q failed under sandbox: %s", tt.command, result.Content)
+			}
+			if !strings.Contains(result.Content, tt.want) {
+				t.Errorf("%q output = %q, want %q", tt.command, result.Content, tt.want)
+			}
+		})
+	}
+}
+
+func TestCommandSandboxDarwinBlocksRealHomeRead(t *testing.T) {
+	requireSandboxExec(t)
+
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skipf("cannot resolve real user home directory: %v", err)
+	}
+	homeFile, err := os.CreateTemp(home, ".axe-sandbox-exec-home-test-*")
+	if err != nil {
+		t.Skipf("cannot create temp file in real user home %q: %v", home, err)
+	}
+	t.Cleanup(func() { _ = os.Remove(homeFile.Name()) })
+	if err := homeFile.Close(); err != nil {
+		t.Fatalf("close real home temp file: %v", err)
+	}
+	if err := os.WriteFile(homeFile.Name(), []byte("REAL-HOME-SECRET"), 0o644); err != nil {
+		t.Fatalf("write real home temp file: %v", err)
+	}
+
+	workdir := t.TempDir()
+	script := fmt.Sprintf(`#!/bin/sh
+if cat %s 2>/dev/null; then echo HOME_READ_ALLOWED; else echo HOME_READ_BLOCKED; fi
+`, homeFile.Name())
+	writeDarwinSandboxScript(t, workdir, script)
+
+	result := runDarwinSandboxedScript(t, workdir, true)
+	if result.IsError {
+		t.Fatalf("sandboxed script failed: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "HOME_READ_BLOCKED") {
+		t.Errorf("output missing HOME_READ_BLOCKED:\n%s", result.Content)
+	}
+	for _, forbidden := range []string{"REAL-HOME-SECRET", "HOME_READ_ALLOWED"} {
+		if strings.Contains(result.Content, forbidden) {
+			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
+		}
+	}
+}
+
+func TestCommandSandboxDarwinDefaultKeepsHeuristicOnly(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE-SECRET"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	writeDarwinSandboxScript(t, workdir, fmt.Sprintf("#!/bin/sh\ncat %s/secret.txt\n", outside))
+
+	result := runDarwinSandboxedScript(t, workdir, false)
+	if result.IsError {
+		t.Fatalf("heuristic-only script failed: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "OUTSIDE-SECRET") {
+		t.Errorf("zero-value sandbox should keep heuristic-only behavior, got %q", result.Content)
+	}
+}

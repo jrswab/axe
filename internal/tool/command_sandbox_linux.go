@@ -18,6 +18,12 @@ import (
 // probeLandlockABI is a seam for tests to simulate kernels without Landlock.
 var probeLandlockABI = landlockABIVersion
 
+// commandSandboxUnavailableError returns the hard error used whenever the
+// sandbox is requested on a platform or kernel without Landlock.
+func commandSandboxUnavailableError(cause error) error {
+	return fmt.Errorf("command_sandbox is enabled but Landlock is unavailable on this system (%v): the run_command sandbox requires Linux 5.13 or newer with Landlock enabled; disable command_sandbox or run axe in Docker for isolation", cause)
+}
+
 // landlockABIVersion returns the Landlock ABI version supported by the running
 // kernel, or an error when Landlock is unavailable.
 func landlockABIVersion() (int, error) {

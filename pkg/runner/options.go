@@ -110,14 +110,16 @@ type Options struct {
 	// CommandSandbox enables the opt-in OS filesystem sandbox for the
 	// run_command tool on this run, in addition to the agent's own
 	// command_sandbox TOML key. On Linux the child runs under a strict Landlock
-	// profile: read+write confined to the workdir, read+exec on the system
-	// runtime allowlist, read+write on /dev, and writes outside the workdir
-	// blocked; network access stays allowed. Its zero value keeps today's
+	// profile; on macOS it runs under a strict sandbox-exec profile. Both
+	// confine read+write to the workdir, allow read+exec on the system runtime
+	// allowlist, allow read+write on /dev, block writes outside the workdir,
+	// and keep network access allowed. Its zero value keeps today's
 	// heuristic-only guard unless the agent TOML sets command_sandbox = true.
-	// Requesting the sandbox on a kernel or platform without Landlock fails
-	// with a hard error naming Linux 5.13+ and Landlock, never a silent
-	// fallback. Sub-agents use their own command_sandbox TOML setting and do
-	// not inherit this field.
+	// Requesting the sandbox where the platform sandbox is unavailable (Linux
+	// below 5.13/without Landlock, or macOS without a working
+	// /usr/bin/sandbox-exec) fails with a hard, actionable error, never a
+	// silent fallback. Sub-agents use their own command_sandbox TOML setting
+	// and do not inherit this field.
 	CommandSandbox bool
 
 	// APIKey, when non-empty, is used instead of the provider's API key env var
