@@ -22,3 +22,7 @@ func nonBlockFlag() int { return syscall.O_NONBLOCK }
 // isFinalSymlinkError reports whether err is the ELOOP an O_NOFOLLOW open
 // returns when the final path component is a symlink.
 func isFinalSymlinkError(err error) bool { return errors.Is(err, syscall.ELOOP) }
+
+// isNoReaderError reports whether err is the ENXIO returned when opening a
+// write-only FIFO with O_NONBLOCK and no reader is present.
+func isNoReaderError(err error) bool { return errors.Is(err, syscall.ENXIO) }

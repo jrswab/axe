@@ -362,3 +362,52 @@ last_n = 1
 		t.Errorf("gc request did not include memory entries: %q", captured)
 	}
 }
+
+func TestGC_UntrustedMemoryPathUnsetEnvUsesDefault(t *testing.T) {
+	resetGCCmd(t)
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	dataHome := filepath.Join(parent, "data")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defaultMem := filepath.Join(dataHome, "axe", "memory", "mem-agent.md")
+	if err := os.MkdirAll(filepath.Dir(defaultMem), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defaultMem, []byte(generateGCEntries(1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectCLIAgent(t, projectDir, "mem-agent", `name = "mem-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+path = "$AXE_UNSET_VAR_XYZ"
+last_n = 1
+`)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("AXE_UNSET_VAR_XYZ", "")
+	t.Chdir(projectDir)
+
+	captured := ""
+	server := startGCMockServer(t, &captured, new(sync.Mutex), "analysis")
+	defer server.Close()
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", server.URL)
+
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(new(bytes.Buffer))
+	rootCmd.SetArgs([]string{"gc", "mem-agent", "--dry-run"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("gc with unset-env memory.path error = %v", err)
+	}
+	if !strings.Contains(buf.String(), "--- Analysis ---") {
+		t.Errorf("gc output = %q, want analysis (default memory path loaded)", buf.String())
+	}
+	if !strings.Contains(captured, "## ") {
+		t.Errorf("gc request did not include default memory entries: %q", captured)
+	}
+}

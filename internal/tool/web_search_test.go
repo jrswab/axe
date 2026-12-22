@@ -806,6 +806,96 @@ func TestWebSearch_RedirectReservedIPBlockedEmptyAllowlist(t *testing.T) {
 	}
 }
 
+func TestWebSearch_RedirectLocalhostBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://localhost/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-localhost", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to localhost, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "localhost") || !strings.Contains(result.Content, "private/reserved host") {
+		t.Errorf("Content = %q, want private/reserved host rejection naming localhost", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectHostnameResolvingPrivateBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://internal.example.test/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "internal.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-private-dns", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to private-resolving hostname, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "internal.example.test") || !strings.Contains(result.Content, "resolves to private/reserved address 10.0.0.5") {
+		t.Errorf("Content = %q, want private-resolving hostname rejection", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+// TestWebSearch_RedirectDNSLookupFailureAllowedAtLookupTime pins that a DNS
+// resolution failure is intentionally fail-open at lookup time; the request
+// itself still fails unless a transport handles it.
+func TestWebSearch_RedirectDNSLookupFailureAllowedAtLookupTime(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://unresolvable.example.test/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("offline DNS for %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-dns-fail-open", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected DNS lookup failure to be fail-open at lookup time, got content %q", result.Content)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+}
+
 func TestWebSearch_RedirectPublicIPAllowedEmptyAllowlist(t *testing.T) {
 	server := newRedirectingWebSearchServer(t, "https://93.184.216.34/result")
 	seen := redirectWebSearchDefaultTransport(t, server.URL)

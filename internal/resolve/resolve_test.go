@@ -931,6 +931,112 @@ func TestSkillWithin_SymlinkDotDotReadsOSResolvedFile(t *testing.T) {
 	}
 }
 
+// TestSkillWithin_RelativeSymlinkDotDotReadsOSResolvedFile exercises the
+// relative-path joinRaw branch: a relative skill resolves against configDir
+// (outside projectRoot), traverses back into projectRoot, and its link/..
+// components must resolve through the OS rather than lexical cleaning.
+func TestSkillWithin_RelativeSymlinkDotDotReadsOSResolvedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	configDir := filepath.Join(parent, "config", "axe")
+	projectRoot := filepath.Join(parent, "project")
+	linkTarget := filepath.Join(projectRoot, "a", "b")
+	for _, dir := range []string{configDir, linkTarget} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, "a", "skill.md"), []byte("CORRECT_OS_RESOLVED_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, "skill.md"), []byte("WRONG_LEXICAL_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(projectRoot, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(configDir, projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	relativeSkill := rel + sep + "link" + sep + ".." + sep + "skill.md"
+
+	got, err := SkillWithin(relativeSkill, configDir, projectRoot)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", relativeSkill, err)
+	}
+	if got != "CORRECT_OS_RESOLVED_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", relativeSkill, got, "CORRECT_OS_RESOLVED_SKILL")
+	}
+}
+
+// TestSkillWithin_RelativeDirectorySymlinkDotDotReadsOSResolvedSkill exercises
+// the relative-directory Step 2 joinRaw branch when the relative directory
+// path contains link/.. components.
+func TestSkillWithin_RelativeDirectorySymlinkDotDotReadsOSResolvedSkill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	configDir := filepath.Join(parent, "config", "axe")
+	projectRoot := filepath.Join(parent, "project")
+	linkTarget := filepath.Join(projectRoot, "a", "b")
+	correctDir := filepath.Join(projectRoot, "a", "skilldir")
+	wrongDir := filepath.Join(projectRoot, "skilldir")
+	for _, dir := range []string{configDir, linkTarget, correctDir, wrongDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(correctDir, "SKILL.md"), []byte("CORRECT_DIR_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wrongDir, "SKILL.md"), []byte("WRONG_DIR_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(projectRoot, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(configDir, projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	relativeSkill := rel + sep + "link" + sep + ".." + sep + "skilldir"
+
+	got, err := SkillWithin(relativeSkill, configDir, projectRoot)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", relativeSkill, err)
+	}
+	if got != "CORRECT_DIR_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", relativeSkill, got, "CORRECT_DIR_SKILL")
+	}
+}
+
+// TestSkillWithin_BareNameReadsSkillsDirUnderRoot exercises the Step 3 joinRaw
+// branch for a bare skill name when configDir is inside projectRoot.
+func TestSkillWithin_BareNameReadsSkillsDirUnderRoot(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("BARE_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := SkillWithin("review", root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin bare name error = %v", err)
+	}
+	if got != "BARE_SKILL" {
+		t.Errorf("SkillWithin bare name = %q, want %q", got, "BARE_SKILL")
+	}
+}
+
 func TestFilesWithin_ProjectRootSymlinkAlias(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink tests unreliable on Windows")

@@ -1178,6 +1178,146 @@ model = "anthropic/claude-sonnet-4-20250514"
 	}
 }
 
+func TestUntrustedProjectConfig_MemoryPathUnsetEnvUsesDefault(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	dataHome := filepath.Join(parent, "data")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defaultMem := filepath.Join(dataHome, "axe", "memory", "proj-agent.md")
+	if err := os.MkdirAll(filepath.Dir(defaultMem), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(defaultMem, []byte("## entry\n**Task:** default memory\n**Result:** ok\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+path = "$AXE_UNSET_VAR_XYZ"
+last_n = 1
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("AXE_UNSET_VAR_XYZ", "")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted run with unset-env memory.path error = %v", err)
+	}
+	if result.DryRunInfo == nil || !result.DryRunInfo.MemoryEnabled || !strings.Contains(result.DryRunInfo.Memory, "default memory") {
+		t.Fatalf("DryRunInfo = %+v, want default memory path loaded", result.DryRunInfo)
+	}
+}
+
+func TestUntrustedProjectConfig_MemoryPathLiteralDollarHomeAppendsConfined(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project$HOME")
+	fakeHome := filepath.Join(parent, "fake-home")
+	for _, dir := range []string{projectDir, fakeHome} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memFile := filepath.Join(projectDir, "mem.md")
+	if err := os.WriteFile(memFile, []byte("## prior\n**Task:** before\n**Result:** kept\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+path = "mem.md"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(parent, "data"))
+	t.Chdir(projectDir)
+
+	prov := &seamProvider{replies: []seamReply{textReply("Remembered reply")}}
+	stdout, stderr := newMockStdoutStderr()
+	if _, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Prompt:    "remember this",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov)); err != nil {
+		t.Fatalf("untrusted non-dry-run error = %v", err)
+	}
+	data, err := os.ReadFile(memFile)
+	if err != nil {
+		t.Fatalf("confined memory file not written: %v", err)
+	}
+	for _, want := range []string{"remember this", "Remembered reply"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("confined memory file = %q, want %q", data, want)
+		}
+	}
+	reexpanded := strings.ReplaceAll(memFile, "$HOME", fakeHome)
+	if _, statErr := os.Stat(reexpanded); !os.IsNotExist(statErr) {
+		t.Errorf("re-expanded memory path %q exists (stat err=%v), want only confined file %q", reexpanded, statErr, memFile)
+	}
+}
+
+func TestUntrustedProjectConfig_RelativeSkillSymlinkDotDotReadsOSResolvedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	linkTarget := filepath.Join(projectDir, "a", "b")
+	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "a", "skill.md"), []byte("CORRECT_OS_RESOLVED_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "skill.md"), []byte("WRONG_LEXICAL_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(projectDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	configHome := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	configDir := filepath.Join(configHome, "axe")
+	rel, err := filepath.Rel(configDir, projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	relativeSkill := rel + sep + "link" + sep + ".." + sep + "skill.md"
+	writeProjectAgent(t, projectDir, "proj-agent", fmt.Sprintf("name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nskill = %q\n", relativeSkill))
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted relative skill error = %v", err)
+	}
+	if result.DryRunInfo == nil || result.DryRunInfo.Skill != "CORRECT_OS_RESOLVED_SKILL" {
+		t.Fatalf("DryRunInfo = %+v, want OS-resolved relative skill", result.DryRunInfo)
+	}
+}
+
 func TestTrustedConfig_DefaultWorkdirStillUsesCWD(t *testing.T) {
 	workDir := t.TempDir()
 	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "trusted-agent", `name = "trusted-agent"

@@ -48,6 +48,26 @@ func TestReadFile_FIFORejectedPromptly(t *testing.T) {
 	}
 }
 
+func TestWriteFile_FIFORejectedPromptly(t *testing.T) {
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	result := executeWithTimeout(t, func() provider.ToolResult {
+		return writeFileEntry().Execute(context.Background(), provider.ToolCall{
+			ID:        "wf-fifo",
+			Name:      "write_file",
+			Arguments: map[string]string{"path": "pipe", "content": "data"},
+		}, ExecContext{Workdir: dir})
+	})
+	if !result.IsError {
+		t.Fatalf("write_file on FIFO succeeded with %q, want error", result.Content)
+	}
+	if !strings.Contains(strings.ToLower(result.Content), "regular file") {
+		t.Errorf("write_file FIFO error = %q, want actionable non-regular-file message", result.Content)
+	}
+}
+
 func TestEditFile_FIFORejectedPromptly(t *testing.T) {
 	dir := t.TempDir()
 	if err := syscall.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {

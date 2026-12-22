@@ -95,11 +95,13 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.S
 	// config's memory.path to the project root unless project agents are trusted.
 	memoryCustomPath := cfg.Memory.Path
 	var confinedMemoryPath string
+	memoryPathConfined := false
 	if source.Untrusted && !trustProjectAgents && memoryCustomPath != "" {
 		confinedMemoryPath, err = projecttrust.ResolvePath("memory.path", source.ProjectRoot, source.ProjectRoot, memoryCustomPath)
 		if err != nil {
 			return &ExitError{Code: 2, Err: err}
 		}
+		memoryPathConfined = true
 	}
 
 	// Step 2: Check if memory is enabled (Req 3.2)
@@ -109,13 +111,19 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.S
 	}
 
 	// Step 3: Resolve memory file path (Req 3.4). A confined path is already
-	// resolved and must not be expanded a second time.
-	memPath := confinedMemoryPath
-	if memPath == "" {
+	// resolved and must not be expanded a second time; if confinement
+	// resolved to empty (for example an unset $VAR), use the default path.
+	var memPath string
+	switch {
+	case memoryPathConfined && confinedMemoryPath != "":
+		memPath = confinedMemoryPath
+	case memoryPathConfined:
+		memPath, err = memory.FilePath(agentName, "")
+	default:
 		memPath, err = memory.FilePath(agentName, memoryCustomPath)
-		if err != nil {
-			return &ExitError{Code: 2, Err: err}
-		}
+	}
+	if err != nil {
+		return &ExitError{Code: 2, Err: err}
 	}
 
 	// Step 4: Load all entries (Req 3.5)

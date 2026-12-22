@@ -15,3 +15,6 @@ func nonBlockFlag() int { return 0 }
 
 // isFinalSymlinkError always reports false on platforms without ELOOP.
 func isFinalSymlinkError(err error) bool { return false }
+
+// isNoReaderError always reports false on platforms without ENXIO.
+func isNoReaderError(err error) bool { return false }

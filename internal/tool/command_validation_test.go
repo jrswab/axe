@@ -897,8 +897,10 @@ func TestValidateCommand_NestedCandidateScanBudget(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected validation error for nested candidate scan budget payload")
 	}
-	if !strings.Contains(err.Error(), "working directory") {
-		t.Errorf("error = %q, want actionable message naming working directory", err.Error())
+	for _, want := range []string{"validation work limit", "working directory"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want actionable message containing %q", err.Error(), want)
+		}
 	}
 	if elapsed > 10*time.Second {
 		t.Errorf("validateCommand took %v, want bounded fast rejection", elapsed)

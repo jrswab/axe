@@ -188,8 +188,16 @@ func writeTarget(path string) (string, error) {
 // and only then truncate and write, so a race caught by verification can
 // never write content outside the working directory.
 func writeThroughVerifiedOpen(baseDir, target string, data []byte) (err error) {
-	f, err := openValidatedNoFollow(baseDir, target, os.O_WRONLY|os.O_CREATE, 0o644)
+	f, err := openValidatedNoFollow(baseDir, target, os.O_WRONLY|os.O_CREATE|nonBlockFlag(), 0o644)
 	if err != nil {
+		// A write-only O_NONBLOCK open of a FIFO with no reader fails with
+		// ENXIO before there is an fd to Stat; map it to the same actionable
+		// non-regular-file error as the f.Stat check below.
+		if isNoReaderError(err) {
+			if info, statErr := os.Lstat(target); statErr == nil && !info.Mode().IsRegular() {
+				return fmt.Errorf("path is not a regular file (mode %s); only regular files can be written", info.Mode())
+			}
+		}
 		return err
 	}
 	defer func() {
@@ -197,6 +205,14 @@ func writeThroughVerifiedOpen(baseDir, target string, data []byte) (err error) {
 			err = fmt.Errorf("failed to close file: %w", closeErr)
 		}
 	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("path is not a regular file (mode %s); only regular files can be written", info.Mode())
+	}
 
 	if err := f.Truncate(0); err != nil {
 		return err

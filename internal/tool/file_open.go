@@ -63,7 +63,16 @@ func verifyOpenedWithinRoot(f *os.File, evalRoot string) error {
 	}
 	trimmed := strings.TrimSuffix(real, " (deleted)")
 	if trimmed != real && isWithinDir(filepath.Clean(trimmed), evalRoot) {
-		return nil
+		// The kernel appends " (deleted)" to an unlinked file's real path.
+		// Only accept the fallback when the trimmed path still names the same
+		// file as the opened descriptor (dev+inode): an outside sibling whose
+		// literal name ends in " (deleted)" trims lexically into root but is a
+		// different file.
+		fdInfo, fdErr := f.Stat()
+		pathInfo, pathErr := os.Stat(trimmed)
+		if fdErr == nil && pathErr == nil && os.SameFile(fdInfo, pathInfo) {
+			return nil
+		}
 	}
 	return fmt.Errorf("path escapes workdir: opened file resolves to %s", real)
 }

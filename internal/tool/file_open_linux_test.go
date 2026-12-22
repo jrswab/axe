@@ -46,6 +46,34 @@ func TestVerifyOpenedWithinRoot_RejectsIntermediateEscapeSymlink(t *testing.T) {
 // open itself follows the intermediate symlink to the existing outside victim,
 // but verification rejects it before Truncate/WriteAt, so the victim's
 // contents stay intact.
+// TestVerifyOpenedWithinRoot_RejectsDeletedSuffixSiblingDir pins that the
+// " (deleted)" fallback cannot be satisfied by an outside sibling directory
+// whose name ends in " (deleted)": trimming it lexically lands inside root,
+// but the opened descriptor is a different inode than the trimmed path.
+func TestVerifyOpenedWithinRoot_RejectsDeletedSuffixSiblingDir(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "workdir")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sibling := filepath.Join(parent, "workdir (deleted)")
+	if err := os.MkdirAll(sibling, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := openValidatedNoFollow(root, sibling, os.O_RDONLY|dirFlag(), 0)
+	if err == nil {
+		_ = f.Close()
+		t.Fatal("openValidatedNoFollow() accepted an outside sibling directory ending in ' (deleted)', want rejection")
+	}
+	if !strings.Contains(err.Error(), "path escapes workdir") {
+		t.Errorf("error = %q, want %q", err.Error(), "path escapes workdir")
+	}
+	if f != nil {
+		t.Errorf("openValidatedNoFollow() returned a non-nil file with the error: %v", f)
+	}
+}
+
 func TestWriteThroughVerifiedOpen_RaceCannotWriteOutside(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()

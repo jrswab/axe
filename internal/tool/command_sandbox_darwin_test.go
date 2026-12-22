@@ -4,6 +4,7 @@ package tool
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -94,7 +95,7 @@ func writeProcArgsHelper(t *testing.T, workdir string) string {
 	return helper
 }
 
-func runProcArgsQuery(t *testing.T, helper, workdir string, sandboxed bool) (string, error) {
+func runProcArgsQuery(t *testing.T, helper, workdir string, sandboxed bool) (string, string, error) {
 	t.Helper()
 	args := []string{"-test.run=TestHelperProcArgsQuery", "--", "-query"}
 	var cmd *exec.Cmd
@@ -119,8 +120,11 @@ func runProcArgsQuery(t *testing.T, helper, workdir string, sandboxed bool) (str
 		cmd.Dir = workdir
 		cmd.Env = os.Environ()
 	}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 func writeDarwinSandboxScript(t *testing.T, workdir, script string) {
@@ -329,9 +333,9 @@ sysctl -n kern.ostype
 
 	// Positive control: the MIB-based kern.procargs2 helper succeeds outside
 	// the profile, so the sandboxed blocked assertion is not vacuous.
-	controlOut, controlErr := runProcArgsQuery(t, helper, workdir, false)
+	controlOut, controlErrOut, controlErr := runProcArgsQuery(t, helper, workdir, false)
 	if controlErr != nil || !strings.Contains(controlOut, "PROCARGS_OK") {
-		t.Fatalf("unsandboxed kern.procargs2 helper failed (err=%v, out=%q); the sandboxed blocked assertion would be vacuous", controlErr, controlOut)
+		t.Fatalf("unsandboxed kern.procargs2 helper failed (err=%v, out=%q, stderr=%q); the sandboxed blocked assertion would be vacuous", controlErr, controlOut, controlErrOut)
 	}
 
 	result := runDarwinSandboxedScript(t, workdir, true)
@@ -363,9 +367,12 @@ sysctl -n kern.ostype
 			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
 		}
 	}
-	sandboxedOut, sandboxedErr := runProcArgsQuery(t, helper, workdir, true)
+	sandboxedOut, sandboxedErrOut, sandboxedErr := runProcArgsQuery(t, helper, workdir, true)
 	if sandboxedErr == nil || strings.Contains(sandboxedOut, "PROCARGS_OK") {
-		t.Fatalf("sandboxed kern.procargs2 query succeeded (err=%v, out=%q), want blocked", sandboxedErr, sandboxedOut)
+		t.Fatalf("sandboxed kern.procargs2 query succeeded (err=%v, out=%q, stderr=%q), want blocked", sandboxedErr, sandboxedOut, sandboxedErrOut)
+	}
+	if !strings.Contains(sandboxedErrOut, "kern.procargs2 query failed") {
+		t.Fatalf("sandboxed kern.procargs2 helper stderr = %q, want query-failure marker %q so an unrelated startup failure cannot satisfy the blocked assertion", sandboxedErrOut, "kern.procargs2 query failed")
 	}
 	if _, err := os.Stat(tmpTarget); !os.IsNotExist(err) {
 		t.Errorf("sandboxed write to %s happened (stat err=%v)", tmpTarget, err)

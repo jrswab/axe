@@ -190,6 +190,12 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	return provider.ToolResult{CallID: call.ID, Content: strings.TrimSpace(b.String()), IsError: false}
 }
 
+// webSearchLookupIPAddr is a test seam for redirect DNS resolution. It
+// defaults to the system resolver.
+var webSearchLookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
 // checkWebSearchRedirect enforces allowed_hosts when configured and always
 // blocks redirect destinations that are or resolve to private/reserved IPs.
 // The operator-set base URL itself remains exempt.
@@ -209,7 +215,7 @@ func checkWebSearchRedirect(redirectReq *http.Request, allowedHosts []string) er
 	}
 	lookupCtx, cancel := context.WithTimeout(redirectReq.Context(), 2*time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	addrs, err := webSearchLookupIPAddr(lookupCtx, host)
 	if err != nil {
 		// Resolution failure is not a positive non-public answer; the request
 		// itself will fail unless a test transport handles it.

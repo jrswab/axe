@@ -640,21 +640,28 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	// Step 10b: Memory — load entries into system prompt
 	memoryCustomPath := cfg.Memory.Path
 	var confinedMemoryPath string
+	memoryPathConfined := false
 	if untrusted && memoryCustomPath != "" {
 		resolved, memErr := projecttrust.ResolvePath("memory.path", projectRoot, projectRoot, memoryCustomPath)
 		if memErr != nil {
 			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: memErr}
 		}
 		confinedMemoryPath = resolved
+		memoryPathConfined = true
 	}
 	var memoryEntries string
 	var memoryPath string
 	var memoryCount int
 	if cfg.Memory.Enabled {
 		var memErr error
-		if confinedMemoryPath != "" {
+		switch {
+		case memoryPathConfined && confinedMemoryPath != "":
 			memoryPath = confinedMemoryPath
-		} else {
+		case memoryPathConfined:
+			// An untrusted path such as "$UNSET_VAR" expands to empty; keep
+			// the default memory path rather than re-expanding the raw value.
+			memoryPath, memErr = memory.FilePath(opts.AgentName, "")
+		default:
 			memoryPath, memErr = memory.FilePath(opts.AgentName, memoryCustomPath)
 		}
 		if memErr != nil {
@@ -1491,14 +1498,19 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		if !cfg.Memory.Enabled {
 			return
 		}
-		appendPath := confinedMemoryPath
-		if appendPath == "" {
-			var appendErr error
+		var appendPath string
+		var appendErr error
+		switch {
+		case memoryPathConfined && confinedMemoryPath != "":
+			appendPath = confinedMemoryPath
+		case memoryPathConfined:
+			appendPath, appendErr = memory.FilePath(opts.AgentName, "")
+		default:
 			appendPath, appendErr = memory.FilePath(opts.AgentName, memoryCustomPath)
-			if appendErr != nil {
-				writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
-				return
-			}
+		}
+		if appendErr != nil {
+			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
+			return
 		}
 		if appendErr := memory.AppendEntry(appendPath, taskText, resp.Content); appendErr != nil {
 			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
