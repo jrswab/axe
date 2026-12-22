@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // @anchor:command-sandbox:policy command_sandbox enables an opt-in OS filesystem sandbox for run_command: Landlock on Linux with a strict profile (workdir read+write, system runtime paths read+exec, /dev read+write, network allowed), and a hard actionable error when Landlock is unavailable.
@@ -28,8 +29,15 @@ func selfReexecSandboxCommand(ctx context.Context, workdir, command string, env 
 	if err != nil {
 		return nil, fmt.Errorf("command_sandbox failed to locate the axe executable for its self-re-exec wrapper: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, exe, commandSandboxWrapperArg, workdir, command)
-	cmd.Dir = workdir
+	// Resolve the workdir once so the wrapper's Landlock path rule and the
+	// child's cmd.Dir refer to the same absolute directory. Passing a relative
+	// path would make the wrapper resolve it again against cmd.Dir.
+	absWorkdir, err := filepath.Abs(workdir)
+	if err != nil {
+		return nil, fmt.Errorf("command_sandbox failed to resolve workdir %q: %w", workdir, err)
+	}
+	cmd := exec.CommandContext(ctx, exe, commandSandboxWrapperArg, absWorkdir, command)
+	cmd.Dir = absWorkdir
 	cmd.Env = append(append([]string{}, env...), commandSandboxWrapperEnv+"=1")
 	return cmd, nil
 }

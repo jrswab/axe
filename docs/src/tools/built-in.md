@@ -61,7 +61,7 @@ On Linux the child runs under a strict Landlock profile applied by a self-re-exe
 - `/dev` is readable and writable for device files such as `/dev/null`;
 - `/proc` and files outside the working directory (such as `/etc/passwd` or a home-directory file outside the workdir) are unreadable, and writes outside the working directory (such as `/tmp`) are blocked.
 
-Network access stays allowed: the sandbox does not apply Landlock TCP rules, so use Docker when you need network isolation. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; that warning is expected and does not fail the command.
+Network access stays allowed: the sandbox does not apply Landlock TCP rules, so use Docker when you need network isolation. Because the runtime allowlist does not include `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, or CA certificate bundles, commands that need DNS resolution or CA trust may fail under the sandbox; raw IP connections work. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; that warning is expected and does not fail the command.
 
 The sandbox requires Linux 5.13 or newer with Landlock enabled. If `command_sandbox` is requested on an older kernel or another platform, `run_command` fails with a hard, actionable error naming the Linux 5.13+/Landlock requirement; it never silently falls back to the heuristic-only guard.
 

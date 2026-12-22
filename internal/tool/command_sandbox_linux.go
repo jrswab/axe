@@ -82,6 +82,29 @@ func landlockHandledFS(abi int) uint64 {
 	return mask
 }
 
+// landlockRuntimeAccess is the read+execute access mask granted to the system
+// runtime allowlist. It must never include write or mutation bits.
+func landlockRuntimeAccess() uint64 {
+	return uint64(unix.LANDLOCK_ACCESS_FS_EXECUTE |
+		unix.LANDLOCK_ACCESS_FS_READ_FILE |
+		unix.LANDLOCK_ACCESS_FS_READ_DIR)
+}
+
+// landlockDevAccess is the read+write access mask granted to /dev, including
+// truncate and device ioctl when the running kernel's Landlock ABI handles them.
+func landlockDevAccess(handled uint64) uint64 {
+	access := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE |
+		unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
+		unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	if handled&uint64(unix.LANDLOCK_ACCESS_FS_TRUNCATE) != 0 {
+		access |= uint64(unix.LANDLOCK_ACCESS_FS_TRUNCATE)
+	}
+	if handled&uint64(unix.LANDLOCK_ACCESS_FS_IOCTL_DEV) != 0 {
+		access |= uint64(unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
+	}
+	return access
+}
+
 // init implements the hidden self-re-exec wrapper mode. It applies the
 // Landlock ruleset to this child process and replaces itself with sh -c; the
 // parent axe process is never confined.
@@ -144,9 +167,7 @@ func applyLandlock(workdir string) error {
 		return fmt.Errorf("workdir rule %q: %w", workdir, err)
 	}
 
-	runtimeAccess := uint64(unix.LANDLOCK_ACCESS_FS_EXECUTE |
-		unix.LANDLOCK_ACCESS_FS_READ_FILE |
-		unix.LANDLOCK_ACCESS_FS_READ_DIR)
+	runtimeAccess := landlockRuntimeAccess()
 	for _, path := range landlockRuntimePaths {
 		if err := addLandlockPathRule(rulesetFD, path, runtimeAccess); err != nil {
 			if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
@@ -156,15 +177,7 @@ func applyLandlock(workdir string) error {
 		}
 	}
 
-	devAccess := uint64(unix.LANDLOCK_ACCESS_FS_READ_FILE |
-		unix.LANDLOCK_ACCESS_FS_WRITE_FILE |
-		unix.LANDLOCK_ACCESS_FS_READ_DIR)
-	if handled&uint64(unix.LANDLOCK_ACCESS_FS_TRUNCATE) != 0 {
-		devAccess |= uint64(unix.LANDLOCK_ACCESS_FS_TRUNCATE)
-	}
-	if handled&uint64(unix.LANDLOCK_ACCESS_FS_IOCTL_DEV) != 0 {
-		devAccess |= uint64(unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
-	}
+	devAccess := landlockDevAccess(handled)
 	if err := addLandlockPathRule(rulesetFD, "/dev", devAccess); err != nil {
 		if !errors.Is(err, unix.ENOENT) {
 			return fmt.Errorf("/dev rule: %w", err)
