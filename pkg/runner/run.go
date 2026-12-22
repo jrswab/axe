@@ -359,7 +359,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		if err := commandSandboxAvailability(); err != nil {
 			return nil, nil, &ConfigError{
 				Msg: "agent config rejected",
-				Err: projecttrust.Error(toolname.RunCommand, fmt.Sprintf("is listed by an untrusted project config, which requires the command sandbox, but the sandbox is unavailable: %v", err)),
+				Err: projecttrust.Error(toolname.RunCommand, fmt.Sprintf("is listed by an untrusted project config, which requires the command sandbox, but the sandbox is unavailable: the untrusted-config policy forces the sandbox; the config cannot disable it: %v", err)),
 			}
 		}
 		commandSandbox = true

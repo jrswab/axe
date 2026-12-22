@@ -79,7 +79,12 @@ tools = ["read_file"]
 				Stderr:    stderr,
 			}, nil)
 			trustErrorChecks(t, err, "run_command")
-			for _, want := range []string{"Landlock", "command sandbox"} {
+			for _, want := range []string{
+				"Landlock",
+				"command sandbox",
+				"untrusted-config policy forces the sandbox",
+				"config cannot disable it",
+			} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to mention %q", err.Error(), want)
 				}
@@ -148,16 +153,69 @@ command_sandbox = false
 	}
 }
 
+func TestUntrustedProjectConfig_RunCommandTrustFlagRestoresHeuristicBlock(t *testing.T) {
+	setCommandSandboxUnavailable(t)
+	projectDir := t.TempDir()
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["run_command"]
+command_sandbox = false
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("running", provider.ToolCall{
+			ID:        "run_1",
+			Name:      "run_command",
+			Arguments: map[string]string{"command": `sh -c 'cat /etc/passwd'`},
+		}),
+		textReply("done"),
+	}}
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName:          "proj-agent",
+		TrustProjectAgents: true,
+		Stdin:              strings.NewReader(""),
+		Stdout:             stdout,
+		Stderr:             stderr,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("trusted project run error = %v", err)
+	}
+	if result.Content != "done" {
+		t.Errorf("result.Content = %q, want done", result.Content)
+	}
+	reqs := prov.Requests()
+	if len(reqs) < 2 {
+		t.Fatalf("provider requests = %d, want at least 2", len(reqs))
+	}
+	res, ok := toolResultFor(reqs[1], "run_1")
+	if !ok {
+		t.Fatal("request 2 carries no result for run_1")
+	}
+	if !res.IsError {
+		t.Fatalf("trusted run_command heuristic-blocked command succeeded: %s", res.Content)
+	}
+	for _, want := range []string{"command rejected", "absolute path", "/etc/passwd"} {
+		if !strings.Contains(res.Content, want) {
+			t.Errorf("tool result = %q, want it to mention %q", res.Content, want)
+		}
+	}
+}
+
 func TestUntrustedProjectConfig_RunCommandWithoutListingAllowedWhenUnavailable(t *testing.T) {
 	cases := []struct {
-		name      string
-		agentTOML string
+		name           string
+		agentTOML      string
+		wantEmptyTools bool
 	}{
 		{
 			name: "tools omitted",
 			agentTOML: `name = "proj-agent"
 model = "anthropic/claude-sonnet-4-20250514"
 `,
+			wantEmptyTools: true,
 		},
 		{
 			name: "tools empty",
@@ -165,6 +223,7 @@ model = "anthropic/claude-sonnet-4-20250514"
 model = "anthropic/claude-sonnet-4-20250514"
 tools = []
 `,
+			wantEmptyTools: true,
 		},
 		{
 			name: "tools without run_command",
@@ -195,6 +254,12 @@ tools = ["read_file"]
 			}
 			if result == nil || !result.DryRun {
 				t.Fatalf("result = %+v, want dry-run result", result)
+			}
+			if result.DryRunInfo == nil {
+				t.Fatal("dry-run result has no DryRunInfo")
+			}
+			if tc.wantEmptyTools && len(result.DryRunInfo.Tools) != 0 {
+				t.Errorf("dry-run Tools = %v, want no built-in tools", result.DryRunInfo.Tools)
 			}
 		})
 	}
@@ -331,5 +396,67 @@ sub_agents = ["child-agent"]
 		if !strings.Contains(got.Content, want) {
 			t.Errorf("tool result = %q, want %q", got.Content, want)
 		}
+	}
+}
+
+func TestUntrustedProjectConfig_NestedRunCommandTrustFlagRestoresRunWhenSandboxUnavailable(t *testing.T) {
+	setCommandSandboxUnavailable(t)
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "child-agent", `name = "child-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["run_command"]
+`)
+	parentTOML := `name = "parent-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = []
+sub_agents = ["child-agent"]
+`
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "parent-agent", parentTOML)
+
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Call child", provider.ToolCall{
+			ID: "call-1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "do work"},
+		}),
+		toolReply("running", provider.ToolCall{
+			ID:        "run_1",
+			Name:      "run_command",
+			Arguments: map[string]string{"command": "echo child-ok"},
+		}),
+		textReply("child done"),
+		textReply("parent done"),
+	}}
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName:          "parent-agent",
+		Workdir:            projectDir,
+		TrustProjectAgents: true,
+		Stdin:              strings.NewReader(""),
+		Stdout:             stdout,
+		Stderr:             stderr,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("parent run error = %v", err)
+	}
+	if result.Content != "parent done" {
+		t.Errorf("result.Content = %q, want parent done", result.Content)
+	}
+	requests := prov.Requests()
+	if len(requests) != 4 {
+		t.Fatalf("provider requests = %d, want 4 (parent, child, child, parent)", len(requests))
+	}
+	res, ok := toolResultFor(requests[2], "run_1")
+	if !ok {
+		t.Fatal("request 3 carries no result for run_1")
+	}
+	if res.IsError {
+		t.Fatalf("nested trusted run_command failed: %s", res.Content)
+	}
+	if !strings.Contains(res.Content, "child-ok") {
+		t.Errorf("nested trusted run_command result = %q, want child-ok", res.Content)
 	}
 }
