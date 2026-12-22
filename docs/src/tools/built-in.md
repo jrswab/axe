@@ -54,6 +54,8 @@ All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sa
 
 Set `command_sandbox = true` in the agent TOML, or `Options.CommandSandbox` for an embedder run, to run `run_command` children under an OS filesystem sandbox in addition to the heuristic guard. The default `false` (zero value) keeps the heuristic-only behavior. Each sub-agent uses its own TOML setting; `Options.CommandSandbox` is not inherited.
 
+For an untrusted auto-discovered project config (`<cwd>/axe/agents/` or `<workdir>/axe/agents/`, including sub-agents), listing `run_command` in the effective built-in tools list (the TOML `tools` field, or `Options.Tools` when set) forces the sandbox on: `command_sandbox = false` and `Options.CommandSandbox = false` cannot disable it. Where the sandbox is unavailable (Linux kernels below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an actionable error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so the restriction does not apply. Trusted configs (global, `--agents-dir`, `Options.AgentsDirs`, or any config when `--trust-project-agents` / `Options.TrustProjectAgents` is set) keep the heuristic-only default unless they opt into `command_sandbox`.
+
 On Linux the child runs under a strict Landlock profile applied by a self-re-exec wrapper that confines only the child process (Landlock is irreversible per-thread, so it is never applied to the axe process):
 
 - read and write are confined to the working directory (`HOME` and `TMPDIR` already point there);
@@ -63,7 +65,7 @@ On Linux the child runs under a strict Landlock profile applied by a self-re-exe
 
 Network access stays allowed: the sandbox does not apply Landlock TCP rules, so use Docker when you need network isolation. Because the runtime allowlist does not include `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, or CA certificate bundles, commands that need DNS resolution or CA trust may fail under the sandbox; raw IP connections work. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; that warning is expected and does not fail the command.
 
-The sandbox requires Linux 5.13 or newer with Landlock enabled. If `command_sandbox` is requested on an older kernel or another platform, `run_command` fails with a hard, actionable error naming the Linux 5.13+/Landlock requirement; it never silently falls back to the heuristic-only guard.
+The sandbox requires Linux 5.13 or newer with Landlock enabled. If `command_sandbox` is requested on an older kernel or another platform, `run_command` fails with a hard, actionable error naming the Linux 5.13+/Landlock requirement; it never silently falls back to the heuristic-only guard. An untrusted project config that lists `run_command` is refused at load in that situation unless `--trust-project-agents` / `Options.TrustProjectAgents` is set.
 
 ### Command environment
 

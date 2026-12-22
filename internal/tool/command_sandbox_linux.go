@@ -134,13 +134,20 @@ func init() {
 	}
 }
 
-func newCommandSandbox(ctx context.Context, workdir, command string, env []string) (*exec.Cmd, error) {
+func commandSandboxAvailability() error {
 	abi, err := probeLandlockABI()
 	if err != nil {
-		return nil, commandSandboxUnavailableError(err)
+		return commandSandboxUnavailableError(err)
 	}
 	if abi < 1 {
-		return nil, commandSandboxUnavailableError(fmt.Errorf("reported Landlock ABI version %d", abi))
+		return commandSandboxUnavailableError(fmt.Errorf("reported Landlock ABI version %d", abi))
+	}
+	return nil
+}
+
+func newCommandSandbox(ctx context.Context, workdir, command string, env []string) (*exec.Cmd, error) {
+	if err := commandSandboxAvailability(); err != nil {
+		return nil, err
 	}
 	return selfReexecSandboxCommand(ctx, workdir, command, env)
 }

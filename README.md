@@ -286,7 +286,7 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `--json` | false | Wrap output in a JSON envelope with metadata |
 | `-p` / `--prompt <string>` | (none) | Inline prompt used as the user message; takes precedence over stdin |
 | `--agents-dir <path>` | (auto-discover) | Override agent search directory |
-| `--trust-project-agents` | false | Trust auto-discovered project agent configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`); restores full path, MCP header, and MCP host behavior for the whole run including sub-agents |
+| `--trust-project-agents` | false | Trust auto-discovered project agent configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`); restores full path, MCP header, MCP host, and heuristic-only `run_command` behavior for the whole run including sub-agents |
 
 #### User Message Precedence
 
@@ -501,7 +501,7 @@ All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sa
 
 `run_command` keeps its best-effort heuristic guard by default and supports an opt-in Linux Landlock sandbox: set `command_sandbox = true` in agent TOML or `Options.CommandSandbox` in `pkg/runner`. It confines child reads and writes to the workdir, allows read+execute on the system runtime paths and read+write on `/dev`, makes `/proc` and outside files unreadable, blocks writes outside the workdir (such as `/tmp`), and keeps network access allowed. Because the runtime allowlist omits `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf` and CA certificate bundles, commands that need DNS resolution or CA trust may fail under the sandbox; raw IP connections work. It requires Linux 5.13+ with Landlock and fails with a hard, actionable error when unavailable. Because `HOME` is the workdir, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; this is expected. See [`docs/src/tools/built-in.md`](docs/src/tools/built-in.md#os-command-sandbox-opt-in).
 
-Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. An untrusted config that lists `run_command` in its effective built-in tools (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on and cannot disable it with `command_sandbox = false` or `Options.CommandSandbox`; where the sandbox is unavailable (Linux below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an actionable error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so the restriction does not apply. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
 
 ### Parallel Execution
 
@@ -622,8 +622,9 @@ For an untrusted config:
 - `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
 - MCP server header values may not use `${ENV}` expansion.
 - MCP server hosts must be public; `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time.
+- Listing `run_command` in the effective built-in tools list (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply.
 
-Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
+Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, loopback/private MCP servers, and heuristic-only `run_command` unless the config opts into `command_sandbox`. The flag is off by default.
 
 ### Smart Scaffolding
 

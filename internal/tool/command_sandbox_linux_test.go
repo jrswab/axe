@@ -382,3 +382,24 @@ if cat %s 2>/dev/null; then echo HOME_READ_ALLOWED; else echo HOME_READ_BLOCKED;
 		}
 	}
 }
+
+func TestCommandSandboxAvailable(t *testing.T) {
+	requireLandlock(t)
+	if err := CommandSandboxAvailable(); err != nil {
+		t.Fatalf("CommandSandboxAvailable() on Landlock kernel = %v, want nil", err)
+	}
+
+	orig := probeLandlockABI
+	probeLandlockABI = func() (int, error) { return 0, unix.ENOSYS }
+	t.Cleanup(func() { probeLandlockABI = orig })
+
+	err := CommandSandboxAvailable()
+	if err == nil {
+		t.Fatal("CommandSandboxAvailable() with ENOSYS = nil, want error")
+	}
+	for _, want := range []string{"command_sandbox", "Landlock", "Linux 5.13"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q should mention %q", err.Error(), want)
+		}
+	}
+}

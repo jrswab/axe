@@ -40,8 +40,9 @@ For an untrusted config:
 - `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
 - MCP server header values may not use `${ENV}` expansion.
 - MCP server hosts must be public; `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time.
+- Listing `run_command` in the effective built-in tools list (the TOML `tools` field, or `Options.Tools` when set) forces the command sandbox on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux kernels below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply.
 
-Every rejection names the offending field and `--trust-project-agents`. Use `axe run --trust-project-agents` or `axe gc --trust-project-agents` (or `Options.TrustProjectAgents` in `pkg/runner`) to trust auto-discovered project configs for the whole run, including nested sub-agents, restoring the previous behavior: absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
+Every rejection names the offending field and `--trust-project-agents`. Use `axe run --trust-project-agents` or `axe gc --trust-project-agents` (or `Options.TrustProjectAgents` in `pkg/runner`) to trust auto-discovered project configs for the whole run, including nested sub-agents, restoring the previous behavior: absolute paths, env-expanded MCP headers, loopback/private MCP servers, and heuristic-only `run_command` unless the config opts into `command_sandbox`. The flag is off by default.
 
 ## Smart Scaffolding
 

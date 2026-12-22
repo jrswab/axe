@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +86,10 @@ var (
 	mcpHostResolver    hostcheck.Resolver = net.DefaultResolver
 	mcpHostDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 )
+
+// commandSandboxAvailability is a test seam for the untrusted run_command
+// policy: production queries the tool package's platform availability.
+var commandSandboxAvailability = tool.CommandSandboxAvailable
 
 // @anchor:agent-run:projection Entry adapter: projects the Result onto stdout
 // (final text or JSON) and leaves dry-run presentation to the caller. Execution
@@ -345,6 +350,20 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		effectiveTools = append([]string{}, opts.Tools...)
 	}
 	commandSandbox := cfg.CommandSandbox || opts.CommandSandbox
+	if untrusted && slices.Contains(effectiveTools, toolname.RunCommand) {
+		// @anchor:config-trust:policy Untrusted auto-discovered project configs
+		// may use run_command only with the command sandbox forced on; the
+		// config cannot disable it, and where the sandbox is unavailable the
+		// config is refused at load with an error naming the field and trust
+		// flag. A config that does not list run_command is unaffected.
+		if err := commandSandboxAvailability(); err != nil {
+			return nil, nil, &ConfigError{
+				Msg: "agent config rejected",
+				Err: projecttrust.Error(toolname.RunCommand, fmt.Sprintf("is listed by an untrusted project config, which requires the command sandbox, but the sandbox is unavailable: %v", err)),
+			}
+		}
+		commandSandbox = true
+	}
 	var effectiveMCP []effectiveMCPServer
 	for i, server := range cfg.MCPServers {
 		effectiveMCP = append(effectiveMCP, effectiveMCPServer{

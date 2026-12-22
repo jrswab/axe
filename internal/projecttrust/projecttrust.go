@@ -1,7 +1,8 @@
 // Package projecttrust enforces the untrusted-project-agent-config policy:
 // auto-discovered project configs may not escape the project root, expand MCP
-// header environment variables, or reach non-public MCP hosts unless the run
-// opts in with --trust-project-agents / Options.TrustProjectAgents.
+// header environment variables, reach non-public MCP hosts, or use run_command
+// without the forced command sandbox unless the run opts in with
+// --trust-project-agents / Options.TrustProjectAgents.
 package projecttrust
 
 import (
