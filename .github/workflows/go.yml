@@ -65,46 +65,59 @@ jobs:
     - name: Diagnostics (temporary)
       run: |
         set +e
-        echo "=== uname ==="; uname -a; sw_vers
-        echo "=== probe ==="
-        /usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/sh -c 'echo probe-ok' 2>&1; echo "probe status=$?"
+        WD="$PWD/wdtest"; SECRET="$PWD/secret"; mkdir -p "$WD" "$SECRET"; echo workdirmarker > "$WD/m.txt"; echo TOPSECRET > "$SECRET/s.txt"
         run_case() {
-          name="$1"; prof="$2"
-          out=$(/usr/bin/sandbox-exec -p "$prof" /bin/sh -c 'echo hello' 2>&1); st=$?
+          name="$1"; child="$2"; prof="$3"
+          out=$(/usr/bin/sandbox-exec -p "$prof" $child 2>&1); st=$?
           echo "=== $name status=$st out=[$out] ==="
         }
-        BASE='(allow process-exec*)
+        SH='(/bin/sh -c "echo hello")'
+        # Is deny-default fatal by itself?
+        run_case A_deny_default_only "$SH" '(version 1)
+        (deny default)'
+        run_case B_deny_default_plus_usr_read "$SH" '(version 1)
+        (deny default)
+        (allow file-read* (subpath "/usr"))'
+        # no version line?
+        run_case C_no_version "$SH" '(deny default)
+        (allow default)'
+        # plain process-exec (no star)
+        run_case E_plain_process_exec "$SH" '(version 1)
+        (deny default)
+        (allow process-exec)
         (allow process-fork)
         (allow file-read-metadata)
-        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))'
-        run_case deny_min "(version 1)
-        (deny default)
-        $BASE"
-        run_case deny_plus_mach "(version 1)
-        (deny default)
-        $BASE
-        (allow mach-lookup)"
-        run_case allow_all_plus_deny_usr '(version 1)
+        (allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library") (subpath "/dev"))'
+        # true as child (rules out shell)
+        run_case F_deny_default_true '/usr/bin/true' '(version 1)
+        (deny default)'
+        # -f file form
+        printf '(version 1)\n(deny default)\n(allow file-read* (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library") (subpath "/dev"))\n(allow process-exec)\n(allow process-fork)\n' > /tmp/prof.sb
+        out=$(/usr/bin/sandbox-exec -f /tmp/prof.sb /bin/sh -c 'echo hello' 2>&1); echo "=== G_file_form status=$? out=[$out] ==="
+        # allow-default + targeted deny: does deny work?
+        run_case H_targeted_deny_works "(/bin/sh -c \"cat $SECRET/s.txt\")" "(version 1)
         (allow default)
-        (deny file-write* (subpath "/usr"))'
-        run_case full_profile "(version 1)
-        (deny default)
-        (allow process-exec*)
-        (allow process-fork)
-        (allow signal (target self))
-        (allow file-read-metadata)
-        (allow file-read* file-write* (subpath \"/Users/runner/work\"))
-        (allow file-read* (subpath \"/usr\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/Applications\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/private/var/db/dyld\"))
-        (allow file-read* (literal \"/etc/resolv.conf\") (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\") (literal \"/etc/hosts\") (literal \"/private/etc/hosts\") (literal \"/etc/ssl/cert.pem\") (literal \"/private/etc/ssl/cert.pem\") (subpath \"/private/etc/ssl\") (literal \"/etc/localtime\") (literal \"/private/etc/localtime\") (subpath \"/private/var/db/timezone\") (literal \"/var/db/xcode_select_link\") (literal \"/private/var/db/xcode_select_link\"))
-        (allow file-read* file-write* (subpath \"/dev\"))
-        (allow sysctl-read (sysctl-name \"hw.cputype\") (sysctl-name \"hw.cpusubtype\") (sysctl-name \"hw.machine\") (sysctl-name \"hw.model\") (sysctl-name \"hw.ncpu\") (sysctl-name \"hw.physicalcpu\") (sysctl-name \"hw.logicalcpu\") (sysctl-name \"hw.memsize\") (sysctl-name \"hw.pagesize\") (sysctl-name \"kern.argmax\") (sysctl-name \"kern.hostname\") (sysctl-name \"kern.osproductversion\") (sysctl-name \"kern.osrelease\") (sysctl-name \"kern.ostype\") (sysctl-name \"kern.osvariant_status\") (sysctl-name \"kern.osversion\") (sysctl-name \"kern.securelevel\") (sysctl-name \"kern.version\"))
-        (allow mach-lookup)
-        (allow network*)"
-        echo "=== direct ==="
-        /usr/bin/sandbox-exec -p "(version 1)
-        (deny default)
-        $BASE
-        (allow mach-lookup)" /bin/sh -c 'echo hello'; echo "direct status=$?"
+        (deny file-read* (subpath \"$SECRET\"))"
+        # ordering: allow appended AFTER deny
+        run_case I_ordering_allow_after_deny "(/bin/sh -c \"cat $SECRET/s.txt\")" "(version 1)
+        (allow default)
+        (deny file-read* (subpath \"$SECRET\"))
+        (allow file-read* (subpath \"$SECRET\"))"
+        # ordering: deny appended AFTER allow (workdir subsumed)
+        run_case J_ordering_deny_after_allow "(/bin/sh -c \"cat $SECRET/s.txt; cat $WD/m.txt\")" "(version 1)
+        (allow default)
+        (allow file-read* (subpath \"$PWD\"))
+        (deny file-read* (subpath \"$SECRET\"))"
+        # sysctl deny-then-allow ordering
+        run_case K_sysctl "(/bin/sh -c \"sysctl -n kern.ostype; sysctl -n kern.boottime\")" '(version 1)
+        (allow default)
+        (deny sysctl-read)
+        (allow sysctl-read (sysctl-name "kern.ostype"))'
+        # subpath filter semantics: does deny of parent subpath get overridden by child subpath allow appended after?
+        run_case L_users_deny_wd_allow "(/bin/sh -c \"cat $WD/m.txt; cat /etc/hosts\")" "(version 1)
+        (allow default)
+        (deny file-read* (subpath \"/Users\"))
+        (allow file-read* file-write* (subpath \"$WD\"))"
 
     - name: Run macOS sandbox tests
       run: |
