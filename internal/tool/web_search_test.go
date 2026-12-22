@@ -17,23 +17,40 @@ import (
 	"github.com/jrswab/axe/internal/provider"
 )
 
+type webSearchRequestTarget struct {
+	scheme string
+	host   string
+}
+
 type webSearchFixtureTransport struct {
 	base   http.RoundTripper
 	target string
+	record func(*http.Request)
 }
 
 func (f webSearchFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if f.record != nil {
+		f.record(request)
+	}
 	copy := request.Clone(request.Context())
 	copy.URL.Scheme = "http"
 	copy.URL.Host = strings.TrimPrefix(f.target, "http://")
 	return f.base.RoundTrip(copy)
 }
 
-func redirectWebSearchDefaultTransport(t *testing.T, target string) {
+func redirectWebSearchDefaultTransport(t *testing.T, target string) *[]webSearchRequestTarget {
 	t.Helper()
 	old := http.DefaultTransport
-	http.DefaultTransport = webSearchFixtureTransport{base: old, target: target}
+	var seen []webSearchRequestTarget
+	http.DefaultTransport = webSearchFixtureTransport{
+		base:   old,
+		target: target,
+		record: func(r *http.Request) {
+			seen = append(seen, webSearchRequestTarget{scheme: r.URL.Scheme, host: r.URL.Host})
+		},
+	}
 	t.Cleanup(func() { http.DefaultTransport = old })
+	return &seen
 }
 
 func TestWebSearch_EmptyQuery(t *testing.T) {
@@ -520,7 +537,7 @@ func TestWebSearch_AllowedHosts(t *testing.T) {
 		_, _ = w.Write([]byte(`{"results":[{"title":"Result","url":"https://example.com","content":"Snippet"}]}`))
 	}))
 	defer server.Close()
-	redirectWebSearchDefaultTransport(t, server.URL)
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
 
 	parsed, err := url.Parse(server.URL)
 	if err != nil {
@@ -529,32 +546,35 @@ func TestWebSearch_AllowedHosts(t *testing.T) {
 	overrideHost := parsed.Hostname()
 
 	tests := []struct {
-		name         string
-		baseURLEnv   string
-		allowedHosts []string
-		wantErr      string
+		name           string
+		baseURLEnv     string
+		allowedHosts   []string
+		wantErrs       []string
+		wantRequestURL string
 	}{
 		{
 			name:         "default host not in allowlist",
 			baseURLEnv:   "",
 			allowedHosts: []string{"example.com"},
-			wantErr:      "api.tavily.com is not in allowed_hosts.",
+			wantErrs:     []string{"api.tavily.com is not in allowed_hosts."},
 		},
 		{
-			name:         "default host in allowlist",
-			baseURLEnv:   "",
-			allowedHosts: []string{"api.tavily.com"},
+			name:           "default host in allowlist",
+			baseURLEnv:     "",
+			allowedHosts:   []string{"api.tavily.com"},
+			wantRequestURL: "https://api.tavily.com",
 		},
 		{
-			name:         "default host in allowlist case-insensitive",
-			baseURLEnv:   "",
-			allowedHosts: []string{"API.TAVILY.COM"},
+			name:           "default host in allowlist case-insensitive",
+			baseURLEnv:     "",
+			allowedHosts:   []string{"API.TAVILY.COM"},
+			wantRequestURL: "https://api.tavily.com",
 		},
 		{
 			name:         "env override host not in allowlist",
 			baseURLEnv:   server.URL,
 			allowedHosts: []string{"api.tavily.com"},
-			wantErr:      overrideHost + " is not in allowed_hosts.",
+			wantErrs:     []string{overrideHost + " is not in allowed_hosts."},
 		},
 		{
 			name:         "env override host in allowlist without private-IP block",
@@ -566,11 +586,23 @@ func TestWebSearch_AllowedHosts(t *testing.T) {
 			baseURLEnv:   server.URL,
 			allowedHosts: nil,
 		},
+		{
+			name:         "IPv6 bracketed base URL in allowlist",
+			baseURLEnv:   fmt.Sprintf("http://[::1]:%s", parsed.Port()),
+			allowedHosts: []string{"::1"},
+		},
+		{
+			name:         "malformed base URL without scheme",
+			baseURLEnv:   "api.example.com",
+			allowedHosts: []string{"api.example.com"},
+			wantErrs:     []string{"AXE_TAVILY_BASE_URL", "must be an absolute URL with a host"},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			requests = 0
+			*seen = nil
 			t.Setenv("TAVILY_API_KEY", "test-key")
 			t.Setenv("AXE_TAVILY_BASE_URL", tc.baseURLEnv)
 
@@ -581,12 +613,14 @@ func TestWebSearch_AllowedHosts(t *testing.T) {
 				ExecContext{AllowedHosts: tc.allowedHosts},
 			)
 
-			if tc.wantErr != "" {
+			if len(tc.wantErrs) > 0 {
 				if !result.IsError {
 					t.Fatalf("expected IsError true, got content %q", result.Content)
 				}
-				if !strings.Contains(result.Content, tc.wantErr) {
-					t.Errorf("Content = %q, want contains %q", result.Content, tc.wantErr)
+				for _, wantErr := range tc.wantErrs {
+					if !strings.Contains(result.Content, wantErr) {
+						t.Errorf("Content = %q, want contains %q", result.Content, wantErr)
+					}
 				}
 				if requests != 0 {
 					t.Errorf("made %d requests; want 0", requests)
@@ -600,10 +634,113 @@ func TestWebSearch_AllowedHosts(t *testing.T) {
 			if requests != 1 {
 				t.Errorf("made %d requests; want 1", requests)
 			}
+			if tc.wantRequestURL != "" {
+				if len(*seen) != 1 {
+					t.Fatalf("recorded %d requests; want 1: %+v", len(*seen), *seen)
+				}
+				got := (*seen)[0].scheme + "://" + (*seen)[0].host
+				if got != tc.wantRequestURL {
+					t.Errorf("request target = %q, want %q", got, tc.wantRequestURL)
+				}
+			}
 			if !strings.Contains(result.Content, "Title: Result") {
 				t.Errorf("Content = %q, want contains %q", result.Content, "Title: Result")
 			}
 		})
+	}
+}
+
+func newRedirectingWebSearchServer(t *testing.T, location string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, location, http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"title":"Redirected","url":"https://example.com","content":"Snippet"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestWebSearch_RedirectAllowedHost(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-allowed", Arguments: map[string]string{"query": "test"}},
+		ExecContext{AllowedHosts: []string{"base.example.com", "redirect.example.com"}},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false, got true with content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "Title: Redirected") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "Title: Redirected")
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+	if got := (*seen)[0].scheme + "://" + (*seen)[0].host; got != "https://base.example.com" {
+		t.Errorf("first request target = %q, want %q", got, "https://base.example.com")
+	}
+	if got := (*seen)[1].scheme + "://" + (*seen)[1].host; got != "https://redirect.example.com" {
+		t.Errorf("redirect request target = %q, want %q", got, "https://redirect.example.com")
+	}
+}
+
+func TestWebSearch_RedirectDisallowedHost(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://evil.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-disallowed", Arguments: map[string]string{"query": "test"}},
+		ExecContext{AllowedHosts: []string{"base.example.com"}},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "redirect host evil.example.com is not in allowed_hosts") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "redirect host evil.example.com is not in allowed_hosts")
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1: %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-empty", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false, got true with content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "Title: Redirected") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "Title: Redirected")
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
 	}
 }
 

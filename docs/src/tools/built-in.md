@@ -30,7 +30,7 @@ tools = ["read_file", "list_directory", "run_command"]
 
 `web_search` uses Tavily and requires `TAVILY_API_KEY`. It posts to `AXE_TAVILY_BASE_URL` when set, otherwise `https://api.tavily.com`.
 
-When `allowed_hosts` is configured, the host of that effective base URL must be listed: include `api.tavily.com` for the default endpoint, or the proxy's hostname when `AXE_TAVILY_BASE_URL` is set. A disallowed host fails before any request with an error naming the host to add. Because the base URL is operator-set through the environment, it is not subject to the private-IP block.
+When `allowed_hosts` is configured, the host of that effective base URL must be listed: include `api.tavily.com` for the default endpoint, or the proxy's hostname when `AXE_TAVILY_BASE_URL` is set. A disallowed host fails before any request with an error naming the host to add, and redirect destinations are re-validated against `allowed_hosts`. Because the base URL is operator-set through the environment, neither it nor its redirects are subject to the private-IP block.
 
 ## URL host checks
 

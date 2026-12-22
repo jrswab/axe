@@ -121,17 +121,22 @@ func TestIsPrivateIP(t *testing.T) {
 		{"IETF protocol assignments start", "192.0.0.0", true},
 		{"IETF protocol assignments end", "192.0.0.255", true},
 		{"just above IETF protocol assignments", "192.0.1.0", false},
+		{"just below IETF protocol assignments", "191.255.255.255", false},
 		{"benchmarking start", "198.18.0.0", true},
 		{"benchmarking end", "198.19.255.255", true},
+		{"just below benchmarking", "198.17.255.255", false},
 		{"just above benchmarking", "198.20.0.0", false},
 		{"multicast IPv4 start", "224.0.0.0", true},
 		{"multicast IPv4 end", "239.255.255.255", true},
+		{"just below multicast IPv4", "223.255.255.255", false},
 		{"just above multicast IPv4", "240.0.0.0", true},
 		{"reserved IPv4 end", "255.255.255.254", true},
 		{"limited broadcast", "255.255.255.255", true},
 		{"unspecified IPv6", "::", true},
+		{"outside unspecified IPv6 ::/128", "::2", false},
 		{"multicast IPv6", "ff02::1", true},
 		{"NAT64", "64:ff9b::1", true},
+		{"outside NAT64 64:ff9b::/96", "64:ff9b:0:0:1::1", false},
 	}
 
 	for _, tc := range tests {

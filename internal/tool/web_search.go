@@ -97,7 +97,14 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	if err != nil {
 		return provider.ToolResult{CallID: call.ID, Content: err.Error(), IsError: true}
 	}
-	// @anchor:web-search:policy Enforce allowed_hosts on the effective base URL host (AXE_TAVILY_BASE_URL or api.tavily.com) without a private-IP block on the operator-set base URL.
+	if parsedBaseURL.Scheme == "" || parsedBaseURL.Hostname() == "" {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("AXE_TAVILY_BASE_URL %q must be an absolute URL with a host", baseURL),
+			IsError: true,
+		}
+	}
+	// @anchor:web-search:policy Enforce allowed_hosts on the effective base URL host (AXE_TAVILY_BASE_URL or api.tavily.com) and on redirect destinations, without a private-IP block on operator-configured paths.
 	if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(parsedBaseURL.Hostname(), ec.AllowedHosts) {
 		return provider.ToolResult{CallID: call.ID, Content: fmt.Sprintf("%s is not in allowed_hosts.", parsedBaseURL.Hostname()), IsError: true}
 	}
@@ -121,7 +128,18 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{
+		CheckRedirect: func(redirectReq *http.Request, via []*http.Request) error {
+			if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(redirectReq.URL.Hostname(), ec.AllowedHosts) {
+				return fmt.Errorf("redirect host %s is not in allowed_hosts", redirectReq.URL.Hostname())
+			}
+			if len(via) >= 10 {
+				return fmt.Errorf("stopped after 10 redirects")
+			}
+			return nil
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return provider.ToolResult{CallID: call.ID, Content: err.Error(), IsError: true}
 	}

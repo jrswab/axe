@@ -32,7 +32,7 @@ The compatibility promise for v1 releases is in [COMPATIBILITY.md](COMPATIBILITY
 - **JSON output** — structured output with metadata for scripting
 - **Built-in tools** — file operations (read, write, edit, list) sandboxed to working directory; shell command execution; URL fetching; web search
 - **Artifact directories** — agents can write files outside the working directory; top-level runs keep or clean auto-created directories, and persistent sub-agent artifacts are attributed in the parent result
-- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection)
+- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection), except the operator-set `web_search` base URL (`AXE_TAVILY_BASE_URL`)
 - **Token budgets** — cap cumulative token usage per agent run via `[budget]` config or `--max-tokens` flag
 - **MCP tool support** — connect to external MCP servers for additional tools via SSE or streamable-HTTP transport
 - **Configurable retry** — exponential, linear, or fixed backoff for transient provider errors (429, 5xx, timeouts)
@@ -423,7 +423,7 @@ allowed_hosts = ["api.example.com", "docs.example.com"]
 | Empty or absent | All public hostnames allowed |
 | Non-empty list | Only exact hostname matches permitted (case-insensitive, no wildcard subdomains) |
 | Private/reserved IPs | Always blocked regardless of allowlist — loopback, link-local, RFC 1918, CGNAT, multicast, broadcast, unspecified, and other reserved IPv4/IPv6 ranges |
-| Redirects | Each redirect destination is re-validated against the allowlist and private IP check |
+| Redirects | Each redirect destination is re-validated against the allowlist; `url_fetch` also applies its private/reserved IP check |
 | Sub-agents | Inherit the parent's `allowed_hosts` unless the sub-agent TOML explicitly sets its own |
 
 ### Token Budget
