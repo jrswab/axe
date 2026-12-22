@@ -9,12 +9,32 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jrswab/axe/internal/provider"
 )
+
+type webSearchFixtureTransport struct {
+	base   http.RoundTripper
+	target string
+}
+
+func (f webSearchFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	copy := request.Clone(request.Context())
+	copy.URL.Scheme = "http"
+	copy.URL.Host = strings.TrimPrefix(f.target, "http://")
+	return f.base.RoundTrip(copy)
+}
+
+func redirectWebSearchDefaultTransport(t *testing.T, target string) {
+	t.Helper()
+	old := http.DefaultTransport
+	http.DefaultTransport = webSearchFixtureTransport{base: old, target: target}
+	t.Cleanup(func() { http.DefaultTransport = old })
+}
 
 func TestWebSearch_EmptyQuery(t *testing.T) {
 	t.Setenv("TAVILY_API_KEY", "test-key")
@@ -490,6 +510,100 @@ func TestWebSearch_Definition(t *testing.T) {
 	}
 	if !param.Required {
 		t.Error("query required = false, want true")
+	}
+}
+
+func TestWebSearch_AllowedHosts(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"results":[{"title":"Result","url":"https://example.com","content":"Snippet"}]}`))
+	}))
+	defer server.Close()
+	redirectWebSearchDefaultTransport(t, server.URL)
+
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", server.URL, err)
+	}
+	overrideHost := parsed.Hostname()
+
+	tests := []struct {
+		name         string
+		baseURLEnv   string
+		allowedHosts []string
+		wantErr      string
+	}{
+		{
+			name:         "default host not in allowlist",
+			baseURLEnv:   "",
+			allowedHosts: []string{"example.com"},
+			wantErr:      "api.tavily.com is not in allowed_hosts.",
+		},
+		{
+			name:         "default host in allowlist",
+			baseURLEnv:   "",
+			allowedHosts: []string{"api.tavily.com"},
+		},
+		{
+			name:         "default host in allowlist case-insensitive",
+			baseURLEnv:   "",
+			allowedHosts: []string{"API.TAVILY.COM"},
+		},
+		{
+			name:         "env override host not in allowlist",
+			baseURLEnv:   server.URL,
+			allowedHosts: []string{"api.tavily.com"},
+			wantErr:      overrideHost + " is not in allowed_hosts.",
+		},
+		{
+			name:         "env override host in allowlist without private-IP block",
+			baseURLEnv:   server.URL,
+			allowedHosts: []string{overrideHost},
+		},
+		{
+			name:         "empty allowlist permits env override host",
+			baseURLEnv:   server.URL,
+			allowedHosts: nil,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests = 0
+			t.Setenv("TAVILY_API_KEY", "test-key")
+			t.Setenv("AXE_TAVILY_BASE_URL", tc.baseURLEnv)
+
+			entry := webSearchEntry()
+			result := entry.Execute(
+				context.Background(),
+				provider.ToolCall{ID: "ws-allowed-hosts", Arguments: map[string]string{"query": "test"}},
+				ExecContext{AllowedHosts: tc.allowedHosts},
+			)
+
+			if tc.wantErr != "" {
+				if !result.IsError {
+					t.Fatalf("expected IsError true, got content %q", result.Content)
+				}
+				if !strings.Contains(result.Content, tc.wantErr) {
+					t.Errorf("Content = %q, want contains %q", result.Content, tc.wantErr)
+				}
+				if requests != 0 {
+					t.Errorf("made %d requests; want 0", requests)
+				}
+				return
+			}
+
+			if result.IsError {
+				t.Fatalf("expected IsError false, got true with content %q", result.Content)
+			}
+			if requests != 1 {
+				t.Errorf("made %d requests; want 1", requests)
+			}
+			if !strings.Contains(result.Content, "Title: Result") {
+				t.Errorf("Content = %q, want contains %q", result.Content, "Title: Result")
+			}
+		})
 	}
 }
 

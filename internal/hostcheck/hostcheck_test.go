@@ -118,6 +118,20 @@ func TestIsPrivateIP(t *testing.T) {
 		{"RFC 1918 172.16/12 boundary start", "172.16.0.0", true},
 		{"RFC 1918 172.16/12 boundary end", "172.31.255.255", true},
 		{"just above RFC 1918 172.16/12", "172.32.0.0", false},
+		{"IETF protocol assignments start", "192.0.0.0", true},
+		{"IETF protocol assignments end", "192.0.0.255", true},
+		{"just above IETF protocol assignments", "192.0.1.0", false},
+		{"benchmarking start", "198.18.0.0", true},
+		{"benchmarking end", "198.19.255.255", true},
+		{"just above benchmarking", "198.20.0.0", false},
+		{"multicast IPv4 start", "224.0.0.0", true},
+		{"multicast IPv4 end", "239.255.255.255", true},
+		{"just above multicast IPv4", "240.0.0.0", true},
+		{"reserved IPv4 end", "255.255.255.254", true},
+		{"limited broadcast", "255.255.255.255", true},
+		{"unspecified IPv6", "::", true},
+		{"multicast IPv6", "ff02::1", true},
+		{"NAT64", "64:ff9b::1", true},
 	}
 
 	for _, tc := range tests {
@@ -130,6 +144,47 @@ func TestIsPrivateIP(t *testing.T) {
 			got := hostcheck.IsPrivateIP(ip)
 			if got != tc.want {
 				t.Errorf("IsPrivateIP(%s) = %v; want %v", tc.ip, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReservedRangesLiteralAndDNS(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		cidr string
+		ip   string
+	}{
+		{"IETF protocol assignments 192.0.0.0/24", "192.0.0.0/24", "192.0.0.1"},
+		{"benchmarking 198.18.0.0/15", "198.18.0.0/15", "198.18.0.1"},
+		{"multicast IPv4 224.0.0.0/4", "224.0.0.0/4", "224.0.0.1"},
+		{"reserved IPv4 240.0.0.0/4", "240.0.0.0/4", "240.0.0.1"},
+		{"limited broadcast 255.255.255.255/32", "255.255.255.255/32", "255.255.255.255"},
+		{"unspecified IPv6 ::/128", "::/128", "::"},
+		{"multicast IPv6 ff00::/8", "ff00::/8", "ff02::1"},
+		{"NAT64 64:ff9b::/96", "64:ff9b::/96", "64:ff9b::1"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ip := net.ParseIP(tc.ip)
+			if ip == nil {
+				t.Fatalf("invalid test IP: %q", tc.ip)
+			}
+			if !hostcheck.IsPrivateIP(ip) {
+				t.Errorf("IsPrivateIP(%s) = false; want true for %s", tc.ip, tc.cidr)
+			}
+
+			if _, err := hostcheck.CheckHost(context.Background(), tc.ip, nil, &panicResolver{}); err == nil || !strings.Contains(err.Error(), "private") {
+				t.Errorf("CheckHost literal %s error = %v; want private/reserved error", tc.ip, err)
+			}
+
+			resolver := &fakeResolver{addrs: []net.IPAddr{{IP: ip}}}
+			if _, err := hostcheck.CheckHost(context.Background(), "reserved.example", nil, resolver); err == nil || !strings.Contains(err.Error(), "private address") {
+				t.Errorf("CheckHost DNS-resolved %s error = %v; want private address error", tc.ip, err)
 			}
 		})
 	}

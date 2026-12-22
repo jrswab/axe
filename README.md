@@ -422,7 +422,7 @@ allowed_hosts = ["api.example.com", "docs.example.com"]
 |---|---|
 | Empty or absent | All public hostnames allowed |
 | Non-empty list | Only exact hostname matches permitted (case-insensitive, no wildcard subdomains) |
-| Private IPs | Always blocked regardless of allowlist — loopback, link-local, RFC 1918, CGNAT, IPv6 private |
+| Private/reserved IPs | Always blocked regardless of allowlist — loopback, link-local, RFC 1918, CGNAT, multicast, broadcast, unspecified, and other reserved IPv4/IPv6 ranges |
 | Redirects | Each redirect destination is re-validated against the allowlist and private IP check |
 | Sub-agents | Inherit the parent's `allowed_hosts` unless the sub-agent TOML explicitly sets its own |
 
@@ -534,9 +534,8 @@ At startup, axe connects to each declared server, discovers available tools via
 
 For untrusted auto-discovered project configs, `${ENV_VAR}` expansion in MCP
 headers is rejected, and MCP server hosts must be public. `hostcheck` blocks
-non-public addresses including loopback, RFC 1918 private, link-local, CGNAT
-(`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and
-dial time. Trusted configs keep the previous behavior. Use
+loopback, private, and reserved IP ranges (including RFC 1918, link-local,
+CGNAT, multicast, and IPv6 unique-local/link-local) at connect and dial time. Trusted configs keep the previous behavior. Use
 `--trust-project-agents` (or `Options.TrustProjectAgents`) to restore
 env-expanded headers and loopback/private MCP servers for project configs.
 
@@ -630,7 +629,7 @@ For an untrusted config:
 
 - `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
 - MCP server header values may not use `${ENV}` expansion.
-- MCP server hosts must be public; `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time.
+- MCP server hosts must be public; `hostcheck` blocks loopback, private, and reserved IP ranges at connect and dial time.
 - Listing `run_command` in the effective built-in tools list (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply.
 
 Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, loopback/private MCP servers, and heuristic-only `run_command` unless the config opts into `command_sandbox`. The flag is off by default.

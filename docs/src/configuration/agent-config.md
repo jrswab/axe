@@ -140,6 +140,6 @@ For every config, trusted or not, configured headers are never forwarded on a cr
 For untrusted auto-discovered project configs:
 
 - `${ENV_VAR}` expansion in `headers` is rejected with an error naming the header field and `--trust-project-agents`.
-- The server host must be public. `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local both before connecting and again at dial time (and redirects are rechecked at dial time).
+- The server host must be public. `hostcheck` blocks loopback, private, and reserved IP ranges both before connecting and again at dial time (and redirects are rechecked at dial time).
 
 Trusted configs keep the previous behavior, including env-expanded headers and loopback/private MCP servers. `--trust-project-agents` / `Options.TrustProjectAgents` restores that behavior for project configs.

@@ -26,6 +26,16 @@ tools = ["read_file", "list_directory", "run_command"]
 >
 > A successful sub-agent returns its final text unwrapped. A failed one returns `Error [<cause>]: sub-agent "<name>" failed - <detail>. You may retry or proceed without this result.`, where `<cause>` is one of `ceiling` (a spent token budget, the depth limit or the per-level deadline), `config`, `runtime` or `cancelled`. A budget spent mid-run keeps the partial text under a `Partial result:` marker, and validation failures return `Error [config]: <detail>` without a sub-agent name.
 
+## Web search
+
+`web_search` uses Tavily and requires `TAVILY_API_KEY`. It posts to `AXE_TAVILY_BASE_URL` when set, otherwise `https://api.tavily.com`.
+
+When `allowed_hosts` is configured, the host of that effective base URL must be listed: include `api.tavily.com` for the default endpoint, or the proxy's hostname when `AXE_TAVILY_BASE_URL` is set. A disallowed host fails before any request with an error naming the host to add. Because the base URL is operator-set through the environment, it is not subject to the private-IP block.
+
+## URL host checks
+
+`url_fetch` and the MCP host guard for untrusted configs reject loopback, private, and reserved IP addresses. The blocked ranges are `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255/32`, `::/128`, `::1/128`, `64:ff9b::/96`, `fc00::/7`, `fe80::/10`, and `ff00::/8`. Raw IP literals are checked without DNS, and a hostname is rejected if any DNS answer falls in one of these ranges.
+
 ## Context search
 
 Select `tools = ["context_search"]` to use Context.dev; the existing Tavily `web_search` is unchanged. Set `CONTEXT_DEV_API_KEY` in the environment. Requests consume Context API credits.

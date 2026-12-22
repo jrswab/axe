@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
+	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/toolname"
@@ -90,6 +92,14 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	baseURL := os.Getenv("AXE_TAVILY_BASE_URL")
 	if baseURL == "" {
 		baseURL = tavilyDefaultURL
+	}
+	parsedBaseURL, err := url.Parse(baseURL)
+	if err != nil {
+		return provider.ToolResult{CallID: call.ID, Content: err.Error(), IsError: true}
+	}
+	// @anchor:web-search:policy Enforce allowed_hosts on the effective base URL host (AXE_TAVILY_BASE_URL or api.tavily.com) without a private-IP block on the operator-set base URL.
+	if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(parsedBaseURL.Hostname(), ec.AllowedHosts) {
+		return provider.ToolResult{CallID: call.ID, Content: fmt.Sprintf("%s is not in allowed_hosts.", parsedBaseURL.Hostname()), IsError: true}
 	}
 
 	body, err := json.Marshal(tavilySearchRequest{
