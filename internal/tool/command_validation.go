@@ -201,22 +201,77 @@ var dotDotRe = regexp.MustCompile(`(?:^|/)\.\.(?:/|$)`)
 // in expansion position and is left alone.
 var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
 
+// @anchor:command-validation:boundary Validate the top-level command and any quoted commands passed to nested shells or eval, and refuse absolute paths containing "..", traversal, and symlink escapes including bare relative operands.
 // validateCommand performs heuristic validation of a shell command string to detect
 // attempts to access files outside the given workdir. It scans the raw command string
-// for: (1) absolute paths not within workdir, (2) ".." path components that resolve
-// outside workdir, (3) tilde "~" in shell expansion position, and (4) relative operands
-// that resolve through symlinks outside workdir.
+// for: (1) absolute paths not within workdir, including absolute paths containing "..",
+// (2) ".." path components that resolve outside workdir, (3) tilde "~" in shell
+// expansion position, and (4) relative operands (with or without "/") that resolve
+// through symlinks outside workdir. Quoted commands passed to nested shells (sh -c,
+// bash -c, and similar) or eval are validated recursively with the same rules.
 //
-// This is a heuristic guard — not airtight. Shell is Turing-complete, and sufficiently
-// creative constructs (variable expansion, command substitution, encoding tricks, eval,
-// aliases) can bypass this check. In particular, the scan does not track directory
-// changes within one command: "cd sub; cat x" validates x against the workdir, not
-// against sub, because the working directory at execution time cannot be derived from
-// command text alone. For full sandboxing, use Docker/container isolation.
+// This is a heuristic guard — not airtight. Shell is Turing-complete, and static
+// command text cannot close script/interpreted indirection (sh run.sh, python3 x.py,
+// make, . ./x), encoded or constructed paths (base64, printf-built slashes), or
+// parent-environment /proc reads. It also does not track directory changes within one
+// command: "cd sub; cat x" validates x against the workdir, not against sub. For real
+// containment, use the command_sandbox setting (when available) or Docker/container
+// isolation.
 //
 // Returns nil if the command passes validation, or an error with an actionable message
 // including the pattern type, offending token, and workdir restriction note.
 func validateCommand(workdir, command string) error {
+	return validateCommandDepth(workdir, command, 0)
+}
+
+const maxNestedValidationDepth = 32
+
+func isShellCommand(word string) bool {
+	switch filepath.Base(word) {
+	case "sh", "bash", "dash", "zsh", "ksh":
+		return true
+	default:
+		return false
+	}
+}
+
+// nestedCommands returns the command strings passed to eval or a shell's -c flag
+// from the lexed operands, so quoted nested commands can be validated recursively.
+func nestedCommands(operands []string) []string {
+	var nested []string
+	for i, op := range operands {
+		if op == "eval" {
+			if i+1 < len(operands) {
+				nested = append(nested, strings.Join(operands[i+1:], " "))
+			}
+			continue
+		}
+		if !isShellCommand(op) {
+			continue
+		}
+		for j := i + 1; j < len(operands); j++ {
+			arg := operands[j]
+			if arg == "--" {
+				break
+			}
+			if strings.HasPrefix(arg, "--") {
+				continue
+			}
+			if !strings.HasPrefix(arg, "-") || arg == "-" {
+				break
+			}
+			if strings.ContainsRune(arg[1:], 'c') {
+				if j+1 < len(operands) {
+					nested = append(nested, operands[j+1])
+				}
+				break
+			}
+		}
+	}
+	return nested
+}
+
+func validateCommandDepth(workdir, command string, depth int) error {
 	cleanWorkdir := filepath.Clean(workdir)
 
 	// Special case: if workdir is root, allow all absolute paths
@@ -267,18 +322,16 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
-	// Resolve relative operands containing '/' through symlinks, component by
-	// component in filesystem order, and refuse those that leave the workdir:
-	// a symlink named "public" pointing outside makes both "cat public/passwd"
-	// and "cat public/../secret" read outside even though both look relative.
-	// The blanket '/' refusal in earlier versions blocked these forms; the
-	// relative-path allowance requires the check. Mirrors the EvalSymlinks
-	// containment approach in path_validation.go. Absolute operands are
-	// handled by the absolute-path scan below; operands without '/' were
-	// always allowed.
+	// Resolve relative operands through symlinks, component by component in
+	// filesystem order, and refuse those that leave the workdir: a symlink named
+	// "public" pointing outside makes "cat public/passwd" and "cat public/../secret"
+	// read outside even though both look relative, and a bare relative symlink
+	// ("cat link" where link points outside) must be resolved too. Mirrors the
+	// EvalSymlinks containment approach in path_validation.go. Absolute operands
+	// are handled by the absolute-path scan below.
 	if evalWorkdir, err := filepath.EvalSymlinks(cleanWorkdir); err == nil {
 		for _, token := range operands {
-			if !strings.Contains(token, "/") || filepath.IsAbs(token) {
+			if filepath.IsAbs(token) {
 				continue
 			}
 			if resolved := resolveOperand(evalWorkdir, token); !isWithinDir(resolved, evalWorkdir) {
@@ -287,21 +340,26 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
-	// Check for absolute paths outside workdir
-	// Skip candidates that contain ".." as they were already handled above
-	// Allow /dev/ paths (device files are system resources, not file system traversal)
+	// Check for absolute paths outside workdir. Clean first so a path containing
+	// ".." (such as "/dev/../etc/hostname") is checked at its real location and
+	// cannot hide behind the /dev/ allowance. Allow cleaned /dev/ device paths.
 	for _, match := range candidates {
-		// Skip if this match is part of a parent traversal
-		if strings.Contains(match, "..") {
-			continue
-		}
-		// Allow /dev/ device paths
-		if strings.HasPrefix(match, "/dev/") {
-			continue
-		}
 		cleanPath := filepath.Clean(match)
+		if strings.HasPrefix(cleanPath, "/dev/") {
+			continue
+		}
 		if !isWithinDir(cleanPath, cleanWorkdir) {
 			return fmt.Errorf("command rejected: absolute path %q is outside the working directory %q; use relative paths instead", match, workdir)
+		}
+	}
+
+	// Validate quoted commands passed to nested shells or eval with the same rules.
+	for _, nested := range nestedCommands(operands) {
+		if depth >= maxNestedValidationDepth {
+			return fmt.Errorf("command rejected: nested shell or eval command is nested too deeply to validate; use a single shell command with relative paths inside the working directory %q", workdir)
+		}
+		if err := validateCommandDepth(workdir, nested, depth+1); err != nil {
+			return err
 		}
 	}
 

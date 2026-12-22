@@ -569,3 +569,92 @@ func TestValidateCommand_SymlinkEscape(t *testing.T) {
 		t.Errorf("expected nil error for real quoted-name directory, got: %v", err)
 	}
 }
+
+// TestValidateCommand_RejectsSecurityBypasses covers the default-on fixes for
+// F1 (quoted nested shell/eval), F2 (absolute path containing ".."), and F5
+// (bare relative symlink) from the security-hardening plan.
+func TestValidateCommand_RejectsSecurityBypasses(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "passwd")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(workdir, "link")); err != nil {
+		t.Fatalf("failed to create bare symlink: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		command     string
+		wantMessage string
+	}{
+		{"nested shell single quoted", `sh -c 'cat /etc/passwd'`, "absolute path"},
+		{"nested shell double quoted", `sh -c "cat /etc/passwd"`, "absolute path"},
+		{"eval single quoted", `eval 'cat /etc/passwd'`, "absolute path"},
+		{"nested shell traversal", `sh -c 'cat ../../etc/passwd'`, "parent traversal"},
+		{"nested eval bare symlink", `eval 'cat link'`, "symlink"},
+		{"absolute path containing parent traversal", `cat /dev/../etc/hostname`, "absolute path"},
+		{"bare relative symlink", `cat link`, "symlink"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Errorf("error for %q should contain %q, got: %v", tt.command, tt.wantMessage, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should be actionable and name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestValidateCommand_AllowsLegitimateRelativeForms guards the no-regression
+// list from milestone 001, including inside nested shell/eval commands.
+func TestValidateCommand_AllowsLegitimateRelativeForms(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0755); err != nil {
+		t.Fatalf("failed to create src dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "src", "main.go"), []byte("package main\n"), 0644); err != nil {
+		t.Fatalf("failed to write main.go: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"git branch with slash", "git checkout -b agent/run_1"},
+		{"gh api path", "gh api repos/owner/repo/pulls"},
+		{"cat relative source file", "cat src/main.go"},
+		{"nested shell relative command", `sh -c 'cat src/main.go'`},
+		{"nested eval relative command", `eval 'cat src/main.go'`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateCommand(workdir, tt.command); err != nil {
+				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_AbsoluteTraversalInsideWorkdirAllowed(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "sub"), 0755); err != nil {
+		t.Fatalf("failed to create sub dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "file.txt"), []byte("ok"), 0644); err != nil {
+		t.Fatalf("failed to write file: %v", err)
+	}
+	command := fmt.Sprintf("cat %s/sub/../file.txt", workdir)
+	if err := validateCommand(workdir, command); err != nil {
+		t.Errorf("expected nil error for absolute path staying inside workdir, got: %v", err)
+	}
+}

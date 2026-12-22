@@ -115,6 +115,8 @@ See [`examples/README.md`](examples/README.md) for full setup instructions.
 
 Axe provides a Docker image for running agents in an isolated, hardened container.
 
+> **Note:** `run_command`'s default path guard is best-effort, not containment. It only scans command text, so it accepts script and interpreted indirection (`sh run.sh`, `python3 x.py`, `make`, `. ./x`), encoded or constructed paths (base64, `printf`-built slashes), and parent-environment `/proc` reads (`/proc/<axe-pid>/environ`). Values supplied through `runner.Options.CommandEnv` are visible to model-chosen commands by design. For real containment, use this Docker image or the upcoming `command_sandbox` setting.
+
 ### Build the Image
 
 ```bash

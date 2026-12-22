@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `run_command` validation now rejects quoted commands passed to nested shells and `eval` (`sh -c 'cat /etc/passwd'`, `sh -c "cat /etc/passwd"`, `eval 'cat /etc/passwd'`), absolute paths containing `..` (such as `/dev/../etc/hostname`), and bare relative symlinks that resolve outside the working directory (`cat link` where `link -> /etc/passwd`). Legitimate relative commands keep working. The default guard remains best-effort; `docs/src/tools/built-in.md` documents the accepted bypass classes and points to the upcoming `command_sandbox` setting or Docker for real containment.
+
 ## [1.15.0] - 2026-12-20
 
 ### Added

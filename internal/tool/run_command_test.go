@@ -441,3 +441,66 @@ func TestRunCommand_OutputTruncationKeepsUTF8(t *testing.T) {
 		t.Error("truncated output is not valid UTF-8")
 	}
 }
+
+func TestRunCommand_RejectsSecurityBypassForms(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "passwd")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(workdir, "link")); err != nil {
+		t.Fatalf("failed to create bare symlink: %v", err)
+	}
+
+	commands := []string{
+		`sh -c 'cat /etc/passwd'`,
+		`sh -c "cat /etc/passwd"`,
+		`eval 'cat /etc/passwd'`,
+		`cat /dev/../etc/hostname`,
+		`cat link`,
+	}
+
+	entry := runCommandEntry()
+	for _, command := range commands {
+		t.Run(command, func(t *testing.T) {
+			result := entry.Execute(context.Background(), provider.ToolCall{
+				ID:        "rc-bypass",
+				Name:      "run_command",
+				Arguments: map[string]string{"command": command},
+			}, ExecContext{Workdir: workdir})
+			if !result.IsError {
+				t.Fatalf("expected error for command %q, got success: %s", command, result.Content)
+			}
+			if !strings.Contains(result.Content, "command rejected:") {
+				t.Errorf("Content %q should contain actionable rejection prefix", result.Content)
+			}
+			if !strings.Contains(result.Content, "working directory") {
+				t.Errorf("Content %q should name the working directory", result.Content)
+			}
+		})
+	}
+}
+
+func TestRunCommand_AllowsRelativePathWithSlash(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0755); err != nil {
+		t.Fatalf("failed to create src dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "src", "main.go"), []byte("package main\n"), 0644); err != nil {
+		t.Fatalf("failed to write main.go: %v", err)
+	}
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-relative",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "cat src/main.go"},
+	}, ExecContext{Workdir: workdir})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if result.Content != "package main\n" {
+		t.Errorf("Content = %q, want %q", result.Content, "package main\n")
+	}
+}

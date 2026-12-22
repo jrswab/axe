@@ -43,10 +43,12 @@ All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sa
 `run_command` also applies heuristic path validation — it rejects commands containing:
 
 - `..` path components that would escape the working directory
-- Absolute paths outside the working directory
+- Absolute paths outside the working directory, including absolute paths that contain `..`
+- Symlink escapes, including bare relative symlinks that resolve outside the working directory
 - `~` in shell expansion position (home directory expansion)
+- Quoted commands passed to a nested shell (`sh -c`, `bash -c`, and similar) or `eval` that contain any of the above; these are validated recursively
 
-> **Note:** This is a heuristic guard, not airtight sandboxing. Shell is Turing-complete, and sufficiently creative constructs (variable expansion, command substitution, `eval`, aliases) can bypass it. For full sandboxing, run axe inside Docker.
+> **Note:** This is a best-effort heuristic guard, not airtight sandboxing. It only scans command text, so it accepts script and interpreted indirection (for example `sh run.sh`, `python3 x.py`, `make`, or `. ./x`), encoded or constructed paths (for example `$(printf '\57')etc/passwd` or base64-decoded paths), and parent-environment `/proc` reads (for example `/proc/<axe-pid>/environ`, because only the child environment is stripped). Values supplied through `runner.Options.CommandEnv` are also visible to model-chosen commands by design. For real containment, use the upcoming `command_sandbox` setting or run axe inside Docker.
 
 ### Command environment
 
