@@ -273,6 +273,7 @@ func TestCommandSandboxRuntimeAccessMask(t *testing.T) {
 	}{
 		{"WRITE_FILE", unix.LANDLOCK_ACCESS_FS_WRITE_FILE},
 		{"TRUNCATE", unix.LANDLOCK_ACCESS_FS_TRUNCATE},
+		{"IOCTL_DEV", unix.LANDLOCK_ACCESS_FS_IOCTL_DEV},
 		{"MAKE_DIR", unix.LANDLOCK_ACCESS_FS_MAKE_DIR},
 		{"MAKE_REG", unix.LANDLOCK_ACCESS_FS_MAKE_REG},
 		{"MAKE_SOCK", unix.LANDLOCK_ACCESS_FS_MAKE_SOCK},
@@ -316,9 +317,23 @@ func TestCommandSandboxDevAccessMask(t *testing.T) {
 			}{
 				{"READ_FILE", unix.LANDLOCK_ACCESS_FS_READ_FILE},
 				{"WRITE_FILE", unix.LANDLOCK_ACCESS_FS_WRITE_FILE},
+				{"READ_DIR", unix.LANDLOCK_ACCESS_FS_READ_DIR},
 			} {
 				if got&uint64(bit.mask) == 0 {
 					t.Errorf("/dev rule mask %#x is missing %s", got, bit.name)
+				}
+			}
+			for _, bit := range []struct {
+				name string
+				mask uint64
+				want bool
+			}{
+				{"TRUNCATE", unix.LANDLOCK_ACCESS_FS_TRUNCATE, abi >= 3},
+				{"IOCTL_DEV", unix.LANDLOCK_ACCESS_FS_IOCTL_DEV, abi >= 5},
+			} {
+				has := got&uint64(bit.mask) != 0
+				if has != bit.want {
+					t.Errorf("/dev rule mask %#x includes %s = %v, want %v for ABI %d", got, bit.name, has, bit.want, abi)
 				}
 			}
 		})
@@ -340,10 +355,10 @@ func TestRunCommand_CommandSandboxBlocksRealHomeRead(t *testing.T) {
 	if err != nil {
 		t.Skipf("cannot create temp file in real user home %q: %v", home, err)
 	}
+	t.Cleanup(func() { _ = os.Remove(homeFile.Name()) })
 	if err := homeFile.Close(); err != nil {
 		t.Fatalf("close real home temp file: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Remove(homeFile.Name()) })
 	if err := os.WriteFile(homeFile.Name(), []byte("REAL-HOME-SECRET"), 0644); err != nil {
 		t.Fatalf("write real home temp file: %v", err)
 	}

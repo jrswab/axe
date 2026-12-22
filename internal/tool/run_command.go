@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/textutil"
@@ -81,13 +82,23 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 		}
 	}
 
+	// Resolve the workdir once so the child's cwd, sandbox environment, and
+	// Landlock rules all refer to the same directory when ec.Workdir is relative.
+	workdir, err := filepath.Abs(ec.Workdir)
+	if err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("failed to resolve workdir %q: %v", ec.Workdir, err),
+			IsError: true,
+		}
+	}
+
 	// @anchor:command-env:boundary Append the host-supplied pairs after the sandbox so opt-in proxy, CA, git and gh settings reach model-chosen commands.
-	env := append(sandboxEnv(ec.Workdir), ec.CommandEnv...)
+	env := append(sandboxEnv(workdir), ec.CommandEnv...)
 	var cmd *exec.Cmd
 	if ec.CommandSandbox {
 		// @anchor:command-sandbox:boundary Run the child through the self-re-exec wrapper so Landlock confines only the command process, never axe.
-		var err error
-		cmd, err = newCommandSandbox(ctx, ec.Workdir, command, env)
+		cmd, err = newCommandSandbox(ctx, workdir, command, env)
 		if err != nil {
 			return provider.ToolResult{
 				CallID:  call.ID,
@@ -97,7 +108,7 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, "sh", "-c", command)
-		cmd.Dir = ec.Workdir
+		cmd.Dir = workdir
 		cmd.Env = env
 	}
 

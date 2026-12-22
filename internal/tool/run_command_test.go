@@ -322,6 +322,51 @@ func TestRunCommand_HomeSetToWorkdir(t *testing.T) {
 	}
 }
 
+func TestRunCommand_RelativeWorkdirSetsHomeAndTmpdirToActualWorkdir(t *testing.T) {
+	parent := t.TempDir()
+	workdirAbs := filepath.Join(parent, "sub")
+	if err := os.MkdirAll(workdirAbs, 0755); err != nil {
+		t.Fatalf("mkdir workdir: %v", err)
+	}
+	t.Chdir(parent)
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-relative-env",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": `sh -c 'cd "$HOME" && pwd && cd "$TMPDIR" && printf TMPFILE > marker.txt && pwd'`},
+	}, ExecContext{Workdir: "sub"})
+
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	wantAbs, err := filepath.EvalSymlinks(workdirAbs)
+	if err != nil {
+		t.Fatalf("resolve workdir %q: %v", workdirAbs, err)
+	}
+	lines := strings.Split(strings.TrimSpace(result.Content), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected two pwd lines, got %q", result.Content)
+	}
+	for i, line := range lines {
+		got, err := filepath.EvalSymlinks(line)
+		if err != nil {
+			t.Fatalf("resolve pwd line %d %q: %v", i, line, err)
+		}
+		if got != wantAbs {
+			t.Errorf("pwd line %d resolved to %q, want %q", i, got, wantAbs)
+		}
+	}
+	marker, err := os.ReadFile(filepath.Join(workdirAbs, "marker.txt"))
+	if err != nil {
+		t.Fatalf("read marker in workdir: %v", err)
+	}
+	if string(marker) != "TMPFILE" {
+		t.Errorf("marker.txt content = %q, want TMPFILE", string(marker))
+	}
+}
+
 func TestRunCommand_StripsEnvVars(t *testing.T) {
 	tmpdir := t.TempDir()
 
