@@ -228,7 +228,7 @@ const maxNestedValidationDepth = 32
 
 func isShellCommand(word string) bool {
 	switch filepath.Base(word) {
-	case "sh", "bash", "dash", "zsh", "ksh":
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh":
 		return true
 	default:
 		return false
@@ -244,27 +244,43 @@ func nestedCommands(operands []string) []string {
 			if i+1 < len(operands) {
 				nested = append(nested, strings.Join(operands[i+1:], " "))
 			}
-			continue
+			// eval consumes the rest of its command line; validating the joined
+			// string recursively covers later eval tokens without re-validating
+			// every token as a separate nested command.
+			break
 		}
 		if !isShellCommand(op) {
 			continue
 		}
+		hasC := false
 		for j := i + 1; j < len(operands); j++ {
 			arg := operands[j]
 			if arg == "--" {
+				// Options end here; when -c was seen, the next operand is the
+				// command string, not another option.
+				if hasC && j+1 < len(operands) {
+					nested = append(nested, operands[j+1])
+				}
 				break
 			}
 			if strings.HasPrefix(arg, "--") {
 				continue
 			}
 			if !strings.HasPrefix(arg, "-") || arg == "-" {
+				// The first non-option operand is the command string when -c
+				// was requested; otherwise it is a script name.
+				if hasC {
+					nested = append(nested, arg)
+				}
 				break
 			}
 			if strings.ContainsRune(arg[1:], 'c') {
-				if j+1 < len(operands) {
-					nested = append(nested, operands[j+1])
-				}
-				break
+				hasC = true
+			}
+			// -o/+o and -O/+O take an option name argument; skip it so it is
+			// not mistaken for the command string or the end of options.
+			if strings.ContainsAny(arg[1:], "oO") && j+1 < len(operands) {
+				j++
 			}
 		}
 	}

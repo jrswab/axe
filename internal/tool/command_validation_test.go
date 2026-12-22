@@ -588,14 +588,15 @@ func TestValidateCommand_RejectsSecurityBypasses(t *testing.T) {
 		name        string
 		command     string
 		wantMessage string
+		wantToken   string
 	}{
-		{"nested shell single quoted", `sh -c 'cat /etc/passwd'`, "absolute path"},
-		{"nested shell double quoted", `sh -c "cat /etc/passwd"`, "absolute path"},
-		{"eval single quoted", `eval 'cat /etc/passwd'`, "absolute path"},
-		{"nested shell traversal", `sh -c 'cat ../../etc/passwd'`, "parent traversal"},
-		{"nested eval bare symlink", `eval 'cat link'`, "symlink"},
-		{"absolute path containing parent traversal", `cat /dev/../etc/hostname`, "absolute path"},
-		{"bare relative symlink", `cat link`, "symlink"},
+		{"nested shell single quoted", `sh -c 'cat /etc/passwd'`, "absolute path", "/etc/passwd"},
+		{"nested shell double quoted", `sh -c "cat /etc/passwd"`, "absolute path", "/etc/passwd"},
+		{"eval single quoted", `eval 'cat /etc/passwd'`, "absolute path", "/etc/passwd"},
+		{"nested shell traversal", `sh -c 'cat ../../etc/passwd'`, "parent traversal", "../../etc/passwd"},
+		{"nested eval bare symlink", `eval 'cat link'`, "symlink", "link"},
+		{"absolute path containing parent traversal", `cat /dev/../etc/hostname`, "absolute path", "/dev/../etc/hostname"},
+		{"bare relative symlink", `cat link`, "symlink", "link"},
 	}
 
 	for _, tt := range tests {
@@ -607,10 +608,175 @@ func TestValidateCommand_RejectsSecurityBypasses(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantMessage) {
 				t.Errorf("error for %q should contain %q, got: %v", tt.command, tt.wantMessage, err)
 			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
 			if !strings.Contains(err.Error(), "working directory") {
 				t.Errorf("error for %q should be actionable and name the working directory, got: %v", tt.command, err)
 			}
 		})
+	}
+}
+
+func TestValidateCommand_NestedShellVariants(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name      string
+		command   string
+		wantToken string
+	}{
+		{"bash -c", `bash -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"ash -c", `ash -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"mksh -c", `mksh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"fish -c", `fish -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"csh -c", `csh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"tcsh -c", `tcsh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined -ec flags", `sh -ec 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined -lc flags", `sh -lc 'cat /etc/passwd'`, "/etc/passwd"},
+		{"single-quoted outer mixed quotes", `sh -c 'cat "/etc/passwd"'`, "/etc/passwd"},
+		{"double-quoted outer mixed quotes", `sh -c "cat '/etc/passwd'"`, "/etc/passwd"},
+		{"command string after double dash", `sh -c -- 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined flags with double dash", `sh -ec -- 'cat /etc/passwd'`, "/etc/passwd"},
+		{"option argument before -c", `bash -o pipefail -c 'cat /etc/passwd'`, "/etc/passwd"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), "absolute path") {
+				t.Errorf("error for %q should contain 'absolute path', got: %v", tt.command, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_DoubleDashBeforeCommandFlag(t *testing.T) {
+	workdir := t.TempDir()
+
+	// After "--", -c is a script-name operand rather than an option, so the
+	// trailing text is not executed as a nested command string.
+	if err := validateCommand(workdir, `sh -- -c 'cat /etc/passwd'`); err != nil {
+		t.Errorf("expected nil error when -- ends shell options before -c, got: %v", err)
+	}
+}
+
+func TestValidateCommand_NestedValidationDepthLimit(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name        string
+		command     string
+		wantErr     bool
+		wantMessage string
+		wantToken   string
+	}{
+		{
+			name:        "chained eval rejected",
+			command:     `eval 'eval "cat /etc/passwd"'`,
+			wantErr:     true,
+			wantMessage: "absolute path",
+			wantToken:   "/etc/passwd",
+		},
+		{
+			name:    "nesting at limit allowed",
+			command: strings.Repeat("eval ", maxNestedValidationDepth) + "echo hi",
+		},
+		{
+			name:        "nesting beyond limit rejected",
+			command:     strings.Repeat("eval ", maxNestedValidationDepth+1) + "echo hi",
+			wantErr:     true,
+			wantMessage: "nested too deeply",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if !tt.wantErr {
+				if err != nil {
+					t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Errorf("error for %q should contain %q, got: %v", tt.command, tt.wantMessage, err)
+			}
+			if tt.wantToken != "" && !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_AbsolutePathTraversalShapes(t *testing.T) {
+	workdir := t.TempDir()
+	workdirTraversal := workdir + "/../etc/hostname"
+
+	tests := []struct {
+		name      string
+		command   string
+		wantToken string
+	}{
+		{"workdir with parent traversal", "cat " + workdirTraversal, workdirTraversal},
+		{"tmp with parent traversal", "cat /tmp/../etc/hostname", "/tmp/../etc/hostname"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), "absolute path") {
+				t.Errorf("error for %q should contain 'absolute path', got: %v", tt.command, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_SymlinkChainBareOperand(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.Symlink("/etc/passwd", filepath.Join(workdir, "link2")); err != nil {
+		t.Fatalf("failed to create link2: %v", err)
+	}
+	if err := os.Symlink("link2", filepath.Join(workdir, "link1")); err != nil {
+		t.Fatalf("failed to create link1: %v", err)
+	}
+
+	err := validateCommand(workdir, "cat link1")
+	if err == nil {
+		t.Fatal("expected error for bare relative operand through symlink chain, got nil")
+	}
+	if !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("error should contain 'symlink', got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "link1") {
+		t.Errorf("error should mention offending token 'link1', got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "working directory") {
+		t.Errorf("error should name the working directory, got: %v", err)
 	}
 }
 
