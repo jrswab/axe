@@ -4,18 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/envinterp"
 	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/projecttrust"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// @anchor:tool-io:body-cap Fixed, default-on caps for MCP tool I/O: results
+// are capped at 100 KB model-visible (matching the built-in tool output caps)
+// and every MCP HTTP response body read is capped at 10 MiB. There is
+// deliberately no configuration surface for these limits.
+const (
+	maxMCPResultBytes   = 100 * 1024
+	mcpTruncationMarker = "\n... [output truncated, exceeded 100KB]"
+	maxMCPBodyBytes     = 10 * 1024 * 1024
 )
 
 // Client wraps an MCP session for one configured server.
@@ -23,6 +36,7 @@ type Client struct {
 	name        string
 	session     *mcp.ClientSession
 	closeFn     func() error
+	transport   *headerRoundTripper
 	toolSchemas map[string]map[string]string // tool name -> param name -> type
 }
 
@@ -107,7 +121,8 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 		transportBase = base
 	}
 
-	httpClient := &http.Client{Transport: &headerRoundTripper{base: transportBase, headers: headers}}
+	rt := &headerRoundTripper{base: transportBase, headers: headers}
+	httpClient := &http.Client{Transport: rt}
 
 	var transport mcp.Transport
 	switch cfg.Transport {
@@ -125,7 +140,7 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 		return nil, fmt.Errorf("connect MCP server %q: %w", cfg.Name, err)
 	}
 
-	return &Client{name: cfg.Name, session: session}, nil
+	return &Client{name: cfg.Name, session: session, transport: rt}, nil
 }
 
 // Name returns the configured server name.
@@ -179,6 +194,13 @@ func (c *Client) CallTool(ctx context.Context, call provider.ToolCall) (provider
 
 	res, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: call.Name, Arguments: args})
 	if err != nil {
+		// Some transports (for example the streamable HTTP SSE reader) replace
+		// a body read error with a generic "request terminated without
+		// response". When the transport's body cap tripped, surface the
+		// actionable cause instead.
+		if c.transport != nil && c.transport.bodyLimited.Swap(false) && !strings.Contains(err.Error(), errMCPBodyTooLarge.Error()) {
+			return provider.ToolResult{}, fmt.Errorf("%w: %v", errMCPBodyTooLarge, err)
+		}
 		return provider.ToolResult{}, err
 	}
 
@@ -195,7 +217,12 @@ func (c *Client) CallTool(ctx context.Context, call provider.ToolCall) (provider
 		return provider.ToolResult{CallID: call.ID, IsError: true, Content: "MCP tool returned no text content"}, nil
 	}
 
-	return provider.ToolResult{CallID: call.ID, IsError: res.IsError, Content: strings.Join(textParts, "\n")}, nil
+	result := strings.Join(textParts, "\n")
+	if len(result) > maxMCPResultBytes {
+		result = textutil.TruncateBytes(result, maxMCPResultBytes-len(mcpTruncationMarker)) + mcpTruncationMarker
+	}
+
+	return provider.ToolResult{CallID: call.ID, IsError: res.IsError, Content: result}, nil
 }
 
 // coerceArg converts a string argument value to the type declared in the schema.
@@ -286,7 +313,48 @@ func prependTypeDescription(typeName, desc string) string {
 type headerRoundTripper struct {
 	base    http.RoundTripper
 	headers map[string]string
+	// bodyLimited records that an HTTP response body hit maxMCPBodyBytes.
+	bodyLimited atomic.Bool
 }
+
+// errMCPBodyTooLarge is returned when an MCP HTTP response body exceeds the
+// 10 MiB read cap.
+var errMCPBodyTooLarge = errors.New("MCP HTTP response body exceeds the 10 MiB limit")
+
+// cappedBody reads at most max bytes from the wrapped body. When the limit is
+// reached it peeks one more byte so a body that ends exactly at the cap still
+// reports io.EOF, while a larger body fails with errMCPBodyTooLarge instead of
+// buffering an arbitrarily large response in memory.
+type cappedBody struct {
+	rc        io.ReadCloser
+	remaining int64
+	onLimit   *atomic.Bool
+}
+
+func (c *cappedBody) Read(p []byte) (int, error) {
+	if c.remaining <= 0 {
+		var one [1]byte
+		n, err := c.rc.Read(one[:])
+		if n > 0 || (err == nil) {
+			if c.onLimit != nil {
+				c.onLimit.Store(true)
+			}
+			return 0, errMCPBodyTooLarge
+		}
+		if errors.Is(err, io.EOF) {
+			return 0, io.EOF
+		}
+		return 0, err
+	}
+	if int64(len(p)) > c.remaining {
+		p = p[:c.remaining]
+	}
+	n, err := c.rc.Read(p)
+	c.remaining -= int64(n)
+	return n, err
+}
+
+func (c *cappedBody) Close() error { return c.rc.Close() }
 
 func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
@@ -298,5 +366,10 @@ func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return base.RoundTrip(clone)
+	resp, err := base.RoundTrip(clone)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &cappedBody{rc: resp.Body, remaining: maxMCPBodyBytes, onLimit: &h.bodyLimited}
+	return resp, nil
 }

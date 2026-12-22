@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -72,7 +73,8 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		}
 	}
 
-	// Directory rejection.
+	// Directory rejection before the O_RDWR open (an O_RDWR open of a
+	// directory fails with the raw EISDIR error instead of this message).
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return provider.ToolResult{
@@ -89,6 +91,21 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		}
 	}
 
+	// @anchor:tool-io:file-open Open the validated path once with O_NOFOLLOW
+	// on the final component, re-verify the opened file's real path (see
+	// openValidatedNoFollow), and read and write through that descriptor, so
+	// an external process cannot race the validate-then-open gap between the
+	// read and the write.
+	file, err := openValidatedNoFollow(ec.Workdir, resolved, os.O_RDWR, 0)
+	if err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	defer func() { _ = file.Close() }()
+
 	// Extract old_string — empty is rejected.
 	oldString := call.Arguments["old_string"]
 	if oldString == "" {
@@ -103,7 +120,7 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 	newString := call.Arguments["new_string"]
 
 	// Read file contents.
-	data, err := os.ReadFile(resolved)
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
@@ -156,8 +173,17 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		replaced = 1
 	}
 
-	// Write file back.
-	if err := os.WriteFile(resolved, []byte(newContent), 0o644); err != nil {
+	// Write the replacement back through the already-verified descriptor:
+	// truncate only after the real-path re-verification passed, so a caught
+	// race can never truncate a file outside the working directory.
+	if err := file.Truncate(0); err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	if _, err := file.WriteAt([]byte(newContent), 0); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: err.Error(),

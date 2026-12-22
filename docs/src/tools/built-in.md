@@ -38,6 +38,12 @@ If `allowed_hosts` is configured, include `api.context.dev` for the outbound sea
 
 All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sandboxed to the agent's working directory. Absolute paths, `..` traversal, and symlink escapes are rejected.
 
+### File-open TOCTOU hardening
+
+File tools open the final path component with `O_NOFOLLOW` and, on Linux, re-verify the opened file's real path through `/proc/self/fd` against the working (or artifact) directory before reading or writing. A concurrent filesystem change cannot swap the validated final component for a symlink, and on Linux an opened file whose real path now resolves outside the directory is rejected before its content is read, truncated, or written. On platforms without `/proc/self/fd` the real-path re-verification is skipped gracefully and the `O_NOFOLLOW` open plus the path validation remain. `write_file` and `edit_file` still follow a final-component symlink whose target stays inside the working or artifact directory; only escaping targets are rejected.
+
+The residual TOCTOU race is accepted: an external process that can write the working directory can still race intermediate directories, or move an already-opened file after verification, between validation and the open. This hardening narrows that window but does not close it. For real containment against a hostile local process, run axe inside Docker or another sandbox.
+
 ### run_command Sandbox
 
 `run_command` also applies heuristic path validation — it rejects commands containing:
@@ -75,7 +81,20 @@ Embedding programs can add pairs to this environment with `runner.Options.Comman
 
 ## Tool Output Truncation
 
-Tool call outputs are truncated to **1024 bytes**. Truncated outputs end with `... (truncated)`. This affects the `tool_call_details` array in JSON output — plan accordingly if you're scripting against it.
+Model-visible tool results are capped with fixed constants (no TOML key or `Options` field) so a large file, directory listing, or MCP response cannot flood the conversation. Truncated output is cut on a UTF-8 rune boundary and ends with the shared `... [output truncated, exceeded 100KB]` marker (or the tool's existing marker).
+
+| Tool | Limit |
+|---|---|
+| `read_file` | Reads at most **10 MiB** from disk per call; a larger file returns a clear error instead of being loaded. Model-visible output is capped at **100 KB**. |
+| `list_directory` | Model-visible output is capped at **100 KB**. |
+| MCP tools | Model-visible result is capped at **100 KB**; each MCP HTTP response body read is capped at **10 MiB**. |
+| `run_command` | Combined output is capped at **100 KB** (`... [output truncated, exceeded 100KB]`), unchanged. |
+| `url_fetch` | Response body is capped at **10,000 bytes** (`... [response truncated, exceeded 10000 characters]`), unchanged. |
+| `--json` `tool_call_details` | Truncated to **1024 bytes** (`... (truncated)`), unchanged. |
+
+A panic in any tool dispatch — built-in, MCP, or `call_agent`, serial or parallel — is caught and returned to the model as an error tool result; the run continues instead of the process exiting.
+
+Plan accordingly if you're scripting against `--json` output.
 
 ## Parallel Execution
 

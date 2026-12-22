@@ -1644,7 +1644,22 @@ type dispatchEnv struct {
 // @anchor:agent-run:dispatch One dispatch for every tool call, shared by the
 // serial and parallel paths: MCP routers first, then call_agent, then the
 // built-in registry.
-func dispatchToolCall(ctx context.Context, tc provider.ToolCall, env dispatchEnv) provider.ToolResult {
+//
+// @anchor:tool-io:panic-guard A panic in any tool executor, MCP client or
+// Nested Run dispatch becomes an IsError tool result for that one call
+// instead of killing the process. The recover runs inside whichever goroutine
+// executes the call, so both the serial loop and the parallel dispatch
+// goroutines are covered.
+func dispatchToolCall(ctx context.Context, tc provider.ToolCall, env dispatchEnv) (result provider.ToolResult) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = provider.ToolResult{
+				CallID:  tc.ID,
+				Content: fmt.Sprintf("tool %q panicked: %v; the run continues", tc.Name, r),
+				IsError: true,
+			}
+		}
+	}()
 	if env.mcpRouter != nil && env.mcpRouter.Has(tc.Name) {
 		return dispatchMCPToolCall(ctx, tc, env.mcpRouter, env.ec.Verbose, env.ec.Stderr)
 	}

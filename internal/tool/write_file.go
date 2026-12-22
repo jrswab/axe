@@ -15,7 +15,11 @@ import (
 )
 
 // resolveWritePath validates and resolves a write path relative to baseDir.
-// It creates parent directories and checks for symlink escapes.
+// It creates parent directories and checks for symlink escapes. The returned
+// path is the one to open: when the final component is a symlink that stays
+// inside the root, the symlink's fully resolved write target is returned, so
+// the caller's O_NOFOLLOW open applies to the final non-symlink component;
+// otherwise the resolved path itself is returned.
 func resolveWritePath(baseDir, path string) (resolved string, err error) {
 	if path == "" {
 		return "", errors.New("path is required")
@@ -96,10 +100,10 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", errors.New("path escapes workdir")
 	}
 
-	// Reject a pre-existing symlink at the final path component that
-	// resolves outside the root, so writes cannot escape through it. Its
-	// target may not exist yet: os.WriteFile then creates it, so the check
-	// resolves the file that write would create.
+	// A pre-existing symlink at the final path component is written through
+	// only when its target stays inside the root; its target may not exist
+	// yet, in which case the write creates it. Return the resolved target as
+	// the open path so the O_NOFOLLOW open below never follows a symlink.
 	info, err := os.Lstat(resolved)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		target, err := writeTarget(resolved)
@@ -109,6 +113,7 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		if !isWithinDir(target, evalBase) {
 			return "", errors.New("path escapes workdir")
 		}
+		return target, nil
 	}
 
 	return resolved, nil
@@ -175,6 +180,27 @@ func writeTarget(path string) (string, error) {
 		pending = append(strings.FieldsFunc(link, func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }), pending...)
 	}
 	return dir, nil
+}
+
+// @anchor:tool-io:file-open Write through an O_NOFOLLOW open of the
+// validated target (see openValidatedNoFollow): create the file without
+// truncating, re-verify the opened file's real path stays inside the root,
+// and only then truncate and write, so a race caught by verification can
+// never write content outside the working directory.
+func writeThroughVerifiedOpen(baseDir, target string, data []byte) error {
+	f, err := openValidatedNoFollow(baseDir, target, os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.WriteAt(data, 0); err != nil {
+		return err
+	}
+	return nil
 }
 
 // writeFileEntry returns the ToolEntry for the write_file tool.
@@ -246,7 +272,7 @@ func writeFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 
 	// Write file.
 	data := []byte(content)
-	if err := os.WriteFile(resolved, data, 0o644); err != nil {
+	if err := writeThroughVerifiedOpen(ec.Workdir, resolved, data); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: err.Error(),
@@ -286,10 +312,10 @@ func writeFileArtifact(ctx context.Context, call provider.ToolCall, ec ExecConte
 	data := []byte(content)
 
 	// Write file.
-	if err := os.WriteFile(resolved, data, 0o644); err != nil {
+	if err := writeThroughVerifiedOpen(ec.ArtifactDir, resolved, data); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
-			Content: err.Error(),
+			Content: rewriteArtifactError(err.Error()),
 			IsError: true,
 		}
 	}
