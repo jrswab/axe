@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -49,6 +50,28 @@ func readFileDefinition() provider.Tool {
 			},
 		},
 	}
+}
+
+// errReadFileDiskCap is returned when a file's content exceeds the 10 MiB
+// read cap, whether the Stat size check or the bounded read catches it.
+var errReadFileDiskCap = errors.New("file exceeds the 10 MiB read limit; split it into smaller files or remove it from the working directory")
+
+// readBounded reads at most maxReadFileDiskBytes bytes from r. Reading one
+// byte past the cap detects content that outgrew the Stat size check — a file
+// that grew between the Stat and the read, or a filesystem reporting a stale
+// size — and returns errReadFileDiskCap instead of buffering it. The seam is
+// also what makes the post-read length check testable: an on-disk file over
+// the cap is caught by the Stat branch first, so the executor path cannot
+// reach it deterministically.
+func readBounded(r io.Reader) ([]byte, error) {
+	content, err := io.ReadAll(io.LimitReader(r, maxReadFileDiskBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(content) > maxReadFileDiskBytes {
+		return nil, errReadFileDiskCap
+	}
+	return content, nil
 }
 
 func readFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext) (result provider.ToolResult) {
@@ -134,22 +157,15 @@ func readFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 	if info.Size() > maxReadFileDiskBytes {
 		return provider.ToolResult{
 			CallID:  call.ID,
-			Content: "file exceeds the 10 MiB read limit; split it into smaller files or remove it from the working directory",
+			Content: errReadFileDiskCap.Error(),
 			IsError: true,
 		}
 	}
-	content, err := io.ReadAll(io.LimitReader(file, maxReadFileDiskBytes+1))
+	content, err := readBounded(file)
 	if err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: err.Error(),
-			IsError: true,
-		}
-	}
-	if len(content) > maxReadFileDiskBytes {
-		return provider.ToolResult{
-			CallID:  call.ID,
-			Content: "file exceeds the 10 MiB read limit; split it into smaller files or remove it from the working directory",
 			IsError: true,
 		}
 	}

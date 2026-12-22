@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -1639,6 +1640,12 @@ type dispatchEnv struct {
 	registry  *tool.Registry
 	ec        tool.ExecContext
 	nested    nestedTemplate
+	// mcpDispatch and callAgent override the MCP and call_agent dispatch
+	// functions (nil uses the real implementations). Tests inject panics
+	// through them so the recover in dispatchToolCall is covered for both
+	// branches without a live MCP session or sub-agent.
+	mcpDispatch func(ctx context.Context, tc provider.ToolCall, router *mcpclient.Router, verbose bool, stderr io.Writer) provider.ToolResult
+	callAgent   func(nestedRun) provider.ToolResult
 }
 
 // @anchor:agent-run:dispatch One dispatch for every tool call, shared by the
@@ -1653,18 +1660,33 @@ type dispatchEnv struct {
 func dispatchToolCall(ctx context.Context, tc provider.ToolCall, env dispatchEnv) (result provider.ToolResult) {
 	defer func() {
 		if r := recover(); r != nil {
+			// A panic value can carry secrets, so the model-visible result
+			// names only the tool (the hook and observer guards keep their
+			// panic details out of model-visible output the same way). The
+			// raw value and stack go to the run's stderr diagnostics.
+			if env.ec.Stderr != nil {
+				_, _ = fmt.Fprintf(env.ec.Stderr, "tool %q panicked: %v\n%s", tc.Name, r, debug.Stack())
+			}
 			result = provider.ToolResult{
 				CallID:  tc.ID,
-				Content: fmt.Sprintf("tool %q panicked: %v; the run continues", tc.Name, r),
+				Content: fmt.Sprintf("tool %q panicked; the run continues", tc.Name),
 				IsError: true,
 			}
 		}
 	}()
 	if env.mcpRouter != nil && env.mcpRouter.Has(tc.Name) {
-		return dispatchMCPToolCall(ctx, tc, env.mcpRouter, env.ec.Verbose, env.ec.Stderr)
+		mcpDispatch := env.mcpDispatch
+		if mcpDispatch == nil {
+			mcpDispatch = dispatchMCPToolCall
+		}
+		return mcpDispatch(ctx, tc, env.mcpRouter, env.ec.Verbose, env.ec.Stderr)
 	}
 	if tc.Name == tool.CallAgentToolName {
-		return executeCallAgent(env.nested.request(ctx, tc))
+		callAgent := env.callAgent
+		if callAgent == nil {
+			callAgent = executeCallAgent
+		}
+		return callAgent(env.nested.request(ctx, tc))
 	}
 	result, err := env.registry.Dispatch(ctx, tc, env.ec)
 	if err != nil {

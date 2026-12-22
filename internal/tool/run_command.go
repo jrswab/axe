@@ -20,7 +20,12 @@ func truncateCommand(cmd string, maxLen int) string {
 	return textutil.TruncateBytes(cmd, maxLen) + "..."
 }
 
-const maxOutputBytes = 100 * 1024 // 102400 bytes
+// maxOutputBytes is run_command's output cap. Unlike read_file and
+// list_directory (whose 100 KB cap includes the marker, via
+// textutil.TruncateModelOutput), run_command truncates at the cap and then
+// appends the shared marker; the constant and marker are shared so they
+// cannot drift from the other tools.
+const maxOutputBytes = textutil.MaxModelVisibleBytes
 
 // runCommandEntry returns the ToolEntry for the run_command tool.
 func runCommandEntry() ToolEntry {
@@ -117,7 +122,7 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 	// Truncate output if it exceeds 100KB.
 	outStr := string(output)
 	if len(output) > maxOutputBytes {
-		outStr = textutil.TruncateBytes(outStr, maxOutputBytes) + "\n... [output truncated, exceeded 100KB]"
+		outStr = textutil.TruncateBytes(outStr, maxOutputBytes) + textutil.ModelTruncationMarker
 	}
 
 	if err == nil {

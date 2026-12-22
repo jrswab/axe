@@ -92,7 +92,7 @@ Model-visible tool results are capped with fixed constants (no TOML key or `Opti
 | `url_fetch` | Response body is capped at **10,000 bytes** (`... [response truncated, exceeded 10000 characters]`), unchanged. |
 | `--json` `tool_call_details` | Truncated to **1024 bytes** (`... (truncated)`), unchanged. |
 
-A panic in any tool dispatch — built-in, MCP, or `call_agent`, serial or parallel — is caught and returned to the model as an error tool result; the run continues instead of the process exiting.
+A panic in any tool dispatch — built-in, MCP, or `call_agent`, serial or parallel — is caught and returned to the model as an error tool result naming the tool and a generic "panicked" message (the raw panic value never reaches the model); the panic detail and stack trace go to stderr diagnostics, and the run continues instead of the process exiting.
 
 Plan accordingly if you're scripting against `--json` output.
 
