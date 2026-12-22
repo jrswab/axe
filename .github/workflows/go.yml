@@ -73,50 +73,38 @@ jobs:
           out=$(/usr/bin/sandbox-exec -p "$prof" /bin/sh -c 'echo hello' 2>&1); st=$?
           echo "=== $name status=$st out=[$out] ==="
         }
-        run_case deny_min '(version 1)
-(deny default)
-(allow process-exec*)
-(allow process-fork)
-(allow file-read-metadata)
-(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))'
-        run_case deny_plus_mach '(version 1)
-(deny default)
-(allow process-exec*)
-(allow process-fork)
-(allow file-read-metadata)
-(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
-(allow mach-lookup)'
-        run_case deny_plus_metadata '(version 1)
-(deny default)
-(allow process-exec*)
-(allow process-fork)
-(allow file-read-metadata)
-(allow mach-lookup)
-(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))'
+        BASE='(allow process-exec*)
+        (allow process-fork)
+        (allow file-read-metadata)
+        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))'
+        run_case deny_min "(version 1)
+        (deny default)
+        $BASE"
+        run_case deny_plus_mach "(version 1)
+        (deny default)
+        $BASE
+        (allow mach-lookup)"
         run_case allow_all_plus_deny_usr '(version 1)
-(allow default)
-(deny file-write* (subpath "/usr"))'
-        run_case full_profile '(version 1)
-(deny default)
-(allow process-exec*)
-(allow process-fork)
-(allow signal (target self))
-(allow file-read-metadata)
-(allow file-read* file-write* (subpath "/Users/runner/work"))
-(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
-(allow file-read* (literal "/etc/resolv.conf") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf") (literal "/etc/hosts") (literal "/private/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/private/etc/ssl/cert.pem") (subpath "/private/etc/ssl") (literal "/etc/localtime") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/var/db/xcode_select_link") (literal "/private/var/db/xcode_select_link"))
-(allow file-read* file-write* (subpath "/dev"))
-(allow sysctl-read (sysctl-name "hw.cputype") (sysctl-name "hw.cpusubtype") (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize") (sysctl-name "kern.argmax") (sysctl-name "kern.hostname") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion") (sysctl-name "kern.securelevel") (sysctl-name "kern.version"))
-(allow mach-lookup)
-(allow network*)'
-        echo "=== full profile stderr check ==="
-        /usr/bin/sandbox-exec -p '(version 1)
-(deny default)
-(allow process-exec*)
-(allow process-fork)
-(allow file-read-metadata)
-(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
-(allow mach-lookup)' /bin/sh -c 'echo hello'; echo "direct status=$?"
+        (allow default)
+        (deny file-write* (subpath "/usr"))'
+        run_case full_profile "(version 1)
+        (deny default)
+        (allow process-exec*)
+        (allow process-fork)
+        (allow signal (target self))
+        (allow file-read-metadata)
+        (allow file-read* file-write* (subpath \"/Users/runner/work\"))
+        (allow file-read* (subpath \"/usr\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/Applications\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/private/var/db/dyld\"))
+        (allow file-read* (literal \"/etc/resolv.conf\") (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\") (literal \"/etc/hosts\") (literal \"/private/etc/hosts\") (literal \"/etc/ssl/cert.pem\") (literal \"/private/etc/ssl/cert.pem\") (subpath \"/private/etc/ssl\") (literal \"/etc/localtime\") (literal \"/private/etc/localtime\") (subpath \"/private/var/db/timezone\") (literal \"/var/db/xcode_select_link\") (literal \"/private/var/db/xcode_select_link\"))
+        (allow file-read* file-write* (subpath \"/dev\"))
+        (allow sysctl-read (sysctl-name \"hw.cputype\") (sysctl-name \"hw.cpusubtype\") (sysctl-name \"hw.machine\") (sysctl-name \"hw.model\") (sysctl-name \"hw.ncpu\") (sysctl-name \"hw.physicalcpu\") (sysctl-name \"hw.logicalcpu\") (sysctl-name \"hw.memsize\") (sysctl-name \"hw.pagesize\") (sysctl-name \"kern.argmax\") (sysctl-name \"kern.hostname\") (sysctl-name \"kern.osproductversion\") (sysctl-name \"kern.osrelease\") (sysctl-name \"kern.ostype\") (sysctl-name \"kern.osvariant_status\") (sysctl-name \"kern.osversion\") (sysctl-name \"kern.securelevel\") (sysctl-name \"kern.version\"))
+        (allow mach-lookup)
+        (allow network*)"
+        echo "=== direct ==="
+        /usr/bin/sandbox-exec -p "(version 1)
+        (deny default)
+        $BASE
+        (allow mach-lookup)" /bin/sh -c 'echo hello'; echo "direct status=$?"
 
     - name: Run macOS sandbox tests
       run: |
