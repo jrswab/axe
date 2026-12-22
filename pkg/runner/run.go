@@ -344,6 +344,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	if opts.Tools != nil {
 		effectiveTools = append([]string{}, opts.Tools...)
 	}
+	commandSandbox := cfg.CommandSandbox || opts.CommandSandbox
 	var effectiveMCP []effectiveMCPServer
 	for i, server := range cfg.MCPServers {
 		effectiveMCP = append(effectiveMCP, effectiveMCPServer{
@@ -973,6 +974,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		ec: tool.ExecContext{
 			Workdir:              workdir,
 			CommandEnv:           opts.CommandEnv,
+			CommandSandbox:       commandSandbox,
 			Stderr:               stderr,
 			Verbose:              opts.Verbose,
 			AllowedHosts:         effectiveHosts,

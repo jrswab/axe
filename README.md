@@ -115,7 +115,7 @@ See [`examples/README.md`](examples/README.md) for full setup instructions.
 
 Axe provides a Docker image for running agents in an isolated, hardened container.
 
-> **Note:** `run_command`'s default path guard is best-effort, not containment. It only scans command text, so it accepts script and interpreted indirection (`sh run.sh`, `python3 x.py`, `make`, `. ./x`), encoded or constructed paths (base64, `printf`-built slashes), and parent-environment `/proc` reads (`/proc/<axe-pid>/environ`). Values supplied through `runner.Options.CommandEnv` are visible to model-chosen commands by design. For real containment, use this Docker image or the upcoming `command_sandbox` setting.
+> **Note:** `run_command`'s default path guard is best-effort, not containment. It only scans command text, so it accepts script and interpreted indirection (`sh run.sh`, `python3 x.py`, `make`, `. ./x`), encoded or constructed paths (base64, `printf`-built slashes), and parent-environment `/proc` reads (`/proc/<axe-pid>/environ`). Values supplied through `runner.Options.CommandEnv` are visible to model-chosen commands by design. For real containment, enable the opt-in `command_sandbox` setting (Linux 5.13+ Landlock; network stays allowed) or use this Docker image for full isolation including network.
 
 ### Build the Image
 
@@ -327,6 +327,7 @@ files = ["src/**/*.go", "CONTRIBUTING.md"]
 workdir = "/home/user/projects/myapp"
 max_turns = 75                # optional; defaults to 50 when unset
 tools = ["read_file", "list_directory", "run_command"]
+command_sandbox = false       # opt-in Linux Landlock sandbox for run_command (Linux 5.13+)
 sub_agents = ["test-runner", "lint-checker"]
 allowed_hosts = ["api.example.com", "docs.example.com"]
 
@@ -497,6 +498,8 @@ The `call_agent` tool is not listed in `tools` — it is automatically available
 ### Path Security
 
 All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sandboxed to the agent's working directory. Absolute paths, `..` traversal, and symlink escapes are rejected.
+
+`run_command` keeps its best-effort heuristic guard by default and supports an opt-in Linux Landlock sandbox: set `command_sandbox = true` in agent TOML or `Options.CommandSandbox` in `pkg/runner`. It confines child reads and writes to the workdir, allows read+execute on the system runtime paths and read+write on `/dev`, makes `/proc` and outside files unreadable, blocks writes outside the workdir (such as `/tmp`), and keeps network access allowed. It requires Linux 5.13+ with Landlock and fails with a hard, actionable error when unavailable. Because `HOME` is the workdir, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; this is expected. See [`docs/src/tools/built-in.md`](docs/src/tools/built-in.md#os-command-sandbox-opt-in).
 
 Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
 

@@ -107,6 +107,19 @@ type Options struct {
 	// starts receives its own Options.CommandEnv.
 	CommandEnv []string
 
+	// CommandSandbox enables the opt-in OS filesystem sandbox for the
+	// run_command tool on this run, in addition to the agent's own
+	// command_sandbox TOML key. On Linux the child runs under a strict Landlock
+	// profile: read+write confined to the workdir, read+exec on the system
+	// runtime allowlist, read+write on /dev, and writes outside the workdir
+	// blocked; network access stays allowed. Its zero value keeps today's
+	// heuristic-only guard unless the agent TOML sets command_sandbox = true.
+	// Requesting the sandbox on a kernel or platform without Landlock fails
+	// with a hard error naming Linux 5.13+ and Landlock, never a silent
+	// fallback. Sub-agents use their own command_sandbox TOML setting and do
+	// not inherit this field.
+	CommandSandbox bool
+
 	// APIKey, when non-empty, is used instead of the provider's API key env var
 	// and config.toml api_key.
 	// Precedence is Options > env var > config.toml. An empty value means unset.

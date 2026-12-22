@@ -1,0 +1,35 @@
+package tool
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+)
+
+// @anchor:command-sandbox:policy command_sandbox enables an opt-in OS filesystem sandbox for run_command: Landlock on Linux with a strict profile (workdir read+write, system runtime paths read+exec, /dev read+write, network allowed), and a hard actionable error when Landlock is unavailable.
+const (
+	commandSandboxWrapperEnv = "AXE_INTERNAL_COMMAND_SANDBOX_WRAPPER"
+	commandSandboxWrapperArg = "--axe-command-sandbox-exec"
+)
+
+// commandSandboxUnavailableError returns the hard error used whenever the
+// sandbox is requested on a platform or kernel without Landlock.
+func commandSandboxUnavailableError(cause error) error {
+	return fmt.Errorf("command_sandbox is enabled but Landlock is unavailable on this system (%v): the run_command sandbox requires Linux 5.13 or newer with Landlock enabled; disable command_sandbox or run axe in Docker for isolation", cause)
+}
+
+// selfReexecSandboxCommand builds the child wrapper command: the axe binary
+// (or embedding/test binary) re-execs itself in a hidden mode that applies the
+// Landlock ruleset to the child only, then execs sh -c. Landlock is
+// irreversible per-thread, so it must never be applied in the parent process.
+func selfReexecSandboxCommand(ctx context.Context, workdir, command string, env []string) (*exec.Cmd, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("command_sandbox failed to locate the axe executable for its self-re-exec wrapper: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, exe, commandSandboxWrapperArg, workdir, command)
+	cmd.Dir = workdir
+	cmd.Env = append(append([]string{}, env...), commandSandboxWrapperEnv+"=1")
+	return cmd, nil
+}

@@ -13,6 +13,7 @@ skill = "skills/code-review/SKILL.md"
 files = ["src/**/*.go", "CONTRIBUTING.md"]
 workdir = "/home/user/projects/myapp"
 tools = ["read_file", "list_directory", "run_command"]
+command_sandbox = false  # opt-in Linux Landlock sandbox for run_command (default: false)
 sub_agents = ["test-runner", "lint-checker"]
 allowed_hosts = ["api.example.com", "docs.example.com"]
 timeout = 120       # top-level request timeout in seconds (default: 120)
@@ -71,6 +72,14 @@ OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate
 `stream` and `[retry]` are also resolved per Agent Run from the agent's own definition. A sub-agent uses its own `stream` setting and `[retry]` block rather than its parent's. A Nested Run's streamed text stays internal: it never reaches the parent's stdout, and only the final text plus a closed cause crosses the Nested Outcome. The `call_agent` adapter projects that cause onto the tool result the parent model sees: `Error [ceiling]: ...` for a spent token budget, the depth limit or the per-level deadline (a mid-run budget stop keeps the partial text), `Error [config]: ...` for validation and load failures, `Error [runtime]: ...` for provider and execution failures, and `Error [cancelled]: ...` for a cancelled run context.
 
 For Anthropic Messages, an enabled hint marks the system prompt and preceding ordered tools as the static prefix. If the system is empty, it marks the last tool instead; if both are empty, Axe adds no breakpoint. Conversation messages, including tasks and sub-agent context, remain outside that breakpoint. Eligibility depends on provider and model constraints and cache availability; a hint does not guarantee a hit or savings.
+
+### Command Sandbox
+
+`command_sandbox = true` enables the opt-in Linux Landlock sandbox for `run_command` children. The default `false` keeps the heuristic-only guard. `Options.CommandSandbox` in `pkg/runner` enables the sandbox for that run in addition to the TOML key; sub-agents use their own `command_sandbox` setting and do not inherit the `Options` field.
+
+When enabled on Linux, children are confined to read+write inside the working directory, with read+execute on the system runtime allowlist (`/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/etc/alternatives`, `/usr/local`) and read+write on `/dev`. `/proc` and files outside the working directory are unreadable, and writes outside the working directory are blocked. Network access stays allowed. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; this warning is expected.
+
+The sandbox requires Linux 5.13 or newer with Landlock enabled. Requesting it on an older kernel or another platform fails with a hard, actionable error naming the requirement; it never silently falls back to the heuristic guard. See [run_command Sandbox](../tools/built-in.md#os-command-sandbox-opt-in).
 
 ### Response Format
 

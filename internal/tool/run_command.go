@@ -81,10 +81,25 @@ func runCommandExecute(ctx context.Context, call provider.ToolCall, ec ExecConte
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = ec.Workdir
 	// @anchor:command-env:boundary Append the host-supplied pairs after the sandbox so opt-in proxy, CA, git and gh settings reach model-chosen commands.
-	cmd.Env = append(sandboxEnv(ec.Workdir), ec.CommandEnv...)
+	env := append(sandboxEnv(ec.Workdir), ec.CommandEnv...)
+	var cmd *exec.Cmd
+	if ec.CommandSandbox {
+		// @anchor:command-sandbox:boundary Run the child through the self-re-exec wrapper so Landlock confines only the command process, never axe.
+		var err error
+		cmd, err = newCommandSandbox(ctx, ec.Workdir, command, env)
+		if err != nil {
+			return provider.ToolResult{
+				CallID:  call.ID,
+				Content: err.Error(),
+				IsError: true,
+			}
+		}
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+		cmd.Dir = ec.Workdir
+		cmd.Env = env
+	}
 
 	output, err := cmd.CombinedOutput()
 

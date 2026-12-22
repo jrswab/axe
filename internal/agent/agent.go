@@ -127,26 +127,27 @@ type MCPServerConfig struct {
 
 // AgentConfig represents a parsed agent TOML configuration file.
 type AgentConfig struct {
-	Name          string            `toml:"name"`
-	Description   string            `toml:"description"`
-	Model         string            `toml:"model"`
-	SystemPrompt  string            `toml:"system_prompt"`
-	Skill         string            `toml:"skill"`
-	Files         []string          `toml:"files"`
-	Workdir       string            `toml:"workdir"`
-	Timeout       int               `toml:"timeout"`
-	MaxTurns      int               `toml:"max_turns"`
-	Stream        bool              `toml:"stream"`
-	Tools         []string          `toml:"tools"`
-	AllowedHosts  []string          `toml:"allowed_hosts"`
-	MCPServers    []MCPServerConfig `toml:"mcp_servers"`
-	SubAgents     []string          `toml:"sub_agents"`
-	SubAgentsConf SubAgentsConfig   `toml:"sub_agents_config"`
-	Memory        MemoryConfig      `toml:"memory"`
-	Params        ParamsConfig      `toml:"params"`
-	Retry         RetryConfig       `toml:"retry"`
-	Budget        BudgetConfig      `toml:"budget"`
-	Artifacts     ArtifactsConfig   `toml:"artifacts"`
+	Name           string            `toml:"name"`
+	Description    string            `toml:"description"`
+	Model          string            `toml:"model"`
+	SystemPrompt   string            `toml:"system_prompt"`
+	Skill          string            `toml:"skill"`
+	Files          []string          `toml:"files"`
+	Workdir        string            `toml:"workdir"`
+	Timeout        int               `toml:"timeout"`
+	MaxTurns       int               `toml:"max_turns"`
+	Stream         bool              `toml:"stream"`
+	Tools          []string          `toml:"tools"`
+	CommandSandbox bool              `toml:"command_sandbox"`
+	AllowedHosts   []string          `toml:"allowed_hosts"`
+	MCPServers     []MCPServerConfig `toml:"mcp_servers"`
+	SubAgents      []string          `toml:"sub_agents"`
+	SubAgentsConf  SubAgentsConfig   `toml:"sub_agents_config"`
+	Memory         MemoryConfig      `toml:"memory"`
+	Params         ParamsConfig      `toml:"params"`
+	Retry          RetryConfig       `toml:"retry"`
+	Budget         BudgetConfig      `toml:"budget"`
+	Artifacts      ArtifactsConfig   `toml:"artifacts"`
 }
 
 // Validate checks that required fields are present in the agent configuration.
