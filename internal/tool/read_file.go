@@ -120,7 +120,7 @@ func readFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 	// final component and re-verify the opened file's real path (see
 	// openValidatedNoFollow), instead of racing between validation and
 	// os.ReadFile.
-	file, err := openValidatedNoFollow(baseDir, resolved, os.O_RDONLY, 0)
+	file, err := openValidatedNoFollow(baseDir, resolved, os.O_RDONLY|nonBlockFlag(), 0)
 	if err != nil {
 		msg := err.Error()
 		if strings.EqualFold(call.Arguments["artifact"], "true") {
@@ -147,6 +147,13 @@ func readFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: "path is a directory, not a file",
+			IsError: true,
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("path is not a regular file (mode %s); only regular files can be read", info.Mode()),
 			IsError: true,
 		}
 	}

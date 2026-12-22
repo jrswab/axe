@@ -58,9 +58,12 @@ func verifyOpenedWithinRoot(f *os.File, evalRoot string) error {
 	if !ok {
 		return nil
 	}
-	real = strings.TrimSuffix(real, " (deleted)")
-	if !isWithinDir(filepath.Clean(real), evalRoot) {
-		return fmt.Errorf("path escapes workdir: opened file resolves to %s", real)
+	if isWithinDir(filepath.Clean(real), evalRoot) {
+		return nil
 	}
-	return nil
+	trimmed := strings.TrimSuffix(real, " (deleted)")
+	if trimmed != real && isWithinDir(filepath.Clean(trimmed), evalRoot) {
+		return nil
+	}
+	return fmt.Errorf("path escapes workdir: opened file resolves to %s", real)
 }

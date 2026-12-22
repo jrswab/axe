@@ -28,7 +28,7 @@ func runDarwinSandboxAgent(t *testing.T, tomlExtra string, opts Options) provide
 	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE-SECRET"), 0o644); err != nil {
 		t.Fatalf("write outside file: %v", err)
 	}
-	script := fmt.Sprintf("#!/bin/sh\ncat %s/secret.txt 2>/dev/null || echo OUTSIDE_BLOCKED\n", outside)
+	script := fmt.Sprintf("#!/bin/sh\ncat %s 2>/dev/null || echo OUTSIDE_BLOCKED\n", shellQuote(filepath.Join(outside, "secret.txt")))
 	if err := os.WriteFile(filepath.Join(workdir, "run.sh"), []byte(script), 0o644); err != nil {
 		t.Fatalf("write script: %v", err)
 	}

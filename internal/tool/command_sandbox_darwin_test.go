@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jrswab/axe/internal/provider"
+	"golang.org/x/sys/unix"
 )
 
 func requireSandboxExec(t *testing.T) {
@@ -40,6 +42,85 @@ func resetSandboxExecProbeMemo(t *testing.T) {
 	orig := sandboxExecProbeOK.Load()
 	sandboxExecProbeOK.Store(false)
 	t.Cleanup(func() { sandboxExecProbeOK.Store(orig) })
+}
+
+func TestHelperProcArgsQuery(t *testing.T) {
+	query := false
+	for _, arg := range os.Args {
+		if arg == "-query" {
+			query = true
+			break
+		}
+	}
+	if !query {
+		t.Skip("helper process invoked only by sandbox procargs tests")
+	}
+	out, err := unix.SysctlRaw("kern.procargs2", os.Getpid())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "kern.procargs2 query failed: %v\n", err)
+		os.Exit(1)
+	}
+	if len(out) == 0 {
+		fmt.Fprintln(os.Stderr, "kern.procargs2 query returned no data")
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stdout, "PROCARGS_OK %d\n", len(out))
+	os.Exit(0)
+}
+
+func writeProcArgsHelper(t *testing.T, workdir string) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	src, err := os.Open(exe)
+	if err != nil {
+		t.Fatalf("open test binary: %v", err)
+	}
+	defer func() { _ = src.Close() }()
+	helper := filepath.Join(workdir, "procargs-helper")
+	dst, err := os.OpenFile(helper, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		t.Fatalf("create procargs helper: %v", err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		t.Fatalf("copy procargs helper: %v", err)
+	}
+	if err := dst.Close(); err != nil {
+		t.Fatalf("close procargs helper: %v", err)
+	}
+	return helper
+}
+
+func runProcArgsQuery(t *testing.T, helper, workdir string, sandboxed bool) (string, error) {
+	t.Helper()
+	args := []string{"-test.run=TestHelperProcArgsQuery", "--", "-query"}
+	var cmd *exec.Cmd
+	if sandboxed {
+		absWorkdir, err := filepath.Abs(workdir)
+		if err != nil {
+			t.Fatalf("filepath.Abs: %v", err)
+		}
+		profileWorkdir := absWorkdir
+		if resolved, err := filepath.EvalSymlinks(absWorkdir); err == nil {
+			profileWorkdir = resolved
+		}
+		profile, err := sandboxExecProfile(profileWorkdir)
+		if err != nil {
+			t.Fatalf("sandboxExecProfile: %v", err)
+		}
+		cmd = exec.Command(sandboxExecPath, append([]string{"-p", profile, helper}, args...)...)
+		cmd.Dir = absWorkdir
+		cmd.Env = sandboxEnv(workdir)
+	} else {
+		cmd = exec.Command(helper, args...)
+		cmd.Dir = workdir
+		cmd.Env = os.Environ()
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 func writeDarwinSandboxScript(t *testing.T, workdir, script string) {
@@ -238,20 +319,19 @@ func TestCommandSandboxDarwinStrictProfile(t *testing.T) {
 if cat %s/secret.txt 2>/dev/null; then echo OUTSIDE_READ_ALLOWED; else echo OUTSIDE_READ_BLOCKED; fi
 if cat /etc/passwd 2>/dev/null; then echo PASSWD_READ_ALLOWED; else echo PASSWD_READ_BLOCKED; fi
 if sysctl -n kern.boottime 2>/dev/null; then echo BOOTTIME_READ_ALLOWED; else echo BOOTTIME_READ_BLOCKED; fi
-if sysctl -n kern.procargs2 $$ 2>/dev/null; then echo PROCARGS_READ_ALLOWED; else echo PROCARGS_READ_BLOCKED; fi
 if echo wrote > %s 2>/dev/null; then echo TMP_WRITE_ALLOWED; else echo TMP_WRITE_BLOCKED; fi
 echo INSIDE-OK > inside.txt && cat inside.txt
 echo DEV-OK > /dev/null && echo DEV_NULL_OK
 sysctl -n kern.ostype
 `, outside, tmpTarget)
 	writeDarwinSandboxScript(t, workdir, script)
+	helper := writeProcArgsHelper(t, workdir)
 
-	// Positive control: querying kern.procargs2 for a same-uid PID succeeds
-	// outside the profile, so the sandboxed result is not a vacuous EINVAL
-	// from querying the OID without a PID.
-	control := exec.Command("/bin/sh", "-c", "sysctl -n kern.procargs2 $$ >/dev/null 2>&1")
-	if out, err := control.CombinedOutput(); err != nil {
-		t.Fatalf("unsandboxed kern.procargs2 control failed (err=%v, out=%q); the sandboxed blocked assertion would be vacuous", err, out)
+	// Positive control: the MIB-based kern.procargs2 helper succeeds outside
+	// the profile, so the sandboxed blocked assertion is not vacuous.
+	controlOut, controlErr := runProcArgsQuery(t, helper, workdir, false)
+	if controlErr != nil || !strings.Contains(controlOut, "PROCARGS_OK") {
+		t.Fatalf("unsandboxed kern.procargs2 helper failed (err=%v, out=%q); the sandboxed blocked assertion would be vacuous", controlErr, controlOut)
 	}
 
 	result := runDarwinSandboxedScript(t, workdir, true)
@@ -262,7 +342,6 @@ sysctl -n kern.ostype
 		"OUTSIDE_READ_BLOCKED",
 		"PASSWD_READ_BLOCKED",
 		"BOOTTIME_READ_BLOCKED",
-		"PROCARGS_READ_BLOCKED",
 		"TMP_WRITE_BLOCKED",
 		"INSIDE-OK",
 		"DEV_NULL_OK",
@@ -278,12 +357,15 @@ sysctl -n kern.ostype
 		"root:",
 		"PASSWD_READ_ALLOWED",
 		"BOOTTIME_READ_ALLOWED",
-		"PROCARGS_READ_ALLOWED",
 		"TMP_WRITE_ALLOWED",
 	} {
 		if strings.Contains(result.Content, forbidden) {
 			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
 		}
+	}
+	sandboxedOut, sandboxedErr := runProcArgsQuery(t, helper, workdir, true)
+	if sandboxedErr == nil || strings.Contains(sandboxedOut, "PROCARGS_OK") {
+		t.Fatalf("sandboxed kern.procargs2 query succeeded (err=%v, out=%q), want blocked", sandboxedErr, sandboxedOut)
 	}
 	if _, err := os.Stat(tmpTarget); !os.IsNotExist(err) {
 		t.Errorf("sandboxed write to %s happened (stat err=%v)", tmpTarget, err)

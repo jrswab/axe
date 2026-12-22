@@ -780,3 +780,50 @@ func TestWebSearch_Non2xxBodyFormatting(t *testing.T) {
 		t.Errorf("Content = %q, want %q", result.Content, want)
 	}
 }
+
+func TestWebSearch_RedirectReservedIPBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://127.0.0.1/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-reserved", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to reserved IP, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "127.0.0.1") || !strings.Contains(result.Content, "private") && !strings.Contains(result.Content, "reserved") {
+		t.Errorf("Content = %q, want private/reserved IP rejection naming 127.0.0.1", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectPublicIPAllowedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://93.184.216.34/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-public", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false for public redirect with empty allowlist, got %q", result.Content)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+}

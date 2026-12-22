@@ -221,10 +221,28 @@ var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
 // Returns nil if the command passes validation, or an error with an actionable message
 // including the pattern type, offending token, and workdir restriction note.
 func validateCommand(workdir, command string) error {
-	return validateCommandDepth(workdir, command, 0)
+	return validateCommandDepth(workdir, command, 0, &nestedValidationBudget{})
 }
 
-const maxNestedValidationDepth = 32
+const (
+	maxNestedValidationDepth = 32
+	maxNestedValidationWork  = 10_000
+)
+
+// nestedValidationBudget shares a bounded work counter across nestedCommands
+// scans and recursive nested validation, so a command with many shell-looking
+// operands cannot trigger quadratic candidate scanning.
+type nestedValidationBudget struct {
+	work int
+}
+
+func (b *nestedValidationBudget) spend() error {
+	b.work++
+	if b.work > maxNestedValidationWork {
+		return fmt.Errorf("command rejected: nested shell or eval command scan exceeds the validation work limit; simplify the command and keep nested shell or eval arguments within the working directory")
+	}
+	return nil
+}
 
 func isShellCommand(word string) bool {
 	switch filepath.Base(word) {
@@ -237,12 +255,27 @@ func isShellCommand(word string) bool {
 
 // nestedCommands returns the command strings passed to eval or a shell's -c flag
 // from the lexed operands, so quoted nested commands can be validated recursively.
-func nestedCommands(operands []string) []string {
+func nestedCommands(operands []string, budget *nestedValidationBudget) ([]string, error) {
+	if budget == nil {
+		budget = &nestedValidationBudget{}
+	}
 	var nested []string
+	appendNested := func(candidate string) error {
+		if err := budget.spend(); err != nil {
+			return err
+		}
+		nested = append(nested, candidate)
+		return nil
+	}
 	for i, op := range operands {
+		if err := budget.spend(); err != nil {
+			return nil, err
+		}
 		if op == "eval" {
 			if i+1 < len(operands) {
-				nested = append(nested, strings.Join(operands[i+1:], " "))
+				if err := appendNested(strings.Join(operands[i+1:], " ")); err != nil {
+					return nil, err
+				}
 			}
 			// eval consumes the rest of its command line; validating the joined
 			// string recursively covers later eval tokens without re-validating
@@ -254,12 +287,17 @@ func nestedCommands(operands []string) []string {
 		}
 		hasC := false
 		for j := i + 1; j < len(operands); j++ {
+			if err := budget.spend(); err != nil {
+				return nil, err
+			}
 			arg := operands[j]
 			if arg == "--" {
 				// Options end here; when -c was seen, the next operand is the
 				// command string, not another option.
 				if hasC && j+1 < len(operands) {
-					nested = append(nested, operands[j+1])
+					if err := appendNested(operands[j+1]); err != nil {
+						return nil, err
+					}
 				}
 				break
 			}
@@ -269,7 +307,9 @@ func nestedCommands(operands []string) []string {
 			// ahead of the prefix skip is deliberate; swapping them lets
 			// --prefixed command strings escape nested validation.
 			if hasC {
-				nested = append(nested, arg)
+				if err := appendNested(arg); err != nil {
+					return nil, err
+				}
 			}
 			if strings.HasPrefix(arg, "--") {
 				continue
@@ -309,10 +349,10 @@ func nestedCommands(operands []string) []string {
 			}
 		}
 	}
-	return nested
+	return nested, nil
 }
 
-func validateCommandDepth(workdir, command string, depth int) error {
+func validateCommandDepth(workdir, command string, depth int, budget *nestedValidationBudget) error {
 	cleanWorkdir := filepath.Clean(workdir)
 
 	// Special case: if workdir is root, allow all absolute paths
@@ -395,11 +435,15 @@ func validateCommandDepth(workdir, command string, depth int) error {
 	}
 
 	// Validate quoted commands passed to nested shells or eval with the same rules.
-	for _, nested := range nestedCommands(operands) {
+	nested, err := nestedCommands(operands, budget)
+	if err != nil {
+		return err
+	}
+	for _, nestedCommand := range nested {
 		if depth >= maxNestedValidationDepth {
 			return fmt.Errorf("command rejected: nested shell or eval command is nested too deeply to validate; use a single shell command with relative paths inside the working directory %q", workdir)
 		}
-		if err := validateCommandDepth(workdir, nested, depth+1); err != nil {
+		if err := validateCommandDepth(workdir, nestedCommand, depth+1, budget); err != nil {
 			return err
 		}
 	}

@@ -187,12 +187,16 @@ func writeTarget(path string) (string, error) {
 // truncating, re-verify the opened file's real path stays inside the root,
 // and only then truncate and write, so a race caught by verification can
 // never write content outside the working directory.
-func writeThroughVerifiedOpen(baseDir, target string, data []byte) error {
+func writeThroughVerifiedOpen(baseDir, target string, data []byte) (err error) {
 	f, err := openValidatedNoFollow(baseDir, target, os.O_WRONLY|os.O_CREATE, 0o644)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() {
+		if closeErr := f.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("failed to close file: %w", closeErr)
+		}
+	}()
 
 	if err := f.Truncate(0); err != nil {
 		return err

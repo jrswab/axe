@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
@@ -130,8 +132,8 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 
 	client := &http.Client{
 		CheckRedirect: func(redirectReq *http.Request, via []*http.Request) error {
-			if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(redirectReq.URL.Hostname(), ec.AllowedHosts) {
-				return fmt.Errorf("redirect host %s is not in allowed_hosts", redirectReq.URL.Hostname())
+			if err := checkWebSearchRedirect(redirectReq, ec.AllowedHosts); err != nil {
+				return err
 			}
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
@@ -186,6 +188,39 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	}
 
 	return provider.ToolResult{CallID: call.ID, Content: strings.TrimSpace(b.String()), IsError: false}
+}
+
+// checkWebSearchRedirect enforces allowed_hosts when configured and always
+// blocks redirect destinations that are or resolve to private/reserved IPs.
+// The operator-set base URL itself remains exempt.
+func checkWebSearchRedirect(redirectReq *http.Request, allowedHosts []string) error {
+	host := redirectReq.URL.Hostname()
+	if len(allowedHosts) > 0 && !hostcheck.IsAllowed(host, allowedHosts) {
+		return fmt.Errorf("redirect host %s is not in allowed_hosts", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if hostcheck.IsPrivateIP(ip) {
+			return fmt.Errorf("redirect host %s is a private/reserved IP", host)
+		}
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return fmt.Errorf("redirect host %s is a private/reserved host", host)
+	}
+	lookupCtx, cancel := context.WithTimeout(redirectReq.Context(), 2*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if err != nil {
+		// Resolution failure is not a positive non-public answer; the request
+		// itself will fail unless a test transport handles it.
+		return nil
+	}
+	for _, addr := range addrs {
+		if hostcheck.IsPrivateIP(addr.IP) {
+			return fmt.Errorf("redirect host %s resolves to private/reserved address %s", host, addr.IP)
+		}
+	}
+	return nil
 }
 
 func truncateResultSummary(s string, maxLen int) string {

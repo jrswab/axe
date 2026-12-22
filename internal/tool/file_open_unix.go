@@ -15,6 +15,10 @@ func noFollowFlag() int { return syscall.O_NOFOLLOW }
 // be a directory.
 func dirFlag() int { return syscall.O_DIRECTORY }
 
+// nonBlockFlag returns O_NONBLOCK so opening a FIFO cannot block before the
+// descriptor is checked for being a regular file.
+func nonBlockFlag() int { return syscall.O_NONBLOCK }
+
 // isFinalSymlinkError reports whether err is the ELOOP an O_NOFOLLOW open
 // returns when the final path component is a symlink.
 func isFinalSymlinkError(err error) bool { return errors.Is(err, syscall.ELOOP) }

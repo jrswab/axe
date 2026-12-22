@@ -96,7 +96,7 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 	// openValidatedNoFollow), and read and write through that descriptor, so
 	// an external process cannot race the validate-then-open gap between the
 	// read and the write.
-	file, err := openValidatedNoFollow(ec.Workdir, resolved, os.O_RDWR, 0)
+	file, err := openValidatedNoFollow(ec.Workdir, resolved, os.O_RDWR|nonBlockFlag(), 0)
 	if err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
@@ -104,7 +104,35 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 			IsError: true,
 		}
 	}
-	defer func() { _ = file.Close() }()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && !result.IsError {
+			result.IsError = true
+			result.Content = fmt.Sprintf("failed to close file: %v", closeErr)
+		}
+	}()
+
+	info, err = file.Stat()
+	if err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	if info.IsDir() {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: "path is a directory, not a file",
+			IsError: true,
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("path is not a regular file (mode %s); only regular files can be edited", info.Mode()),
+			IsError: true,
+		}
+	}
 
 	// Extract old_string — empty is rejected.
 	oldString := call.Arguments["old_string"]

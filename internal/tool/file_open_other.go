@@ -10,5 +10,8 @@ func noFollowFlag() int { return 0 }
 // ReadDir call still rejects a non-directory with its own error.
 func dirFlag() int { return 0 }
 
+// nonBlockFlag returns no O_NONBLOCK equivalent on platforms without it.
+func nonBlockFlag() int { return 0 }
+
 // isFinalSymlinkError always reports false on platforms without ELOOP.
 func isFinalSymlinkError(err error) bool { return false }

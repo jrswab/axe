@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -20,14 +22,47 @@ func setCommandSandboxUnavailable(t *testing.T) {
 	t.Cleanup(func() { commandSandboxAvailability = old })
 }
 
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
 func writeOutsideReadScript(t *testing.T, workdir, outsideDir string) {
 	t.Helper()
+	secretPath := shellQuote(filepath.Join(outsideDir, "secret.txt"))
 	script := fmt.Sprintf(`#!/bin/sh
-if cat %s/secret.txt 2>/dev/null; then echo OUTSIDE_READ_ALLOWED; else echo OUTSIDE_READ_BLOCKED; fi
+if cat %s 2>/dev/null; then echo OUTSIDE_READ_ALLOWED; else echo OUTSIDE_READ_BLOCKED; fi
 echo INSIDE-OK > inside.txt && cat inside.txt
-`, outsideDir)
+`, secretPath)
 	if err := os.WriteFile(filepath.Join(workdir, "run.sh"), []byte(script), 0o644); err != nil {
 		t.Fatalf("write run.sh: %v", err)
+	}
+}
+
+func TestWriteOutsideReadScriptQuotesSpacePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sh script fixture requires a POSIX shell")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work dir")
+	outsideDir := filepath.Join(parent, "outside dir")
+	for _, dir := range []string{workdir, outsideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("OUTSIDE-SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeOutsideReadScript(t, workdir, outsideDir)
+
+	cmd := exec.Command("sh", filepath.Join(workdir, "run.sh"))
+	cmd.Dir = workdir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("script with space-containing path failed: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "OUTSIDE-SECRET") {
+		t.Errorf("script output = %q, want OUTSIDE-SECRET", string(out))
 	}
 }
 

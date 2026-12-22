@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateCommand_AbsolutePathOutsideWorkdir(t *testing.T) {
@@ -852,7 +854,10 @@ func TestNestedCommands_OptionFlagScanning(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := nestedCommands(tt.operands)
+			got, err := nestedCommands(tt.operands, &nestedValidationBudget{})
+			if err != nil {
+				t.Fatalf("nestedCommands(%q) error = %v", tt.operands, err)
+			}
 			if len(got) != len(tt.want) {
 				t.Fatalf("nestedCommands(%q) = %q, want %q", tt.operands, got, tt.want)
 			}
@@ -877,5 +882,28 @@ func TestValidateCommand_AbsoluteTraversalInsideWorkdirAllowed(t *testing.T) {
 	command := fmt.Sprintf("cat %s/sub/../file.txt", workdir)
 	if err := validateCommand(workdir, command); err != nil {
 		t.Errorf("expected nil error for absolute path staying inside workdir, got: %v", err)
+	}
+}
+
+func TestValidateCommand_NestedCandidateScanBudget(t *testing.T) {
+	workdir := t.TempDir()
+	command := "echo " + strings.Repeat("-c/sh ", 10000) + "true"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	err := validateCommand(workdir, command)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("expected validation error for nested candidate scan budget payload")
+	}
+	if !strings.Contains(err.Error(), "working directory") {
+		t.Errorf("error = %q, want actionable message naming working directory", err.Error())
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("validateCommand took %v, want bounded fast rejection", elapsed)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 256<<20 {
+		t.Errorf("validateCommand allocated %d bytes, want bounded allocation", allocated)
 	}
 }

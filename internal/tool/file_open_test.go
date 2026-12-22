@@ -1,10 +1,14 @@
 package tool
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/jrswab/axe/internal/provider"
 )
 
 // The tests in this file and its platform companions (file_open_unix_test.go,
@@ -54,5 +58,27 @@ func TestVerifyOpenedWithinRoot_NormalFileOK(t *testing.T) {
 
 	if err := verifyOpenedWithinRoot(f, evalRoot); err != nil {
 		t.Errorf("verifyOpenedWithinRoot() error = %v, want nil for a file inside root", err)
+	}
+}
+
+func TestListDirectory_DeletedSuffixNameWithinWorkdir(t *testing.T) {
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "x (deleted)")
+	if err := os.MkdirAll(workdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "f.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result := listDirectoryEntry().Execute(context.Background(), provider.ToolCall{
+		ID:        "ld-deleted-root",
+		Name:      "list_directory",
+		Arguments: map[string]string{"path": "."},
+	}, ExecContext{Workdir: workdir})
+	if result.IsError {
+		t.Fatalf("list_directory on workdir named %q failed: %s", filepath.Base(workdir), result.Content)
+	}
+	if !strings.Contains(result.Content, "f.txt") {
+		t.Errorf("list_directory output = %q, want f.txt", result.Content)
 	}
 }
