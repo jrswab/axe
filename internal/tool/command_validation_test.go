@@ -639,6 +639,9 @@ func TestValidateCommand_NestedShellVariants(t *testing.T) {
 		{"command string after double dash", `sh -c -- 'cat /etc/passwd'`, "/etc/passwd"},
 		{"combined flags with double dash", `sh -ec -- 'cat /etc/passwd'`, "/etc/passwd"},
 		{"option argument before -c", `bash -o pipefail -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"plus-prefixed option before -c", `sh +e -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"plus-prefixed -o with argument before -c", `sh +o errexit -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"attached -o option name before -c", `zsh -oerrexit -c 'cat /etc/passwd'`, "/etc/passwd"},
 	}
 
 	for _, tt := range tests {
@@ -800,12 +803,52 @@ func TestValidateCommand_AllowsLegitimateRelativeForms(t *testing.T) {
 		{"cat relative source file", "cat src/main.go"},
 		{"nested shell relative command", `sh -c 'cat src/main.go'`},
 		{"nested eval relative command", `eval 'cat src/main.go'`},
+		{"nested shell with option flags", `sh -e -c 'cat src/main.go'`},
+		{"nested shell with attached option", `zsh -oerrexit -c 'cat src/main.go'`},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if err := validateCommand(workdir, tt.command); err != nil {
 				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestNestedCommands_OptionFlagScanning checks how nestedCommands scans shell
+// option tokens: '+' turns a set-option back off and is an option prefix just
+// like '-'; a trailing '-o'/'+o' takes the next operand as its option name; an
+// attached option name after '-o' ("-oerrexit") does not hide a following -c
+// and its own text is not mistaken for the -c flag.
+func TestNestedCommands_OptionFlagScanning(t *testing.T) {
+	tests := []struct {
+		name     string
+		operands []string
+		want     []string
+	}{
+		{"plus-prefixed option", []string{"sh", "+e", "-c", "cat file"}, []string{"cat file"}},
+		{"plus-prefixed -o with argument", []string{"sh", "+o", "errexit", "-c", "cat file"}, []string{"cat file"}},
+		{"attached -o option name", []string{"zsh", "-oerrexit", "-c", "cat file"}, []string{"cat file"}},
+		{"-o with argument operand", []string{"bash", "-o", "pipefail", "-c", "cat file"}, []string{"cat file"}},
+		{"combined -ec flags", []string{"sh", "-ec", "cat file"}, []string{"cat file"}},
+		{"combined -lc flags", []string{"sh", "-lc", "cat file"}, []string{"cat file"}},
+		{"-c flag inside option name is not the command flag", []string{"zsh", "-onoclobber", "script.sh", "arg1"}, nil},
+		{"script name without -c is not a nested command", []string{"sh", "script.sh"}, nil},
+		{"double dash ends options", []string{"sh", "--", "-c", "cat file"}, nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := nestedCommands(tt.operands)
+			if len(got) != len(tt.want) {
+				t.Fatalf("nestedCommands(%q) = %q, want %q", tt.operands, got, tt.want)
+			}
+			for k := range got {
+				if got[k] != tt.want[k] {
+					t.Errorf("nestedCommands(%q) = %q, want %q", tt.operands, got, tt.want)
+					break
+				}
 			}
 		})
 	}

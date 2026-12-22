@@ -266,7 +266,10 @@ func nestedCommands(operands []string) []string {
 			if strings.HasPrefix(arg, "--") {
 				continue
 			}
-			if !strings.HasPrefix(arg, "-") || arg == "-" {
+			// Shell options are '-' or '+' prefixed: '+' turns a set-option back
+			// off ('sh +e -c ...'), so it is an option token too. A bare '-'
+			// (stdin) or '+' is an operand.
+			if (!strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+")) || arg == "-" || arg == "+" {
 				// The first non-option operand is the command string when -c
 				// was requested; otherwise it is a script name.
 				if hasC {
@@ -274,13 +277,21 @@ func nestedCommands(operands []string) []string {
 				}
 				break
 			}
-			if strings.ContainsRune(arg[1:], 'c') {
+			// Scan the flag cluster before any attached option name. -o/-O (and
+			// +o/+O) consume the rest of the token as an attached option name
+			// ('zsh -oerrexit'), so a 'c' there is option-name text, not the -c
+			// command flag. A trailing o/O takes the next operand as its option
+			// name ('bash -o pipefail', 'sh +o errexit').
+			flags := arg[1:]
+			if k := strings.IndexAny(flags, "oO"); k >= 0 {
+				if strings.ContainsRune(flags[:k], 'c') {
+					hasC = true
+				}
+				if k == len(flags)-1 && j+1 < len(operands) {
+					j++
+				}
+			} else if strings.ContainsRune(flags, 'c') {
 				hasC = true
-			}
-			// -o/+o and -O/+O take an option name argument; skip it so it is
-			// not mistaken for the command string or the end of options.
-			if strings.ContainsAny(arg[1:], "oO") && j+1 < len(operands) {
-				j++
 			}
 		}
 	}
