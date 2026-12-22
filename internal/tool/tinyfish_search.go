@@ -76,7 +76,7 @@ func tinyfishSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecC
 		case 403:
 			message = "request refused"
 		case 429:
-			message = "rate limit exceeded; try again later"
+			message = "rate limited; check your TinyFish account"
 		case 503:
 			message = "temporarily unavailable; try again later"
 		}

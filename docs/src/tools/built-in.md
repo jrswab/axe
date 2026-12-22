@@ -39,7 +39,7 @@ If `allowed_hosts` is configured, include `api.context.dev` for the outbound sea
 
 Select `tools = ["tinyfish_search"]` to use [TinySearch](https://docs.tinyfish.ai/tinysearch/api/search), TinyFish's web search API for agents; the existing Tavily `web_search` is unchanged. Set `TINYFISH_API_KEY` in the environment.
 
-Queries accept 1–2000 characters. No location or language is sent, so results default to US/English. The API has no result-count parameter; every returned result is listed with its title, URL, publication date when present, and snippet. Empty results are reported explicitly; malformed responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically.
+Queries accept 1–2000 characters. No location or language is sent, so results default to US/English. The API has no result-count parameter; every returned result is listed with its title, URL, publication date when present, and snippet. Empty results are reported explicitly; malformed responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically. Requests send `X-TF-Client-Name: axe` so TinyFish can identify traffic from Axe.
 
 If `allowed_hosts` is configured, include `api.search.tinyfish.ai` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
 
