@@ -641,6 +641,8 @@ func TestValidateCommand_NestedShellVariants(t *testing.T) {
 		{"command string starting with dash", `sh -c '-x; cat /etc/passwd'`, "/etc/passwd"},
 		{"cluster flags with dash-leading command string", `sh -ec '-x; cat /etc/passwd'`, "/etc/passwd"},
 		{"dash-leading command string after double dash", `sh -c -- '-x; cat /etc/passwd'`, "/etc/passwd"},
+		{"command string starting with double dash", `sh -c '--; cat /etc/passwd'`, "/etc/passwd"},
+		{"command string starting with triple dash", `sh -c '---x; cat /etc/passwd'`, "/etc/passwd"},
 		{"option argument before -c", `bash -o pipefail -c 'cat /etc/passwd'`, "/etc/passwd"},
 		{"plus-prefixed option before -c", `sh +e -c 'cat /etc/passwd'`, "/etc/passwd"},
 		{"plus-prefixed -o with argument before -c", `sh +o errexit -c 'cat /etc/passwd'`, "/etc/passwd"},
@@ -808,6 +810,7 @@ func TestValidateCommand_AllowsLegitimateRelativeForms(t *testing.T) {
 		{"nested eval relative command", `eval 'cat src/main.go'`},
 		{"nested shell with option flags", `sh -e -c 'cat src/main.go'`},
 		{"nested shell with attached option", `zsh -oerrexit -c 'cat src/main.go'`},
+		{"nested shell long option before -c", `bash --norc -c 'cat src/main.go'`},
 		{"nested shell dash-leading command string", `sh -c '-x; cat src/main.go'`},
 		{"nested shell cluster flags dash-leading command string", `sh -ec '-x; cat src/main.go'`},
 	}
