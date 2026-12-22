@@ -330,7 +330,8 @@ type headerRoundTripper struct {
 	// a concurrent call's error can neither consume nor adopt another
 	// response's cause, and each limited response is reported at most once.
 	// Best effort by necessity: with two bodies limited in flight, the
-	// second publish replaces the first.
+	// CAS publish only succeeds while the slot is empty, so the second
+	// limited response is under-reported rather than misattributed.
 	limitedBody atomic.Pointer[atomic.Bool]
 }
 
