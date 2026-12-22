@@ -118,4 +118,6 @@ func RegisterAll(r *Registry) {
 	r.Register(toolname.WebSearch, webSearchEntry())
 	// @anchor:context-search:registration Keep/Resolve restrict execution to selected tools.
 	r.Register(toolname.ContextSearch, contextSearchEntry())
+	// @anchor:tinyfish-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.TinyFishSearch, tinyfishSearchEntry())
 }

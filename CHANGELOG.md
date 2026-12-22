@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Optional `tinyfish_search` tool using TinySearch, TinyFish's web search API for agents; select it in `tools` and set `TINYFISH_API_KEY`. Existing Tavily `web_search` is unchanged.
+
 ## [1.15.0] - 2026-12-20
 
 ### Added
