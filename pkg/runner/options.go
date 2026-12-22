@@ -18,6 +18,15 @@ type Options struct {
 	AgentName  string   // Required: name of the agent to run
 	AgentsDirs []string // Optional: additional directories to search for agent TOML files
 
+	// TrustProjectAgents trusts auto-discovered project agent configs
+	// (<cwd>/axe/agents and <workdir>/axe/agents) for this run and its
+	// sub-agents, restoring the full previous behavior: absolute skill,
+	// memory.path and artifacts.dir paths, env-expanded MCP headers, and
+	// loopback/private MCP servers. Its zero value keeps the safe default:
+	// auto-discovered project configs are untrusted and confined. Global
+	// configs and AgentsDirs are always trusted.
+	TrustProjectAgents bool
+
 	// Overrides (zero value means "not overridden")
 	Model         string // Override model (provider/model-name)
 	Skill         string // Override skill path

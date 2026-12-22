@@ -34,6 +34,7 @@ func init() {
 	runCmd.Flags().String("skill", "", "Override the agent's default skill path")
 	runCmd.Flags().String("workdir", "", "Override the working directory")
 	runCmd.Flags().String("agents-dir", "", "Additional agents directory to search before global config")
+	runCmd.Flags().Bool("trust-project-agents", false, "Trust auto-discovered project agent configs (<cwd>/axe/agents, <workdir>/axe/agents); restores full behavior")
 	runCmd.Flags().String("model", "", "Override the model (provider/model-name format)")
 	runCmd.Flags().Int("timeout", 120, "Request timeout in seconds")
 	runCmd.Flags().Bool("dry-run", false, "Show resolved context without calling the LLM")
@@ -51,6 +52,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	agentName := args[0]
 
 	flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
+	trustProjectAgents, _ := cmd.Flags().GetBool("trust-project-agents")
 	var agentsDirs []string
 	if flagAgentsDir != "" {
 		agentsDirs = append(agentsDirs, flagAgentsDir)
@@ -77,19 +79,20 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	maxTokensChanged := cmd.Flags().Changed("max-tokens")
 
 	opts := runner.Options{
-		AgentName:     agentName,
-		AgentsDirs:    agentsDirs,
-		Model:         flagModel,
-		Skill:         flagSkill,
-		Workdir:       flagWorkdir,
-		Prompt:        flagPrompt,
-		ArtifactDir:   artifactDir,
-		KeepArtifacts: keepArtifacts,
-		DryRun:        dryRun,
-		Verbose:       verbose,
-		JSON:          jsonOutput,
-		Stdout:        cmd.OutOrStdout(),
-		Stderr:        cmd.ErrOrStderr(),
+		AgentName:          agentName,
+		AgentsDirs:         agentsDirs,
+		TrustProjectAgents: trustProjectAgents,
+		Model:              flagModel,
+		Skill:              flagSkill,
+		Workdir:            flagWorkdir,
+		Prompt:             flagPrompt,
+		ArtifactDir:        artifactDir,
+		KeepArtifacts:      keepArtifacts,
+		DryRun:             dryRun,
+		Verbose:            verbose,
+		JSON:               jsonOutput,
+		Stdout:             cmd.OutOrStdout(),
+		Stderr:             cmd.ErrOrStderr(),
 	}
 
 	if timeoutChanged {

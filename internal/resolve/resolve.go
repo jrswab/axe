@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jrswab/axe/internal/pathguard"
 )
 
 // ExpandPath expands ~ (tilde) and environment variables in a path string.
@@ -71,6 +73,16 @@ type FileContent struct {
 // It supports simple globs (via filepath.Glob) and ** patterns (via filepath.WalkDir).
 // Binary files, symlinks pointing outside workdir, and duplicates are skipped.
 func Files(patterns []string, workdir string) ([]FileContent, error) {
+	return files(patterns, workdir, "", false)
+}
+
+// FilesWithin resolves file glob patterns like Files, but rejects any pattern
+// or matched path that resolves outside root, including through symlinks.
+func FilesWithin(patterns []string, workdir, root string) ([]FileContent, error) {
+	return files(patterns, workdir, root, true)
+}
+
+func files(patterns []string, workdir, root string, confined bool) ([]FileContent, error) {
 	if len(patterns) == 0 {
 		return []FileContent{}, nil
 	}
@@ -96,6 +108,21 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 			return nil, err
 		}
 
+		if confined {
+			if err := pathguard.CheckGlobWithin(root, absWorkdir, pattern); err != nil {
+				return nil, err
+			}
+			if filepath.IsAbs(pattern) {
+				relToWorkdir, relErr := filepath.Rel(absWorkdir, pattern)
+				if relErr != nil || strings.HasPrefix(relToWorkdir, "..") {
+					// Absolute pattern inside root but outside the workdir
+					// sandbox: it cannot match anything readable under workdir.
+					continue
+				}
+				pattern = relToWorkdir
+			}
+		}
+
 		var matches []string
 		var matchErr error
 
@@ -110,6 +137,9 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 		}
 
 		for _, absPath := range matches {
+			if confined && !pathguard.Within(root, absPath) {
+				return nil, fmt.Errorf("%w: pattern %q matched %q outside %q", pathguard.ErrEscapesRoot, pattern, absPath, root)
+			}
 			relPath, err := filepath.Rel(absWorkdir, absPath)
 			if err != nil {
 				continue
@@ -366,6 +396,16 @@ func BuildSystemPrompt(systemPrompt, skillContent string, files []FileContent) s
 //
 // Returns ("", nil) if skillPath is empty.
 func Skill(skillPath, configDir string) (string, error) {
+	return skill(skillPath, configDir, "")
+}
+
+// SkillWithin resolves a skill like Skill, but rejects any candidate path that
+// resolves outside projectRoot, including through symlinks.
+func SkillWithin(skillPath, configDir, projectRoot string) (string, error) {
+	return skill(skillPath, configDir, projectRoot)
+}
+
+func skill(skillPath, configDir, projectRoot string) (string, error) {
 	if skillPath == "" {
 		return "", nil
 	}
@@ -377,12 +417,23 @@ func Skill(skillPath, configDir string) (string, error) {
 	}
 	skillPath = expanded
 
+	checkConfined := func(candidate string) error {
+		if projectRoot == "" {
+			return nil
+		}
+		_, err := pathguard.ResolveWithin(projectRoot, projectRoot, candidate)
+		return err
+	}
+
 	var tried []string
 
 	// Step 1: Direct resolution.
 	resolved := skillPath
 	if !filepath.IsAbs(skillPath) {
 		resolved = filepath.Join(configDir, skillPath)
+	}
+	if err := checkConfined(resolved); err != nil {
+		return "", err
 	}
 
 	info, err := os.Stat(resolved)
@@ -398,6 +449,9 @@ func Skill(skillPath, configDir string) (string, error) {
 	// Step 2: Directory with SKILL.md.
 	if err == nil && info.IsDir() {
 		candidate := filepath.Join(resolved, "SKILL.md")
+		if err := checkConfined(candidate); err != nil {
+			return "", err
+		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)
 			if readErr != nil {
@@ -411,6 +465,9 @@ func Skill(skillPath, configDir string) (string, error) {
 	// Step 3: Bare name in skills directory.
 	if !strings.Contains(skillPath, "/") && !strings.Contains(skillPath, string(filepath.Separator)) {
 		candidate := filepath.Join(configDir, "skills", skillPath, "SKILL.md")
+		if err := checkConfined(candidate); err != nil {
+			return "", err
+		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)
 			if readErr != nil {

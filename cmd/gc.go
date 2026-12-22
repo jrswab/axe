@@ -10,6 +10,7 @@ import (
 	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/memory"
+	"github.com/jrswab/axe/internal/projecttrust"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/spf13/cobra"
 )
@@ -42,6 +43,7 @@ func init() {
 	gcCmd.Flags().Bool("all", false, "Run GC on all agents that have memory.enabled = true")
 	gcCmd.Flags().String("model", "", "Override the model used for pattern detection (provider/model-name format)")
 	gcCmd.Flags().String("agents-dir", "", "Additional agents directory to search before global config")
+	gcCmd.Flags().Bool("trust-project-agents", false, "Trust auto-discovered project agent configs (<cwd>/axe/agents); restores full behavior")
 	rootCmd.AddCommand(gcCmd)
 }
 
@@ -58,26 +60,45 @@ func runGC(cmd *cobra.Command, args []string) error {
 
 	// Build search directories for agent lookup
 	flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
+	trustProjectAgents, _ := cmd.Flags().GetBool("trust-project-agents")
 	cwd, err := os.Getwd()
 	if err != nil {
 		return &ExitError{Code: 2, Err: fmt.Errorf("failed to get working directory: %w", err)}
 	}
-	searchDirs := agent.BuildSearchDirs(flagAgentsDir, cwd)
+	searchPlan := agent.BuildSearchDirsWithTrust(flagAgentsDir, cwd)
 
 	if allFlag {
-		return runAllAgentsGC(cmd, searchDirs)
+		return runAllAgentsGC(cmd, searchPlan, trustProjectAgents)
 	}
 
 	// Single-agent GC flow
 	agentName := args[0]
-	return runSingleAgentGC(cmd, agentName, searchDirs)
+	return runSingleAgentGC(cmd, agentName, searchPlan, trustProjectAgents)
 }
 
-func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string) error {
+func searchDirPaths(plan []agent.SearchDir) []string {
+	dirs := make([]string, len(plan))
+	for i, dir := range plan {
+		dirs[i] = dir.Path
+	}
+	return dirs
+}
+
+func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.SearchDir, trustProjectAgents bool) error {
 	// Step 1: Load agent config (Req 3.1)
-	cfg, err := agent.Load(agentName, searchDirs)
+	cfg, source, err := agent.LoadWithSource(agentName, searchPlan)
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
+	}
+
+	// @anchor:config-trust:policy axe gc confines an untrusted project
+	// config's memory.path to the project root unless project agents are trusted.
+	memoryCustomPath := cfg.Memory.Path
+	if source.Untrusted && !trustProjectAgents && memoryCustomPath != "" {
+		memoryCustomPath, err = projecttrust.ResolvePath("memory.path", source.ProjectRoot, source.ProjectRoot, memoryCustomPath)
+		if err != nil {
+			return &ExitError{Code: 2, Err: err}
+		}
 	}
 
 	// Step 2: Check if memory is enabled (Req 3.2)
@@ -87,7 +108,7 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 	}
 
 	// Step 3: Resolve memory file path (Req 3.4)
-	memPath, err := memory.FilePath(agentName, cfg.Memory.Path)
+	memPath, err := memory.FilePath(agentName, memoryCustomPath)
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
 	}
@@ -202,9 +223,9 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 	return nil
 }
 
-func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
+func runAllAgentsGC(cmd *cobra.Command, searchPlan []agent.SearchDir, trustProjectAgents bool) error {
 	// Step 1: List all agents (Req 5.1)
-	agents, err := agent.List(searchDirs)
+	agents, err := agent.List(searchDirPaths(searchPlan))
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
 	}
@@ -227,7 +248,7 @@ func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
 	for _, cfg := range memoryAgents {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "=== GC: %s ===\n", cfg.Name)
 
-		if err := runSingleAgentGC(cmd, cfg.Name, searchDirs); err != nil {
+		if err := runSingleAgentGC(cmd, cfg.Name, searchPlan, trustProjectAgents); err != nil {
 			// Per-agent failure: print error, continue (Req 5.5)
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error: gc failed for agent %q: %v\n", cfg.Name, err)
 			failCount++

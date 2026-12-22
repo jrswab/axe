@@ -1,0 +1,168 @@
+// Package pathguard resolves paths and reports whether they stay inside a
+// project root, including through symlinks in existing path components.
+package pathguard
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// ErrEscapesRoot identifies a path that resolves outside the allowed root.
+var ErrEscapesRoot = errors.New("path escapes project root")
+
+// ResolveWithin resolves raw against base when raw is relative, then reports
+// whether the result stays inside root. It checks both the cleaned path and
+// symlinks in the longest existing prefix, so a symlink cannot escape root.
+// The returned path is absolute and cleaned; raw itself is not expanded.
+func ResolveWithin(root, base, raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve project root %q: %w", root, err)
+	}
+	candidate := raw
+	if !filepath.IsAbs(candidate) {
+		absBase, err := filepath.Abs(base)
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve base directory %q: %w", base, err)
+		}
+		candidate = filepath.Join(absBase, candidate)
+	}
+	candidate = filepath.Clean(candidate)
+	if !withinAbs(candidate, absRoot) {
+		return "", fmt.Errorf("%w: %q is outside %q", ErrEscapesRoot, raw, root)
+	}
+	if !withinAbs(EvalExistingPrefix(candidate), EvalExistingPrefix(absRoot)) {
+		return "", fmt.Errorf("%w: %q resolves outside %q via symlink", ErrEscapesRoot, raw, root)
+	}
+	return candidate, nil
+}
+
+// Within reports whether candidate stays inside root, checking both its
+// cleaned path and its symlink-resolved existing prefix.
+func Within(root, candidate string) bool {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	absCandidate, err := filepath.Abs(candidate)
+	if err != nil {
+		return false
+	}
+	absCandidate = filepath.Clean(absCandidate)
+	if !withinAbs(absCandidate, absRoot) {
+		return false
+	}
+	return withinAbs(EvalExistingPrefix(absCandidate), EvalExistingPrefix(absRoot))
+}
+
+// CheckGlobWithin validates that a glob pattern resolves inside root. It
+// checks the lexical pattern path and any non-glob static prefix for symlink
+// escapes; callers that enumerate matches must also check each match with
+// Within before reading it.
+func CheckGlobWithin(root, base, pattern string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("failed to resolve project root %q: %w", root, err)
+	}
+	var full string
+	if filepath.IsAbs(pattern) {
+		full = filepath.Clean(pattern)
+	} else {
+		absBase, err := filepath.Abs(base)
+		if err != nil {
+			return fmt.Errorf("failed to resolve base directory %q: %w", base, err)
+		}
+		full = filepath.Clean(filepath.Join(absBase, pattern))
+	}
+	if !withinAbs(full, absRoot) {
+		return fmt.Errorf("%w: pattern %q resolves outside %q", ErrEscapesRoot, pattern, root)
+	}
+	prefix := staticPrefix(full)
+	if !withinAbs(EvalExistingPrefix(prefix), EvalExistingPrefix(absRoot)) {
+		return fmt.Errorf("%w: pattern %q resolves outside %q via symlink", ErrEscapesRoot, pattern, root)
+	}
+	return nil
+}
+
+// EvalExistingPrefix resolves symlinks in the longest existing prefix of path
+// and rejoins the missing remainder. A symlink in the remainder is followed
+// even when its target does not exist yet, so dangling escapes are still seen.
+func EvalExistingPrefix(path string) string {
+	return evalExistingPrefix(path, 0)
+}
+
+func evalExistingPrefix(path string, depth int) string {
+	if depth > 40 {
+		return path
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	var rest []string
+	cur := path
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return path
+		}
+		rest = append(rest, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			resolvedPath := resolved
+			for i := len(rest) - 1; i >= 0; i-- {
+				part := rest[i]
+				resolvedPath = filepath.Join(resolvedPath, part)
+				if info, statErr := os.Lstat(resolvedPath); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+					if target, linkErr := os.Readlink(resolvedPath); linkErr == nil {
+						if !filepath.IsAbs(target) {
+							target = filepath.Join(filepath.Dir(resolvedPath), target)
+						}
+						resolvedPath = evalExistingPrefix(target, depth+1)
+					}
+				}
+			}
+			return resolvedPath
+		}
+	}
+}
+
+func staticPrefix(path string) string {
+	vol := filepath.VolumeName(path)
+	rest := strings.TrimPrefix(path, vol)
+	sep := string(filepath.Separator)
+	prefix := vol
+	if strings.HasPrefix(rest, sep) {
+		prefix += sep
+		rest = strings.TrimPrefix(rest, sep)
+	}
+	for _, part := range strings.Split(rest, sep) {
+		if part == "" {
+			continue
+		}
+		if strings.ContainsAny(part, "*?[") {
+			break
+		}
+		if prefix == "" || strings.HasSuffix(prefix, sep) {
+			prefix += part
+		} else {
+			prefix += sep + part
+		}
+	}
+	if prefix == "" {
+		return "."
+	}
+	return prefix
+}
+
+func withinAbs(child, parent string) bool {
+	if child == parent {
+		return true
+	}
+	return strings.HasPrefix(child, parent+string(filepath.Separator))
+}

@@ -286,6 +286,7 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `--json` | false | Wrap output in a JSON envelope with metadata |
 | `-p` / `--prompt <string>` | (none) | Inline prompt used as the user message; takes precedence over stdin |
 | `--agents-dir <path>` | (auto-discover) | Override agent search directory |
+| `--trust-project-agents` | false | Trust auto-discovered project agent configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`); restores full path, MCP header, and MCP host behavior for the whole run including sub-agents |
 
 #### User Message Precedence
 
@@ -497,6 +498,8 @@ The `call_agent` tool is not listed in `tools` — it is automatically available
 
 All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sandboxed to the agent's working directory. Absolute paths, `..` traversal, and symlink escapes are rejected.
 
+Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
 ### Parallel Execution
 
 When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`.
@@ -522,7 +525,14 @@ At startup, axe connects to each declared server, discovers available tools via
 | `name` | Yes | Human-readable identifier for the server |
 | `url` | Yes | MCP server endpoint URL |
 | `transport` | Yes | `"sse"` or `"streamable-http"` |
-| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation |
+| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation (trusted configs only) |
+
+For untrusted auto-discovered project configs, `${ENV_VAR}` expansion in MCP
+headers is rejected, and MCP server hosts must be public: loopback, private, and
+reserved IPs are blocked at connect and dial time. Trusted configs keep the
+previous behavior. Use `--trust-project-agents` (or `Options.TrustProjectAgents`)
+to restore env-expanded headers and loopback/private MCP servers for project
+configs.
 
 MCP tools are controlled entirely by `[[mcp_servers]]` — they are not listed in
 the `tools` field. If an MCP tool has the same name as an enabled built-in tool,
@@ -598,6 +608,18 @@ This flag is available on all commands: `run`, `agents list`, `agents show`, `ag
 3. `$XDG_CONFIG_HOME/axe/agents/` (global fallback)
 
 The first directory containing a matching `<name>.toml` wins.
+
+### Trust Model
+
+Configs auto-discovered from `<cwd>/axe/agents/` and `<workdir>/axe/agents/` (including sub-agents loaded from the parent workdir) are **untrusted by default**. Global configs (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
+For an untrusted config:
+
+- `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
+- MCP server header values may not use `${ENV}` expansion.
+- MCP server hosts must be public; loopback, private, and reserved IPs are blocked at connect and dial time.
+
+Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
 
 ### Smart Scaffolding
 

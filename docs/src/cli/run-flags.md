@@ -12,6 +12,7 @@
 | `--json` | false | Wrap output in a JSON envelope with metadata |
 | `-p` / `--prompt <string>` | (none) | Inline prompt used as the user message; takes precedence over stdin |
 | `--agents-dir <path>` | (auto-discover) | Override agent search directory |
+| `--trust-project-agents` | false | Trust auto-discovered project agent configs for this run and its sub-agents |
 | `--stream` | false | Stream LLM responses to stdout in real time |
 | `--artifact-dir <path>` | (none) | Override or set the artifact directory |
 | `--keep-artifacts` | false | Preserve auto-generated artifact directories after the run |

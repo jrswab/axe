@@ -296,19 +296,50 @@ func loadFromPath(path string) (*AgentConfig, error) {
 	return &cfg, nil
 }
 
+// SearchDir is one directory in an agent search order. Untrusted marks a
+// project-local auto-discovery directory (<base>/axe/agents): configs found
+// there are untrusted project configs unless the run trusts project agents.
+// ProjectRoot is the directory such configs are confined to.
+type SearchDir struct {
+	Path        string
+	Untrusted   bool
+	ProjectRoot string
+}
+
+// Source describes where LoadWithSource found an agent configuration.
+type Source struct {
+	Path        string
+	Untrusted   bool
+	ProjectRoot string
+}
+
 // Load reads and parses an agent TOML configuration file by name.
 // The name parameter is the agent name without the .toml extension.
 // searchDirs is a list of directories to search first, before falling back to the global XDG config dir.
+// All searchDirs passed to Load are treated as trusted; use LoadWithSource
+// with SearchDir entries to classify auto-discovered project directories.
 func Load(name string, searchDirs []string) (*AgentConfig, error) {
+	dirs := make([]SearchDir, len(searchDirs))
+	for i, dir := range searchDirs {
+		dirs[i] = SearchDir{Path: dir}
+	}
+	cfg, _, err := LoadWithSource(name, dirs)
+	return cfg, err
+}
+
+// LoadWithSource reads and parses an agent TOML configuration file by name,
+// returning the config and its source classification. The global XDG config
+// fallback is always trusted.
+func LoadWithSource(name string, searchDirs []SearchDir) (*AgentConfig, Source, error) {
 	// Validate name: must be non-empty and must not contain path separators or traversal sequences
 	if strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("agent name must not be empty")
+		return nil, Source{}, fmt.Errorf("agent name must not be empty")
 	}
 	if strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
-		return nil, fmt.Errorf("agent name %q must not contain path separators or traversal sequences", name)
+		return nil, Source{}, fmt.Errorf("agent name %q must not contain path separators or traversal sequences", name)
 	}
 	for _, dir := range searchDirs {
-		path := filepath.Join(dir, name+".toml")
+		path := filepath.Join(dir.Path, name+".toml")
 		cfg, err := loadFromPath(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -318,32 +349,39 @@ func Load(name string, searchDirs []string) (*AgentConfig, error) {
 			// Check if it's a validation error - pass through unchanged
 			var valErr *ValidationError
 			if errors.As(err, &valErr) {
-				return nil, err
+				if dir.Untrusted && strings.Contains(valErr.Error(), "artifacts.dir") {
+					return nil, Source{}, fmt.Errorf("%w; use --trust-project-agents to trust auto-discovered project configs", err)
+				}
+				return nil, Source{}, err
 			}
 			// Wrap other errors with context
-			return nil, fmt.Errorf("failed to parse agent config %q: %w", name, err)
+			return nil, Source{}, fmt.Errorf("failed to parse agent config %q: %w", name, err)
 		}
-		return cfg, nil
+		root := dir.ProjectRoot
+		if dir.Untrusted && root == "" {
+			root = "."
+		}
+		return cfg, Source{Path: path, Untrusted: dir.Untrusted, ProjectRoot: root}, nil
 	}
 
 	// Fall back to global XDG config dir
 	configDir, err := xdg.GetConfigDir()
 	if err != nil {
-		return nil, err
+		return nil, Source{}, err
 	}
 	path := filepath.Join(configDir, "agents", name+".toml")
 	cfg, err := loadFromPath(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("agent config not found: %s", name)
+			return nil, Source{}, fmt.Errorf("agent config not found: %s", name)
 		}
 		var valErr *ValidationError
 		if errors.As(err, &valErr) {
-			return nil, err
+			return nil, Source{}, err
 		}
-		return nil, fmt.Errorf("failed to parse agent config %q: %w", name, err)
+		return nil, Source{}, fmt.Errorf("failed to parse agent config %q: %w", name, err)
 	}
-	return cfg, nil
+	return cfg, Source{Path: path}, nil
 }
 
 // List returns all valid agent configurations from the agents directory.
@@ -504,6 +542,25 @@ func BuildSearchDirs(flagDir string, baseDir string) []string {
 		dirs = append(dirs, flagDir)
 	}
 	dirs = append(dirs, filepath.Join(baseDir, "axe", "agents"))
+	return dirs
+}
+
+// @anchor:config-trust:configuration Classify --agents-dir/Options.AgentsDirs
+// as trusted and auto-discovered <base>/axe/agents as untrusted project configs.
+// BuildSearchDirsWithTrust builds the classified search order for execution:
+// flagDir (--agents-dir / Options.AgentsDirs) is trusted, and the
+// auto-discovered <baseDir>/axe/agents directory is marked untrusted and
+// confined to baseDir as its project root.
+func BuildSearchDirsWithTrust(flagDir string, baseDir string) []SearchDir {
+	var dirs []SearchDir
+	if flagDir != "" {
+		dirs = append(dirs, SearchDir{Path: flagDir})
+	}
+	dirs = append(dirs, SearchDir{
+		Path:        filepath.Join(baseDir, "axe", "agents"),
+		Untrusted:   true,
+		ProjectRoot: baseDir,
+	})
 	return dirs
 }
 

@@ -31,6 +31,18 @@ This flag is available on all commands: `run`, `agents list`, `agents show`, `ag
 
 The first directory containing a matching `<name>.toml` wins.
 
+## Trust Model
+
+Configs auto-discovered from `<cwd>/axe/agents/` and `<workdir>/axe/agents/` (including sub-agents loaded from the parent workdir) are **untrusted by default**. Global configs (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
+For an untrusted config:
+
+- `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
+- MCP server header values may not use `${ENV}` expansion.
+- MCP server hosts must be public; loopback, private, and reserved IPs are blocked at connect and dial time.
+
+Every rejection names the offending field and `--trust-project-agents`. Use `axe run --trust-project-agents` or `axe gc --trust-project-agents` (or `Options.TrustProjectAgents` in `pkg/runner`) to trust auto-discovered project configs for the whole run, including nested sub-agents, restoring the previous behavior: absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
+
 ## Smart Scaffolding
 
 `axe agents init <name>` writes to `<cwd>/axe/agents/` if that directory already exists, otherwise falls back to the global config directory.

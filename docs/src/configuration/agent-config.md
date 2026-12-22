@@ -113,3 +113,20 @@ Every Agent Run resolves its artifact lifecycle from its own definition:
 - With artifacts disabled, artifact tool calls return `artifact directory not configured for this agent`.
 
 A sub-agent does not inherit its parent's artifact directory or settings; it uses its own `[artifacts]` block. `--artifact-dir` and `--keep-artifacts` apply only to the top-level Agent Run.
+
+### Path Security and Untrusted Project Configs
+
+Agents loaded from the global config directory (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, or `Options.AgentsDirs` are trusted and keep the full path behavior: `workdir`, `skill`, `memory.path`, and `artifacts.dir` may be absolute or outside the project, and `files` globs resolve from `workdir`.
+
+Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (including sub-agents) are untrusted by default. Their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected with an error naming the field and `--trust-project-agents`. `axe gc` applies the same `memory.path` confinement. The flag (or `Options.TrustProjectAgents`) applies to the whole run including nested sub-agents and restores the trusted behavior.
+
+### MCP Servers
+
+MCP servers are declared in `[[mcp_servers]]` with a `name`, `url`, `transport`, and optional `headers`; header values support `${ENV_VAR}` expansion for trusted configs.
+
+For untrusted auto-discovered project configs:
+
+- `${ENV_VAR}` expansion in `headers` is rejected with an error naming the header field and `--trust-project-agents`.
+- The server host must be public. Loopback, private, and reserved IP addresses are blocked via `hostcheck` both before connecting and again at dial time (and redirects are rechecked at dial time).
+
+Trusted configs keep the previous behavior, including env-expanded headers and loopback/private MCP servers. `--trust-project-agents` / `Options.TrustProjectAgents` restores that behavior for project configs.

@@ -2,13 +2,18 @@ package mcpclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/envinterp"
+	"github.com/jrswab/axe/internal/hostcheck"
+	"github.com/jrswab/axe/internal/projecttrust"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -21,14 +26,82 @@ type Client struct {
 	toolSchemas map[string]map[string]string // tool name -> param name -> type
 }
 
+// @anchor:config-trust:boundary Check untrusted project config MCP server
+// hosts at connect time and again at dial time, dialing the validated IP.
+// ErrBlockedHost identifies an MCP connection refused because an untrusted
+// project config targets a non-public host.
+var ErrBlockedHost = errors.New("MCP server host blocked")
+
+// ConnectOptions configures MCP connection policy for one server.
+type ConnectOptions struct {
+	// PublicHostsOnly restricts the server host to public addresses, checked
+	// at connect time and again at dial time (defeating DNS rebinding and
+	// redirects to private hosts).
+	PublicHostsOnly bool
+	// Resolver performs DNS lookups for the public-host checks. Nil uses
+	// net.DefaultResolver.
+	Resolver hostcheck.Resolver
+	// Field is the config field named in an untrusted-host rejection.
+	Field string
+}
+
 // Connect initializes an MCP client session for one server config.
 func Connect(ctx context.Context, cfg agent.MCPServerConfig) (*Client, error) {
+	return ConnectWithOptions(ctx, cfg, ConnectOptions{})
+}
+
+// ConnectWithOptions initializes an MCP client session with connection policy.
+func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts ConnectOptions) (*Client, error) {
 	headers, err := envinterp.ExpandHeaders(cfg.Headers)
 	if err != nil {
 		return nil, err
 	}
 
-	httpClient := &http.Client{Transport: &headerRoundTripper{base: http.DefaultTransport, headers: headers}}
+	transportBase := http.RoundTripper(http.DefaultTransport)
+	if opts.PublicHostsOnly {
+		resolver := opts.Resolver
+		if resolver == nil {
+			resolver = net.DefaultResolver
+		}
+		parsed, parseErr := url.Parse(strings.TrimSpace(cfg.URL))
+		if parseErr != nil {
+			return nil, projecttrust.FieldError(opts.Field, fmt.Errorf("invalid URL: %w", parseErr))
+		}
+		host := parsed.Hostname()
+		if host == "" {
+			return nil, projecttrust.Error(opts.Field, "has no host")
+		}
+		if _, checkErr := hostcheck.CheckHost(ctx, host, nil, resolver); checkErr != nil {
+			return nil, fmt.Errorf("%w: %w", ErrBlockedHost, projecttrust.Error(opts.Field, fmt.Sprintf("host %q is not public: %v", host, checkErr)))
+		}
+		base, ok := http.DefaultTransport.(*http.Transport)
+		if ok {
+			base = base.Clone()
+		} else {
+			base = &http.Transport{}
+		}
+		// Match url_fetch: an environment proxy must not bypass the public-host
+		// check by accepting the proxy address while reaching a private target.
+		base.Proxy = nil
+		base.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+			dialHost, port, splitErr := net.SplitHostPort(addr)
+			if splitErr != nil {
+				return nil, splitErr
+			}
+			dialIP, checkErr := hostcheck.CheckHost(dialCtx, dialHost, nil, resolver)
+			if checkErr != nil {
+				return nil, fmt.Errorf("%w: %w", ErrBlockedHost, projecttrust.Error(opts.Field, fmt.Sprintf("host %q is not public: %v", dialHost, checkErr)))
+			}
+			target := addr
+			if dialIP != nil && port != "" {
+				target = net.JoinHostPort(dialIP.String(), port)
+			}
+			return (&net.Dialer{}).DialContext(dialCtx, network, target)
+		}
+		transportBase = base
+	}
+
+	httpClient := &http.Client{Transport: &headerRoundTripper{base: transportBase, headers: headers}}
 
 	var transport mcp.Transport
 	switch cfg.Transport {

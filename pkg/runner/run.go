@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,8 @@ import (
 	"github.com/jrswab/axe/internal/envinterp"
 	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/memory"
+	"github.com/jrswab/axe/internal/pathguard"
+	"github.com/jrswab/axe/internal/projecttrust"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/refusal"
 	"github.com/jrswab/axe/internal/resolve"
@@ -62,6 +65,15 @@ func mcpServerConfigs(in []MCPServer) []agent.MCPServerConfig {
 		}
 	}
 	return servers
+}
+
+// effectiveMCPServer carries one MCP server plus its trust classification.
+// TOML servers from an untrusted project config are untrusted; Options
+// servers are always trusted.
+type effectiveMCPServer struct {
+	cfg       agent.MCPServerConfig
+	untrusted bool
+	field     string
 }
 
 // @anchor:agent-run:projection Entry adapter: projects the Result onto stdout
@@ -251,19 +263,46 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 
 	// Step 2: Load agent config
 	// A Nested Run loads its agent through the parent's search order instead
-	// of the top-level working directory resolution.
-	var searchDirs []string
+	// of the top-level working directory resolution. Explicit AgentsDirs are
+	// trusted; <cwd>/axe/agents and <workdir>/axe/agents are untrusted project
+	// discovery unless this run trusts project agents.
+	trustProjectAgents := opts.TrustProjectAgents
 	if nested != nil {
-		searchDirs = nested.searchDirs
-	} else {
-		searchDirs = agent.BuildSearchDirs("", cwd)
-		if len(opts.AgentsDirs) > 0 {
-			searchDirs = append(opts.AgentsDirs, searchDirs...)
-		}
+		trustProjectAgents = nested.trustProjectAgents
 	}
-	cfg, err := agent.Load(opts.AgentName, searchDirs)
+	var searchPlan []agent.SearchDir
+	if nested != nil {
+		if len(nested.searchPlan) > 0 {
+			searchPlan = nested.searchPlan
+		} else {
+			for _, dir := range nested.searchDirs {
+				searchPlan = append(searchPlan, agent.SearchDir{Path: dir})
+			}
+		}
+	} else {
+		for _, dir := range opts.AgentsDirs {
+			searchPlan = append(searchPlan, agent.SearchDir{Path: dir})
+		}
+		searchPlan = append(searchPlan, agent.BuildSearchDirsWithTrust("", cwd)...)
+	}
+	cfg, source, err := agent.LoadWithSource(opts.AgentName, searchPlan)
 	if err != nil {
 		return nil, nil, &ConfigError{Msg: "failed to load agent", Err: err}
+	}
+	untrusted := source.Untrusted && !trustProjectAgents
+	projectRoot := source.ProjectRoot
+	if untrusted {
+		// @anchor:config-trust:policy Reject env-expanded MCP headers and
+		// non-public MCP hosts for untrusted auto-discovered project configs.
+		if err := projecttrust.CheckMCPHeaders(cfg.MCPServers); err != nil {
+			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: err}
+		}
+		for i, server := range cfg.MCPServers {
+			field := fmt.Sprintf("mcp_servers[%d].url", i)
+			if err := projecttrust.CheckMCPHost(ctx, field, server.URL, net.DefaultResolver); err != nil {
+				return nil, nil, &ConfigError{Msg: "agent config rejected", Err: err}
+			}
+		}
 	}
 	if opts.ToolHook != nil && len(cfg.SubAgents) > 0 {
 		return nil, nil, &ConfigError{Msg: "tool hook is not supported with sub_agents"}
@@ -301,7 +340,17 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	if opts.Tools != nil {
 		effectiveTools = append([]string{}, opts.Tools...)
 	}
-	effectiveMCP := append(append([]agent.MCPServerConfig{}, cfg.MCPServers...), mcpServerConfigs(opts.MCPServers)...)
+	var effectiveMCP []effectiveMCPServer
+	for i, server := range cfg.MCPServers {
+		effectiveMCP = append(effectiveMCP, effectiveMCPServer{
+			cfg:       server,
+			untrusted: untrusted,
+			field:     fmt.Sprintf("mcp_servers[%d].url", i),
+		})
+	}
+	for _, server := range mcpServerConfigs(opts.MCPServers) {
+		effectiveMCP = append(effectiveMCP, effectiveMCPServer{cfg: server})
+	}
 
 	// Step 3: Apply overrides
 	if opts.Model != "" {
@@ -346,9 +395,29 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 
 	// Step 6: Resolve working directory
-	workdir, err := resolve.Workdir(opts.Workdir, cfg.Workdir)
-	if err != nil {
-		return nil, nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
+	var untrustedWorkdir string
+	if untrusted && cfg.Workdir != "" {
+		untrustedWorkdir, err = projecttrust.ResolvePath("workdir", projectRoot, projectRoot, cfg.Workdir)
+		if err != nil {
+			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: err}
+		}
+	}
+	var workdir string
+	if untrusted && cfg.Workdir != "" && opts.Workdir == "" {
+		workdir = untrustedWorkdir
+	} else {
+		workdir, err = resolve.Workdir(opts.Workdir, cfg.Workdir)
+		if err != nil {
+			return nil, nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
+		}
+	}
+
+	var untrustedArtifactDir string
+	if untrusted && cfg.Artifacts.Enabled && cfg.Artifacts.Dir != "" {
+		untrustedArtifactDir, err = projecttrust.ResolvePath("artifacts.dir", projectRoot, workdir, cfg.Artifacts.Dir)
+		if err != nil {
+			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: err}
+		}
 	}
 
 	// @anchor:agent-run:artifacts Every Agent Run, top-level or Nested,
@@ -386,7 +455,9 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			if expandErr != nil {
 				return nil, nil, &ConfigError{Msg: "failed to resolve artifacts.dir", Err: expandErr}
 			}
-			if !filepath.IsAbs(expanded) {
+			if untrusted {
+				expanded = untrustedArtifactDir
+			} else if !filepath.IsAbs(expanded) {
 				expanded = filepath.Join(workdir, expanded)
 			}
 			// @anchor:agent-run:artifact-containment A Nested Run's persistent
@@ -475,9 +546,20 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 
 	// Step 7: Resolve file globs
-	files, err := resolve.Files(cfg.Files, workdir)
-	if err != nil {
-		return nil, nil, &ConfigError{Msg: "failed to resolve files", Err: err}
+	var files []resolve.FileContent
+	if untrusted {
+		files, err = resolve.FilesWithin(cfg.Files, workdir, projectRoot)
+		if err != nil {
+			if errors.Is(err, pathguard.ErrEscapesRoot) {
+				return nil, nil, &ConfigError{Msg: "agent config rejected", Err: projecttrust.FieldError("files", err)}
+			}
+			return nil, nil, &ConfigError{Msg: "failed to resolve files", Err: err}
+		}
+	} else {
+		files, err = resolve.Files(cfg.Files, workdir)
+		if err != nil {
+			return nil, nil, &ConfigError{Msg: "failed to resolve files", Err: err}
+		}
 	}
 
 	// Step 8: Load skill
@@ -485,8 +567,16 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	if err != nil {
 		return nil, nil, &ConfigError{Msg: "failed to get config directory", Err: err}
 	}
-	skillContent, err := resolve.Skill(cfg.Skill, configDir)
+	var skillContent string
+	if untrusted {
+		skillContent, err = resolve.SkillWithin(cfg.Skill, configDir, projectRoot)
+	} else {
+		skillContent, err = resolve.Skill(cfg.Skill, configDir)
+	}
 	if err != nil {
+		if untrusted && errors.Is(err, pathguard.ErrEscapesRoot) {
+			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: projecttrust.FieldError("skill", err)}
+		}
 		return nil, nil, &ConfigError{Msg: "failed to load skill", Err: err}
 	}
 
@@ -513,12 +603,20 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	systemPrompt := resolve.BuildSystemPrompt(cfg.SystemPrompt, skillContent, files)
 
 	// Step 10b: Memory — load entries into system prompt
+	memoryCustomPath := cfg.Memory.Path
+	if untrusted && memoryCustomPath != "" {
+		resolved, memErr := projecttrust.ResolvePath("memory.path", projectRoot, projectRoot, memoryCustomPath)
+		if memErr != nil {
+			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: memErr}
+		}
+		memoryCustomPath = resolved
+	}
 	var memoryEntries string
 	var memoryPath string
 	var memoryCount int
 	if cfg.Memory.Enabled {
 		var memErr error
-		memoryPath, memErr = memory.FilePath(opts.AgentName, cfg.Memory.Path)
+		memoryPath, memErr = memory.FilePath(opts.AgentName, memoryCustomPath)
 		if memErr != nil {
 			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to load memory for %q: %v\n", opts.AgentName, memErr)
 		} else {
@@ -605,7 +703,8 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			parallel = *cfg.SubAgentsConf.Parallel
 		}
 		mcpServers := make([]string, len(effectiveMCP))
-		for i, s := range effectiveMCP {
+		for i, entry := range effectiveMCP {
+			s := entry.cfg
 			mcpServers[i] = fmt.Sprintf("%s: %s (%s)", s.Name, s.URL, s.Transport)
 		}
 		dryRunUserMessage := userMessage
@@ -758,13 +857,19 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			builtinNames[t.Name] = true
 		}
 
-		for _, serverCfg := range effectiveMCP {
+		for _, entry := range effectiveMCP {
+			serverCfg := entry.cfg
 			if verboseRun {
 				_, _ = fmt.Fprintf(stderr, "[mcp] Connecting to %q at %s (%s)\n", serverCfg.Name, serverCfg.URL, serverCfg.Transport)
 			}
-			client, connErr := mcpclient.Connect(ctx, serverCfg)
+			connectOpts := mcpclient.ConnectOptions{}
+			if entry.untrusted {
+				connectOpts.PublicHostsOnly = true
+				connectOpts.Field = entry.field
+			}
+			client, connErr := mcpclient.ConnectWithOptions(ctx, serverCfg, connectOpts)
 			if connErr != nil {
-				if errors.Is(connErr, envinterp.ErrUnsetEnv) || strings.Contains(connErr.Error(), "environment variable") || strings.Contains(connErr.Error(), "unsupported MCP transport") {
+				if errors.Is(connErr, envinterp.ErrUnsetEnv) || errors.Is(connErr, projecttrust.ErrUntrusted) || errors.Is(connErr, mcpclient.ErrBlockedHost) || strings.Contains(connErr.Error(), projecttrust.ErrUntrusted.Error()) || strings.Contains(connErr.Error(), "environment variable") || strings.Contains(connErr.Error(), "unsupported MCP transport") {
 					return nil, nil, &ConfigError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
 				}
 				return nil, nil, &RuntimeError{Msg: fmt.Sprintf("failed to connect MCP server %q", serverCfg.Name), Err: connErr}
@@ -874,6 +979,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			agentsBase:            workdir,
 			allowedAgents:         cfg.SubAgents,
 			allowedHosts:          effectiveHosts,
+			trustProjectAgents:    trustProjectAgents,
 			globalConfig:          globalCfg,
 			verbose:               opts.Verbose,
 			stderr:                stderr,
@@ -1342,7 +1448,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		if !cfg.Memory.Enabled {
 			return
 		}
-		appendPath, appendErr := memory.FilePath(opts.AgentName, cfg.Memory.Path)
+		appendPath, appendErr := memory.FilePath(opts.AgentName, memoryCustomPath)
 		if appendErr != nil {
 			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
 			return

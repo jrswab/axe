@@ -19,7 +19,9 @@ At startup, axe connects to each declared server, discovers available tools via 
 | `name` | Yes | Human-readable identifier for the server |
 | `url` | Yes | MCP server endpoint URL |
 | `transport` | Yes | `"sse"` or `"streamable-http"` |
-| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation |
+| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation (trusted configs only) |
+
+Auto-discovered project configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`) are untrusted by default: `${ENV_VAR}` expansion in `headers` is rejected, and server hosts must be public (loopback, private, and reserved IPs are blocked at connect and dial time). Use `--trust-project-agents` (or `Options.TrustProjectAgents`) to restore env-expanded headers and loopback/private MCP servers for project configs.
 
 ## stdio Transport
 

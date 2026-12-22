@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `--trust-project-agents` CLI flag (for `run` and `gc`) and matching `Options.TrustProjectAgents` in `pkg/runner` trust auto-discovered project agent configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) for the whole run, restoring the previous behavior: absolute `workdir`/`skill`/`memory.path`/`artifacts.dir` paths, env-expanded MCP headers, and loopback/private MCP servers. By default project configs are untrusted and confined to their project root; `axe gc` applies the same `memory.path` confinement, MCP header `${ENV}` expansion is rejected, and MCP hosts must be public (checked at connect and dial time). Global, `--agents-dir`, and `Options.AgentsDirs` configs are unchanged.
+
 ### Fixed
 - `run_command` validation now rejects quoted commands passed to nested shells and `eval` (`sh -c 'cat /etc/passwd'`, `sh -c "cat /etc/passwd"`, `eval 'cat /etc/passwd'`), absolute paths containing `..` (such as `/dev/../etc/hostname`), and bare relative symlinks that resolve outside the working directory (`cat link` where `link -> /etc/passwd`). Legitimate relative commands keep working. The default guard remains best-effort; `docs/src/tools/built-in.md` documents the accepted bypass classes and points to the upcoming `command_sandbox` setting or Docker for real containment.
 

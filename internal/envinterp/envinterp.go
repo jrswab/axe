@@ -24,6 +24,12 @@ func (e *unsetEnvError) Unwrap() error {
 	return ErrUnsetEnv
 }
 
+// HasEnvReference reports whether value contains a ${VAR} reference that
+// ExpandHeaders would expand.
+func HasEnvReference(value string) bool {
+	return envPattern.MatchString(value)
+}
+
 // ExpandHeaders expands ${VAR} references in header values.
 func ExpandHeaders(headers map[string]string) (map[string]string, error) {
 	if headers == nil {
