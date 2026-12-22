@@ -82,3 +82,25 @@ func TestCheckGlobWithin(t *testing.T) {
 		})
 	}
 }
+
+func TestWithin_FilesystemRootAndSiblingPrefix(t *testing.T) {
+	tests := []struct {
+		name      string
+		root      string
+		candidate string
+		want      bool
+	}{
+		{name: "root accepts absolute descendant", root: "/", candidate: "/etc/hosts", want: true},
+		{name: "root accepts top-level file", root: "/", candidate: "/file.txt", want: true},
+		{name: "sibling prefix rejected", root: "/project", candidate: "/project-other/file", want: false},
+		{name: "descendant accepted", root: "/project", candidate: "/project/file", want: true},
+		{name: "root itself accepted", root: "/", candidate: "/", want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Within(tc.root, tc.candidate); got != tc.want {
+				t.Errorf("Within(%q, %q) = %v, want %v", tc.root, tc.candidate, got, tc.want)
+			}
+		})
+	}
+}

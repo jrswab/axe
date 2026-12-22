@@ -106,6 +106,20 @@ func files(patterns []string, workdir, root string, confined bool) ([]FileConten
 		return nil, fmt.Errorf("failed to resolve workdir symlinks: %w", err)
 	}
 
+	if confined {
+		// Canonicalize the project root the same way as workdir so containment
+		// checks compare real paths when the root itself is reached through a
+		// symlink alias.
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve project root: %w", err)
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve project root symlinks: %w", err)
+		}
+	}
+
 	seen := make(map[string]bool)
 	var results []FileContent
 
@@ -421,7 +435,13 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 		if projectRoot == "" {
 			return candidate, nil
 		}
-		return pathguard.ResolveWithin(projectRoot, projectRoot, candidate)
+		if _, err := pathguard.ResolveWithin(projectRoot, projectRoot, candidate); err != nil {
+			return "", err
+		}
+		// Keep the validated raw path so the OS resolves components such as
+		// "link/.." through the symlink instead of reading the lexically
+		// cleaned path (a different file).
+		return candidate, nil
 	}
 
 	var tried []string
@@ -452,7 +472,11 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 
 	// Step 2: Directory with SKILL.md.
 	if err == nil && info.IsDir() {
-		candidate, checkErr := checkConfined(filepath.Join(resolved, "SKILL.md"))
+		skillFile := filepath.Join(resolved, "SKILL.md")
+		if projectRoot != "" {
+			skillFile = joinRaw(resolved, "SKILL.md")
+		}
+		candidate, checkErr := checkConfined(skillFile)
 		if checkErr != nil {
 			return "", checkErr
 		}
@@ -468,7 +492,11 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 
 	// Step 3: Bare name in skills directory.
 	if !strings.Contains(skillPath, "/") && !strings.Contains(skillPath, string(filepath.Separator)) {
-		candidate, checkErr := checkConfined(filepath.Join(configDir, "skills", skillPath, "SKILL.md"))
+		skillFile := filepath.Join(configDir, "skills", skillPath, "SKILL.md")
+		if projectRoot != "" {
+			skillFile = joinRaw(joinRaw(joinRaw(configDir, "skills"), skillPath), "SKILL.md")
+		}
+		candidate, checkErr := checkConfined(skillFile)
 		if checkErr != nil {
 			return "", checkErr
 		}

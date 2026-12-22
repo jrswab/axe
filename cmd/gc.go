@@ -94,8 +94,9 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.S
 	// @anchor:config-trust:policy axe gc confines an untrusted project
 	// config's memory.path to the project root unless project agents are trusted.
 	memoryCustomPath := cfg.Memory.Path
+	var confinedMemoryPath string
 	if source.Untrusted && !trustProjectAgents && memoryCustomPath != "" {
-		memoryCustomPath, err = projecttrust.ResolvePath("memory.path", source.ProjectRoot, source.ProjectRoot, memoryCustomPath)
+		confinedMemoryPath, err = projecttrust.ResolvePath("memory.path", source.ProjectRoot, source.ProjectRoot, memoryCustomPath)
 		if err != nil {
 			return &ExitError{Code: 2, Err: err}
 		}
@@ -107,10 +108,14 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.S
 		return nil
 	}
 
-	// Step 3: Resolve memory file path (Req 3.4)
-	memPath, err := memory.FilePath(agentName, memoryCustomPath)
-	if err != nil {
-		return &ExitError{Code: 2, Err: err}
+	// Step 3: Resolve memory file path (Req 3.4). A confined path is already
+	// resolved and must not be expanded a second time.
+	memPath := confinedMemoryPath
+	if memPath == "" {
+		memPath, err = memory.FilePath(agentName, memoryCustomPath)
+		if err != nil {
+			return &ExitError{Code: 2, Err: err}
+		}
 	}
 
 	// Step 4: Load all entries (Req 3.5)

@@ -207,8 +207,14 @@ func staticPrefix(path string) string {
 }
 
 func withinAbs(child, parent string) bool {
+	child = filepath.Clean(child)
+	parent = filepath.Clean(parent)
 	if child == parent {
 		return true
 	}
-	return strings.HasPrefix(child, parent+string(filepath.Separator))
+	rel, err := filepath.Rel(parent, child)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

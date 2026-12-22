@@ -428,13 +428,20 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 	}
 	var workdir string
-	if untrusted && cfg.Workdir != "" && opts.Workdir == "" {
-		workdir = untrustedWorkdir
-	} else {
+	switch {
+	case opts.Workdir != "":
 		workdir, err = resolve.Workdir(opts.Workdir, cfg.Workdir)
-		if err != nil {
-			return nil, nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
-		}
+	case untrusted && cfg.Workdir != "":
+		workdir = untrustedWorkdir
+	case untrusted:
+		// An untrusted config and its caller both omitted workdir: default to
+		// the project root, not the process cwd (which can differ for nested runs).
+		workdir = projectRoot
+	default:
+		workdir, err = resolve.Workdir("", cfg.Workdir)
+	}
+	if err != nil {
+		return nil, nil, &ConfigError{Msg: "failed to resolve working directory", Err: err}
 	}
 
 	var untrustedArtifactDir string
@@ -593,13 +600,16 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		return nil, nil, &ConfigError{Msg: "failed to get config directory", Err: err}
 	}
 	var skillContent string
-	if untrusted {
+	// Options.Skill is caller-provided and trusted; only a TOML skill value
+	// from an untrusted project config is confined to the project root.
+	confinedSkill := untrusted && opts.Skill == ""
+	if confinedSkill {
 		skillContent, err = resolve.SkillWithin(cfg.Skill, configDir, projectRoot)
 	} else {
 		skillContent, err = resolve.Skill(cfg.Skill, configDir)
 	}
 	if err != nil {
-		if untrusted && errors.Is(err, pathguard.ErrEscapesRoot) {
+		if confinedSkill && errors.Is(err, pathguard.ErrEscapesRoot) {
 			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: projecttrust.FieldError("skill", err)}
 		}
 		return nil, nil, &ConfigError{Msg: "failed to load skill", Err: err}
@@ -629,19 +639,24 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 
 	// Step 10b: Memory — load entries into system prompt
 	memoryCustomPath := cfg.Memory.Path
+	var confinedMemoryPath string
 	if untrusted && memoryCustomPath != "" {
 		resolved, memErr := projecttrust.ResolvePath("memory.path", projectRoot, projectRoot, memoryCustomPath)
 		if memErr != nil {
 			return nil, nil, &ConfigError{Msg: "agent config rejected", Err: memErr}
 		}
-		memoryCustomPath = resolved
+		confinedMemoryPath = resolved
 	}
 	var memoryEntries string
 	var memoryPath string
 	var memoryCount int
 	if cfg.Memory.Enabled {
 		var memErr error
-		memoryPath, memErr = memory.FilePath(opts.AgentName, memoryCustomPath)
+		if confinedMemoryPath != "" {
+			memoryPath = confinedMemoryPath
+		} else {
+			memoryPath, memErr = memory.FilePath(opts.AgentName, memoryCustomPath)
+		}
 		if memErr != nil {
 			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to load memory for %q: %v\n", opts.AgentName, memErr)
 		} else {
@@ -1476,12 +1491,16 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		if !cfg.Memory.Enabled {
 			return
 		}
-		appendPath, appendErr := memory.FilePath(opts.AgentName, memoryCustomPath)
-		if appendErr != nil {
-			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
-			return
+		appendPath := confinedMemoryPath
+		if appendPath == "" {
+			var appendErr error
+			appendPath, appendErr = memory.FilePath(opts.AgentName, memoryCustomPath)
+			if appendErr != nil {
+				writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
+				return
+			}
 		}
-		if appendErr = memory.AppendEntry(appendPath, taskText, resp.Content); appendErr != nil {
+		if appendErr := memory.AppendEntry(appendPath, taskText, resp.Content); appendErr != nil {
 			writeMemoryDiagnostic(stderr, nested != nil, opts.Verbose, "Warning: failed to save memory for %q: %v\n", opts.AgentName, appendErr)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -959,5 +960,243 @@ dir = "artifacts"
 				}
 			}
 		})
+	}
+}
+
+func TestUntrustedProjectConfig_MemoryPathLiteralDollarHome(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project$HOME")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "mem.md"), []byte("## entry\n**Task:** literal dollar\n**Result:** kept\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+path = "mem.md"
+last_n = 1
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted run with literal $HOME in project dir error = %v", err)
+	}
+	if result.DryRunInfo == nil || !result.DryRunInfo.MemoryEnabled || !strings.Contains(result.DryRunInfo.Memory, "literal dollar") {
+		t.Fatalf("DryRunInfo = %+v, want memory loaded from literal $HOME project dir", result.DryRunInfo)
+	}
+}
+
+func TestUntrustedProjectConfig_FilesUnderSymlinkProjectRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real-project")
+	alias := filepath.Join(parent, "project-alias")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "notes.md"), []byte("inside alias root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, realRoot, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+files = ["*.md"]
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(alias)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted config with files under symlink project root rejected: %v", err)
+	}
+	if result.DryRunInfo == nil || !slices.Equal(result.DryRunInfo.Files, []string{"notes.md"}) {
+		t.Fatalf("DryRunInfo = %+v, want notes.md loaded", result.DryRunInfo)
+	}
+}
+
+func TestUntrustedProjectConfig_OptionsSkillOutsideProjectAllowed(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	outsideDir := filepath.Join(parent, "outside")
+	for _, dir := range []string{projectDir, outsideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skillPath := filepath.Join(outsideDir, "SKILL.md")
+	if err := os.WriteFile(skillPath, []byte("OUTSIDE_OPTION_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Skill:     skillPath,
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted config with Options.Skill outside project rejected: %v", err)
+	}
+	if result.DryRunInfo == nil || result.DryRunInfo.Skill != "OUTSIDE_OPTION_SKILL" {
+		t.Fatalf("DryRunInfo = %+v, want Options.Skill content loaded", result.DryRunInfo)
+	}
+}
+
+func TestUntrustedProjectConfig_NestedDefaultWorkdirUsesProjectRoot(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	otherDir := filepath.Join(parent, "other")
+	for _, dir := range []string{projectDir, otherDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "marker.txt"), []byte("PROJECT_MARKER\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherDir, "marker.txt"), []byte("CWD_MARKER\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectAgent(t, projectDir, "child-agent", `name = "child-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = ["read_file"]
+`)
+	parentTOML := fmt.Sprintf(`name = "parent-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+workdir = %q
+tools = []
+sub_agents = ["child-agent"]
+`, projectDir)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "parent-agent", parentTOML)
+	t.Chdir(otherDir)
+
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Call child", provider.ToolCall{
+			ID: "call-1", Name: tool.CallAgentToolName,
+			Arguments: map[string]string{"agent": "child-agent", "task": "read marker"},
+		}),
+		toolReply("Reading", provider.ToolCall{
+			ID: "read_1", Name: "read_file",
+			Arguments: map[string]string{"path": "marker.txt"},
+		}),
+		textReply("child done"),
+		textReply("parent done"),
+	}}
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "parent-agent",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("parent run error = %v", err)
+	}
+	if result.Content != "parent done" {
+		t.Errorf("result.Content = %q, want parent done", result.Content)
+	}
+	reqs := prov.Requests()
+	if len(reqs) != 4 {
+		t.Fatalf("provider requests = %d, want 4", len(reqs))
+	}
+	res, ok := toolResultFor(reqs[2], "read_1")
+	if !ok {
+		t.Fatal("request 3 carries no result for read_1")
+	}
+	if res.IsError {
+		t.Fatalf("nested read_file failed: %s", res.Content)
+	}
+	if !strings.Contains(res.Content, "PROJECT_MARKER") {
+		t.Errorf("nested read_file result = %q, want PROJECT_MARKER from project root workdir", res.Content)
+	}
+	if strings.Contains(res.Content, "CWD_MARKER") {
+		t.Errorf("nested read_file result = %q, read process cwd instead of project root", res.Content)
+	}
+}
+
+func TestUntrustedProjectConfig_ExplicitWorkdirOverridePreserved(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	overrideDir := filepath.Join(parent, "override")
+	for _, dir := range []string{projectDir, overrideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Workdir:   overrideDir,
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("untrusted config with explicit Options.Workdir rejected: %v", err)
+	}
+	if result.DryRunInfo == nil || result.DryRunInfo.Workdir != overrideDir {
+		t.Fatalf("DryRunInfo = %+v, want explicit workdir %q", result.DryRunInfo, overrideDir)
+	}
+}
+
+func TestTrustedConfig_DefaultWorkdirStillUsesCWD(t *testing.T) {
+	workDir := t.TempDir()
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "trusted-agent", `name = "trusted-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+`)
+	t.Chdir(workDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "trusted-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("trusted config run error = %v", err)
+	}
+	if result.DryRunInfo == nil || result.DryRunInfo.Workdir != workDir {
+		t.Fatalf("DryRunInfo = %+v, want cwd workdir %q", result.DryRunInfo, workDir)
 	}
 }

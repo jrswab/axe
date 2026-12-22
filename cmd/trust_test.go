@@ -318,3 +318,47 @@ last_n = 1
 		t.Errorf("gc output = %q, want analysis", buf.String())
 	}
 }
+
+func TestGC_UntrustedMemoryPathLiteralDollarHome(t *testing.T) {
+	resetGCCmd(t)
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project$HOME")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	original := generateGCEntries(1)
+	if err := os.WriteFile(filepath.Join(projectDir, "mem.md"), []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeProjectCLIAgent(t, projectDir, "mem-agent", `name = "mem-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+
+[memory]
+enabled = true
+path = "mem.md"
+last_n = 1
+`)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_DATA_HOME", filepath.Join(parent, "data"))
+	t.Chdir(projectDir)
+
+	captured := ""
+	server := startGCMockServer(t, &captured, new(sync.Mutex), "analysis")
+	defer server.Close()
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", server.URL)
+
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(new(bytes.Buffer))
+	rootCmd.SetArgs([]string{"gc", "mem-agent", "--dry-run"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("gc with literal $HOME in project dir error = %v", err)
+	}
+	if !strings.Contains(buf.String(), "--- Analysis ---") {
+		t.Errorf("gc output = %q, want analysis (memory under literal $HOME project dir loaded)", buf.String())
+	}
+	if !strings.Contains(captured, "## ") {
+		t.Errorf("gc request did not include memory entries: %q", captured)
+	}
+}

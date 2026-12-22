@@ -899,3 +899,60 @@ func TestFiles_IntermediateSymlinkInsideWorkdirStillResolved(t *testing.T) {
 		t.Errorf("Files through intra-workdir symlinked directory = %+v, want alias/inner.txt", result)
 	}
 }
+
+func TestSkillWithin_SymlinkDotDotReadsOSResolvedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	root := t.TempDir()
+	linkTarget := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	correct := filepath.Join(root, "a", "skill.md")
+	wrong := filepath.Join(root, "skill.md")
+	if err := os.WriteFile(correct, []byte("CORRECT_OS_RESOLVED_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrong, []byte("WRONG_LEXICAL_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	attack := filepath.Join(root, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "skill.md"
+	got, err := SkillWithin(attack, root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", attack, err)
+	}
+	if got != "CORRECT_OS_RESOLVED_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", attack, got, "CORRECT_OS_RESOLVED_SKILL")
+	}
+}
+
+func TestFilesWithin_ProjectRootSymlinkAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real-project")
+	alias := filepath.Join(parent, "project-alias")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "notes.md"), []byte("inside alias root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := FilesWithin([]string{"*.md"}, alias, alias)
+	if err != nil {
+		t.Fatalf("FilesWithin through symlink alias root error = %v", err)
+	}
+	if len(result) != 1 || result[0].Path != "notes.md" || result[0].Content != "inside alias root" {
+		t.Errorf("FilesWithin through symlink alias root = %+v, want notes.md", result)
+	}
+}
