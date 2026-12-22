@@ -2,12 +2,15 @@ package resolve
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/jrswab/axe/internal/pathguard"
 )
 
 // --- ExpandPath Tests ---
@@ -594,6 +597,9 @@ func TestSkillWithin_SymlinkDotDotEscapeRejected(t *testing.T) {
 	got, err := SkillWithin(attack, projectDir, projectDir)
 	if err == nil {
 		t.Fatalf("SkillWithin(%q) = %q, want rejection", attack, got)
+	}
+	if !errors.Is(err, pathguard.ErrEscapesRoot) {
+		t.Fatalf("SkillWithin(%q) error = %v, want ErrEscapesRoot", attack, err)
 	}
 	if strings.Contains(got, "OUTSIDE_SECRET") {
 		t.Fatalf("SkillWithin(%q) leaked outside secret %q", attack, got)

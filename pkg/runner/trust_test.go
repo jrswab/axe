@@ -748,16 +748,14 @@ func TestUntrustedProjectConfig_SkillSymlinkDotDotEscapeRejected(t *testing.T) {
 	t.Chdir(projectDir)
 
 	stdout, stderr := newMockStdoutStderr()
-	result, err := run(context.Background(), Options{
+	_, err := run(context.Background(), Options{
 		AgentName: "proj-agent",
 		DryRun:    true,
 		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
 	}, nil)
-	if err == nil {
-		t.Fatalf("untrusted symlink+dotdot skill accepted, result = %+v", result)
-	}
+	trustErrorChecks(t, err, "skill")
 	if strings.Contains(err.Error(), "OUTSIDE_SECRET") {
 		t.Errorf("error leaked outside secret: %v", err)
 	}
@@ -765,7 +763,7 @@ func TestUntrustedProjectConfig_SkillSymlinkDotDotEscapeRejected(t *testing.T) {
 	// Trusted configs keep the old behavior, proving the payload would read
 	// the outside file without confinement.
 	stdout, stderr = newMockStdoutStderr()
-	result, err = run(context.Background(), Options{
+	result, err := run(context.Background(), Options{
 		AgentName:          "proj-agent",
 		TrustProjectAgents: true,
 		DryRun:             true,

@@ -50,7 +50,6 @@ type ceiling struct {
 type nestedRun struct {
 	call               provider.ToolCall
 	allowedAgents      []string
-	searchDirs         []string
 	searchPlan         []agent.SearchDir
 	agentsDir          string
 	allowedHosts       []string
@@ -106,7 +105,6 @@ func (t nestedTemplate) request(ctx context.Context, call provider.ToolCall) nes
 	return nestedRun{
 		call:                  call,
 		allowedAgents:         t.allowedAgents,
-		searchDirs:            agent.BuildSearchDirs(t.agentsDir, t.agentsBase),
 		searchPlan:            agent.BuildSearchDirsWithTrust(t.agentsDir, t.agentsBase),
 		agentsDir:             t.agentsDir,
 		allowedHosts:          t.allowedHosts,

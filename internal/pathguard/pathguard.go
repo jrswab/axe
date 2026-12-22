@@ -13,6 +13,9 @@ import (
 // ErrEscapesRoot identifies a path that resolves outside the allowed root.
 var ErrEscapesRoot = errors.New("path escapes project root")
 
+// @anchor:config-trust:policy ResolveWithin checks both cleaned and raw path
+// prefixes so symlink+.. payloads cannot escape project confinement.
+//
 // ResolveWithin resolves raw against base when raw is relative, then reports
 // whether the result stays inside root. It checks both the cleaned path and
 // symlinks in the longest existing prefix, so a symlink cannot escape root.
@@ -31,16 +34,34 @@ func ResolveWithin(root, base, raw string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("failed to resolve base directory %q: %w", base, err)
 		}
-		candidate = filepath.Join(absBase, candidate)
+		candidate = joinRaw(absBase, candidate)
 	}
-	candidate = filepath.Clean(candidate)
-	if !withinAbs(candidate, absRoot) {
+	cleaned := filepath.Clean(candidate)
+	if !withinAbs(cleaned, absRoot) {
 		return "", fmt.Errorf("%w: %q is outside %q", ErrEscapesRoot, raw, root)
 	}
+	if !withinAbs(EvalExistingPrefix(cleaned), EvalExistingPrefix(absRoot)) {
+		return "", fmt.Errorf("%w: %q resolves outside %q via symlink", ErrEscapesRoot, raw, root)
+	}
+	// Evaluate the raw path too, before Clean collapses components such as
+	// "link/.." that the OS resolves through the symlink before "..".
 	if !withinAbs(EvalExistingPrefix(candidate), EvalExistingPrefix(absRoot)) {
 		return "", fmt.Errorf("%w: %q resolves outside %q via symlink", ErrEscapesRoot, raw, root)
 	}
-	return candidate, nil
+	return cleaned, nil
+}
+
+// joinRaw joins base and raw without cleaning, preserving ".." components so
+// callers can evaluate the OS resolution of the raw path.
+func joinRaw(base, raw string) string {
+	if base == "" {
+		return raw
+	}
+	sep := string(filepath.Separator)
+	if strings.HasSuffix(base, sep) {
+		return base + raw
+	}
+	return base + sep + raw
 }
 
 // Within reports whether candidate stays inside root, checking both its
@@ -107,11 +128,11 @@ func evalExistingPrefix(path string, depth int) string {
 	var rest []string
 	cur := path
 	for {
-		parent := filepath.Dir(cur)
-		if parent == cur {
+		parent, base, ok := splitLastComponent(cur)
+		if !ok || parent == cur {
 			return path
 		}
-		rest = append(rest, filepath.Base(cur))
+		rest = append(rest, base)
 		cur = parent
 		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
 			resolvedPath := resolved
@@ -130,6 +151,31 @@ func evalExistingPrefix(path string, depth int) string {
 			return resolvedPath
 		}
 	}
+}
+
+// splitLastComponent splits path into its parent and last component without
+// cleaning the path, so raw ".." components survive the prefix walk.
+func splitLastComponent(path string) (parent, base string, ok bool) {
+	vol := filepath.VolumeName(path)
+	start := len(vol)
+	end := len(path)
+	for end > start && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	if end <= start {
+		return path, "", false
+	}
+	i := end - 1
+	for i >= start && !os.IsPathSeparator(path[i]) {
+		i--
+	}
+	if i < start {
+		return ".", path[:end], true
+	}
+	if i == start {
+		return path[:i+1], path[i+1 : end], true
+	}
+	return path[:i], path[i+1 : end], true
 }
 
 func staticPrefix(path string) string {

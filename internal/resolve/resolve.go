@@ -406,6 +406,19 @@ func SkillWithin(skillPath, configDir, projectRoot string) (string, error) {
 	return skill(skillPath, configDir, projectRoot)
 }
 
+// joinRaw joins base and raw without cleaning, preserving ".." components so
+// confined resolution can evaluate the OS resolution of the raw path.
+func joinRaw(base, raw string) string {
+	if base == "" {
+		return raw
+	}
+	sep := string(filepath.Separator)
+	if strings.HasSuffix(base, sep) {
+		return base + raw
+	}
+	return base + sep + raw
+}
+
 func skill(skillPath, configDir, projectRoot string) (string, error) {
 	if skillPath == "" {
 		return "", nil
@@ -430,7 +443,11 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 	// Step 1: Direct resolution.
 	resolved := skillPath
 	if !filepath.IsAbs(skillPath) {
-		resolved = filepath.Join(configDir, skillPath)
+		if projectRoot == "" {
+			resolved = filepath.Join(configDir, skillPath)
+		} else {
+			resolved = joinRaw(configDir, skillPath)
+		}
 	}
 	resolved, err = checkConfined(resolved)
 	if err != nil {

@@ -34,6 +34,8 @@ func TestResolveWithin(t *testing.T) {
 		{name: "absolute outside", raw: filepath.Join(outside, "file.txt"), wantErr: true},
 		{name: "symlink directory escape", raw: "link/file.txt", wantErr: true},
 		{name: "dangling symlink escape", raw: "dangling", wantErr: true},
+		{name: "raw symlink dotdot escape with missing tail", raw: "link/../outside/file", wantErr: true},
+		{name: "absolute raw symlink dotdot escape with missing tail", raw: filepath.Join(root, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "outside" + string(filepath.Separator) + "file", wantErr: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
