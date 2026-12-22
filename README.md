@@ -499,6 +499,8 @@ The `call_agent` tool is not listed in `tools` — it is automatically available
 
 All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sandboxed to the agent's working directory. Absolute paths, `..` traversal, and symlink escapes are rejected.
 
+For every config, trusted or not, agent `files` glob matches reached through intermediate symlinked directories that point outside the workdir are skipped (a `leak -> /outside` directory joined by a glob), so context files cannot read outside the workdir that way. A symlinked directory whose target stays inside the workdir keeps resolving.
+
 `run_command` keeps its best-effort heuristic guard by default and supports an opt-in Linux Landlock sandbox: set `command_sandbox = true` in agent TOML or `Options.CommandSandbox` in `pkg/runner`. It confines child reads and writes to the workdir, allows read+execute on the system runtime paths and read+write on `/dev`, makes `/proc` and outside files unreadable, blocks writes outside the workdir (such as `/tmp`), and keeps network access allowed. Because the runtime allowlist omits `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf` and CA certificate bundles, commands that need DNS resolution or CA trust may fail under the sandbox; raw IP connections work. It requires Linux 5.13+ with Landlock and fails with a hard, actionable error when unavailable. Because `HOME` is the workdir, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; this is expected. See [`docs/src/tools/built-in.md`](docs/src/tools/built-in.md#os-command-sandbox-opt-in).
 
 Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. An untrusted config that lists `run_command` in its effective built-in tools (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on and cannot disable it with `command_sandbox = false` or `Options.CommandSandbox`; where the sandbox is unavailable (Linux below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an actionable error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so the restriction does not apply. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
@@ -537,6 +539,13 @@ non-public addresses including loopback, RFC 1918 private, link-local, CGNAT
 dial time. Trusted configs keep the previous behavior. Use
 `--trust-project-agents` (or `Options.TrustProjectAgents`) to restore
 env-expanded headers and loopback/private MCP servers for project configs.
+
+For every config, trusted or not, configured MCP headers are never forwarded on
+a cross-host redirect: when a redirect target's host (hostname and effective
+port) differs from the configured server's, the configured headers are stripped
+from the redirected request, so credentials such as `Authorization` values
+cannot leak to another host. A redirect within the configured host still carries
+them.
 
 MCP tools are controlled entirely by `[[mcp_servers]]` — they are not listed in
 the `tools` field. If an MCP tool has the same name as an enabled built-in tool,
@@ -629,6 +638,8 @@ Every rejection names the offending field and `--trust-project-agents`. `axe run
 ### Smart Scaffolding
 
 `axe agents init <name>` writes to `<cwd>/axe/agents/` if that directory already exists, otherwise falls back to the global config directory.
+
+The agent name must not be empty and must not contain path separators, `..`, quotes, or control characters. Such names are rejected with an error before the name is joined into the config path or interpolated into the scaffolded TOML.
 
 ## Providers
 

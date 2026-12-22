@@ -440,9 +440,39 @@ func List(searchDirs []string) ([]AgentConfig, error) {
 	return agents, nil
 }
 
+// @anchor:config-trust:agent-name ValidateName rejects agent names that
+// could escape the agents directory or break out of the scaffolded TOML
+// string before the name is joined into a path or interpolated into TOML:
+// names containing path separators, "..", quotes, or control characters
+// (including an empty name) are refused with an actionable error.
+// Default-on for every caller of `axe agents init` and Scaffold.
+func ValidateName(name string) error {
+	if name == "" {
+		return errors.New(`invalid agent name "": name must not be empty`)
+	}
+	if strings.ContainsAny(name, `\/`) {
+		return fmt.Errorf("invalid agent name %q: name must not contain path separators", name)
+	}
+	if strings.Contains(name, "..") {
+		return fmt.Errorf(`invalid agent name %q: name must not contain ".."`, name)
+	}
+	if strings.ContainsAny(name, `"'`) {
+		return fmt.Errorf("invalid agent name %q: name must not contain quotes", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid agent name %q: name must not contain control characters", name)
+		}
+	}
+	return nil
+}
+
 // Scaffold returns a TOML template string for a new agent configuration.
 // The name argument is interpolated into the template.
 func Scaffold(name string) (string, error) {
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
 	tmpl := `name = "` + name + `"
 description = ""
 

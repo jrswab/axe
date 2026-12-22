@@ -79,17 +79,21 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 		return nil, err
 	}
 
+	parsedURL, parseErr := url.Parse(strings.TrimSpace(cfg.URL))
+	if parseErr != nil {
+		if opts.PublicHostsOnly {
+			return nil, projecttrust.FieldError(opts.Field, fmt.Errorf("invalid URL: %w", parseErr))
+		}
+		return nil, fmt.Errorf("connect MCP server %q: invalid URL: %w", cfg.Name, parseErr)
+	}
+
 	transportBase := http.RoundTripper(http.DefaultTransport)
 	if opts.PublicHostsOnly {
 		resolver := opts.Resolver
 		if resolver == nil {
 			resolver = net.DefaultResolver
 		}
-		parsed, parseErr := url.Parse(strings.TrimSpace(cfg.URL))
-		if parseErr != nil {
-			return nil, projecttrust.FieldError(opts.Field, fmt.Errorf("invalid URL: %w", parseErr))
-		}
-		host := parsed.Hostname()
+		host := parsedURL.Hostname()
 		if host == "" {
 			return nil, projecttrust.Error(opts.Field, "has no host")
 		}
@@ -127,7 +131,7 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 		transportBase = base
 	}
 
-	rt := &headerRoundTripper{base: transportBase, headers: headers}
+	rt := &headerRoundTripper{base: transportBase, headers: headers, configuredHost: hostKey(parsedURL)}
 	httpClient := &http.Client{Transport: rt}
 
 	var transport mcp.Transport
@@ -321,6 +325,13 @@ func prependTypeDescription(typeName, desc string) string {
 type headerRoundTripper struct {
 	base    http.RoundTripper
 	headers map[string]string
+	// @anchor:config-trust:redirect-headers Configured MCP headers are never
+	// forwarded on a cross-host redirect. configuredHost is the host key (see
+	// hostKey) of the configured server URL; configured headers are applied
+	// only to requests whose host key matches it and stripped from every
+	// other request, because the HTTP client calls RoundTrip once per
+	// redirect hop. Default-on for every config, trusted or not.
+	configuredHost string
 	// limitedBody holds the flag of the most recent response body whose read
 	// hit maxMCPBodyBytes. The go-sdk streamable and SSE readers replace a
 	// body read error with a generic "request terminated without response",
@@ -377,10 +388,37 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 
 func (c *cappedBody) Close() error { return c.rc.Close() }
 
+// hostKey returns the host identity of a URL for configured-header policy:
+// the hostname plus the effective port (an explicit port, or the scheme's
+// default). Two URLs share a host key only when both the hostname and the
+// effective port match, so a redirect to a different host or port is
+// treated as cross-host and never receives configured headers.
+func hostKey(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
 func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
-	for key, value := range h.headers {
-		clone.Header.Set(key, value)
+	if hostKey(req.URL) == h.configuredHost {
+		for key, value := range h.headers {
+			clone.Header.Set(key, value)
+		}
+	} else {
+		// Cross-host redirect: configured headers (credentials) must never
+		// reach the redirect target, including copies the HTTP client may
+		// have carried over from the original request.
+		for key := range h.headers {
+			clone.Header.Del(key)
+		}
 	}
 
 	base := h.base

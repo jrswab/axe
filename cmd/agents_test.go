@@ -810,3 +810,53 @@ sub_agents = ["helper"]
 		t.Errorf("Tools: (pos %d) should appear before Sub-Agents: (pos %d)", toolsIdx, subAgentsIdx)
 	}
 }
+
+func TestAgentsInit_RejectsMaliciousNames(t *testing.T) {
+	tests := []struct {
+		label string
+		name  func(tmpDir string) string
+	}{
+		{label: "traversal", name: func(string) string { return "../evil" }},
+		{label: "slash", name: func(string) string { return "a/b" }},
+		{label: "dotdot", name: func(string) string { return ".." }},
+		{label: "double quote", name: func(string) string { return `a"b` }},
+		{label: "nul byte", name: func(string) string { return "evil\x00name" }},
+		{label: "newline", name: func(string) string { return "evil\nname" }},
+		{label: "absolute path", name: func(tmpDir string) string { return filepath.Join(tmpDir, "abs-evil") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", tmpDir)
+			agentsDir := filepath.Join(tmpDir, "axe", "agents")
+			if err := os.MkdirAll(agentsDir, 0755); err != nil {
+				t.Fatalf("failed to create agents dir: %v", err)
+			}
+			name := tt.name(tmpDir)
+
+			buf := new(bytes.Buffer)
+			rootCmd.SetOut(buf)
+			rootCmd.SetErr(new(bytes.Buffer))
+			rootCmd.SetArgs([]string{"agents", "init", name})
+
+			err := rootCmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for name %q, got nil (output %q)", name, buf.String())
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") {
+				t.Errorf("error = %q, want to contain 'invalid agent name'", err.Error())
+			}
+
+			var created []string
+			_ = filepath.WalkDir(tmpDir, func(path string, d os.DirEntry, walkErr error) error {
+				if walkErr == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".toml") {
+					created = append(created, path)
+				}
+				return nil
+			})
+			if len(created) != 0 {
+				t.Errorf("name %q created config files: %v", name, created)
+			}
+		})
+	}
+}

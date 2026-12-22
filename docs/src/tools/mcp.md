@@ -12,6 +12,8 @@ headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs onl
 
 At startup, axe connects to each declared server, discovers available tools via `tools/list`, and makes them available to the LLM alongside built-in tools.
 
+For every config, trusted or not, configured headers are never forwarded on a cross-host redirect: when a redirect target's host (hostname and effective port) differs from the configured server's, the configured headers are stripped from the redirected request. A redirect within the configured host still carries them.
+
 ## Configuration Fields
 
 | Field | Required | Description |

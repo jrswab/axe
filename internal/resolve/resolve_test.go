@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -704,5 +705,126 @@ func TestBuildSystemPrompt_FilesOnly(t *testing.T) {
 	}
 	if !strings.Contains(result, "### readme.md\n```md\n# Hello\n```") {
 		t.Errorf("expected readme.md formatted with fenced code block, got %q", result)
+	}
+}
+
+func TestFiles_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The audit repro: a symlinked directory inside the workdir pointing
+	// outside it, reached by a glob.
+	if err := os.Symlink(outside, filepath.Join(workdir, "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		patterns  []string
+		wantPaths []string
+	}{
+		{"glob through symlinked directory", []string{"leak/*.txt"}, nil},
+		{"direct name through symlinked directory", []string{"leak/secret.txt"}, nil},
+		{"leak pattern plus workdir file", []string{"leak/*.txt", "*.txt"}, []string{"local.txt"}},
+		{"double star does not cross symlinked directory", []string{"**/*.txt"}, []string{"local.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Files(tt.patterns, workdir)
+			if err != nil {
+				t.Fatalf("Files(%q) unexpected error: %v", tt.patterns, err)
+			}
+			var got []string
+			for _, f := range result {
+				if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+					t.Fatalf("Files(%q) leaked outside content via match %q", tt.patterns, f.Path)
+				}
+				got = append(got, f.Path)
+			}
+			if !slices.Equal(got, tt.wantPaths) {
+				t.Errorf("Files(%q) paths = %v, want %v", tt.patterns, got, tt.wantPaths)
+			}
+		})
+	}
+}
+
+func TestFilesWithin_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workdir, "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even when the project root (parent) contains the outside directory, a
+	// match that escapes the workdir through the symlinked directory is
+	// skipped, keeping Files and FilesWithin consistent.
+	result, err := FilesWithin([]string{"leak/*.txt", "*.txt"}, workdir, parent)
+	if err != nil {
+		t.Fatalf("FilesWithin unexpected error: %v", err)
+	}
+	var got []string
+	for _, f := range result {
+		if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+			t.Fatalf("FilesWithin leaked outside content via match %q", f.Path)
+		}
+		got = append(got, f.Path)
+	}
+	if !slices.Equal(got, []string{"local.txt"}) {
+		t.Errorf("FilesWithin paths = %v, want [local.txt]", got)
+	}
+}
+
+func TestFiles_IntermediateSymlinkInsideWorkdirStillResolved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "real", "inner.txt"), []byte("inner"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A symlinked directory whose target stays inside the workdir is a
+	// legitimate alias; matches through it must keep resolving.
+	if err := os.Symlink(filepath.Join(workdir, "real"), filepath.Join(workdir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Files([]string{"alias/*.txt"}, workdir)
+	if err != nil {
+		t.Fatalf("Files unexpected error: %v", err)
+	}
+	if len(result) != 1 || result[0].Path != "alias/inner.txt" || result[0].Content != "inner" {
+		t.Errorf("Files through intra-workdir symlinked directory = %+v, want alias/inner.txt", result)
 	}
 }

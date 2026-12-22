@@ -235,9 +235,13 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 			},
 		},
 		{
+			// Milestone 006: the files intermediate symlink-directory fix is
+			// default-on for every config, trusted or not, so even the trusted
+			// path skips matches reached through the `leak -> outside`
+			// directory instead of leaking them.
 			name:             "files intermediate symlink directory escape",
 			field:            "files",
-			wantTrustedFiles: []string{"leak/mem.md", "leak/secret.txt"},
+			wantTrustedFiles: []string{},
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				if err := os.Symlink(outsideDir, filepath.Join(projectDir, "leak")); err != nil {
 					t.Fatal(err)

@@ -69,6 +69,13 @@ type FileContent struct {
 	Content string
 }
 
+// @anchor:config-trust:files-glob Skip any files match whose real path
+// resolves outside the workdir, including matches reached through
+// intermediate symlinked directories (a `leak -> /outside` directory joined
+// by a glob), matching the documented promise below. Default-on for every
+// config, trusted or not; untrusted configs additionally reject patterns
+// and matches outside the project root via FilesWithin.
+//
 // Files resolves file glob patterns relative to workdir and returns their contents.
 // It supports simple globs (via filepath.Glob) and ** patterns (via filepath.WalkDir).
 // Binary files, symlinks pointing outside workdir, and duplicates are skipped.
@@ -155,8 +162,12 @@ func files(patterns []string, workdir, root string, confined bool) ([]FileConten
 				continue
 			}
 
-			// Check if symlink points outside workdir
-			if isSymlinkOutside(absPath, absWorkdir) {
+			// Skip matches that resolve outside the workdir through symlinks:
+			// a final-component symlink pointing outside, or a match reached
+			// through an intermediate symlinked directory (a `leak -> /outside`
+			// directory joined by a glob). Within checks the cleaned path and
+			// the symlink-resolved real path, so both forms are covered.
+			if !pathguard.Within(absWorkdir, absPath) {
 				continue
 			}
 
@@ -274,31 +285,6 @@ func matchParts(patParts, pathParts []string) bool {
 	}
 
 	return len(patParts) == 0 && len(pathParts) == 0
-}
-
-// isSymlinkOutside checks if a path is a symlink that resolves outside the workdir.
-func isSymlinkOutside(path, absWorkdir string) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-
-	if info.Mode()&os.ModeSymlink == 0 {
-		return false
-	}
-
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return true // can't resolve, skip to be safe
-	}
-
-	absTarget, err := filepath.Abs(target)
-	if err != nil {
-		return true
-	}
-
-	// Check if target is within workdir
-	return !strings.HasPrefix(absTarget, absWorkdir+string(filepath.Separator)) && absTarget != absWorkdir
 }
 
 // readTextFile reads a file and returns its content, or an error if it's binary.

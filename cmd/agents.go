@@ -145,6 +145,12 @@ var agentsInitCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
 
+		// Validate the name before it is joined into a path or interpolated
+		// into the scaffolded TOML; malicious names must never reach either.
+		if err := agent.ValidateName(name); err != nil {
+			return err
+		}
+
 		flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
 
 		cwd, err := os.Getwd()

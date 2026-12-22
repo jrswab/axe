@@ -125,6 +125,8 @@ A sub-agent does not inherit its parent's artifact directory or settings; it use
 
 ### Path Security and Untrusted Project Configs
 
+For every config, trusted or not, `files` glob matches reached through intermediate symlinked directories that point outside the workdir are skipped (a `leak -> /outside` directory joined by a glob), matching the long-documented promise that symlinks pointing outside the workdir are skipped. A symlinked directory whose target stays inside the workdir keeps resolving.
+
 Agents loaded from the global config directory (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, or `Options.AgentsDirs` are trusted and keep the full path behavior: `workdir`, `skill`, `memory.path`, and `artifacts.dir` may be absolute or outside the project, and `files` globs resolve from `workdir`.
 
 Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (including sub-agents) are untrusted by default. Their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected with an error naming the field and `--trust-project-agents`. Relative `skill` paths resolve from the config directory (`$XDG_CONFIG_HOME/axe/skills/...` or bare-name lookup), so an untrusted project config needs an absolute `skill` path inside the project root (or `--trust-project-agents`). `axe gc` applies the same `memory.path` confinement. An untrusted config that lists `run_command` in its effective built-in tools (the TOML `tools` field, or `Options.Tools` when set) may use it only with the command sandbox forced on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux kernels below 5.13 or without Landlock, and macOS before `sandbox-exec` support), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply. The flag (or `Options.TrustProjectAgents`) applies to the whole run including nested sub-agents and restores the trusted behavior.
@@ -132,6 +134,8 @@ Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (incl
 ### MCP Servers
 
 MCP servers are declared in `[[mcp_servers]]` with a `name`, `url`, `transport`, and optional `headers`; header values support `${ENV_VAR}` expansion for trusted configs.
+
+For every config, trusted or not, configured headers are never forwarded on a cross-host redirect: when a redirect target's host (hostname and effective port) differs from the configured server's, the configured headers are stripped from the redirected request, so credentials such as `Authorization` values cannot leak to another host. A redirect within the configured host still carries them.
 
 For untrusted auto-discovered project configs:
 
