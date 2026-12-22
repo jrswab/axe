@@ -214,6 +214,12 @@ var agentsEditCmd = &cobra.Command{
 
 		name := args[0]
 
+		// Same pre-join validation as `agents init`: a malicious name must
+		// never reach the path join that selects which config $EDITOR opens.
+		if err := agent.ValidateName(name); err != nil {
+			return err
+		}
+
 		flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
 
 		cwd, err := os.Getwd()

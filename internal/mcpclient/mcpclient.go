@@ -389,10 +389,12 @@ func (c *cappedBody) Read(p []byte) (int, error) {
 func (c *cappedBody) Close() error { return c.rc.Close() }
 
 // hostKey returns the host identity of a URL for configured-header policy:
-// the hostname plus the effective port (an explicit port, or the scheme's
-// default). Two URLs share a host key only when both the hostname and the
-// effective port match, so a redirect to a different host or port is
-// treated as cross-host and never receives configured headers.
+// the lowercased hostname plus the effective port (an explicit port, or the
+// scheme's default). Two URLs share a host key only when both the hostname
+// and the effective port match, so a redirect to a different host or port is
+// treated as cross-host and never receives configured headers. Hostnames
+// are compared case-insensitively (RFC 3986 section 6.2.2.1), so a redirect
+// that only differs in hostname casing keeps its configured host.
 func hostKey(u *url.URL) string {
 	port := u.Port()
 	if port == "" {
@@ -403,7 +405,7 @@ func hostKey(u *url.URL) string {
 			port = "80"
 		}
 	}
-	return net.JoinHostPort(u.Hostname(), port)
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {

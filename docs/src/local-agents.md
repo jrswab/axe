@@ -48,4 +48,4 @@ Every rejection names the offending field and `--trust-project-agents`. Use `axe
 
 `axe agents init <name>` writes to `<cwd>/axe/agents/` if that directory already exists, otherwise falls back to the global config directory.
 
-The agent name must not be empty and must not contain path separators, `..`, quotes, or control characters. Such names are rejected with an error before the name is joined into the config path or interpolated into the scaffolded TOML, so a name like `../evil` cannot escape the agents directory and a quote cannot break out of the TOML `name` string.
+The agent name must not be empty and must not contain path separators, `..`, quotes, or control characters. Such names are rejected with an error before the name is joined into the config path or interpolated into the scaffolded TOML, so a name like `../evil` cannot escape the agents directory and a quote cannot break out of the TOML `name` string. `axe agents edit <name>` validates the name the same way, before it is joined into the config path that `$EDITOR` opens.

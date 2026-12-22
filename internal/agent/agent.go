@@ -445,7 +445,8 @@ func List(searchDirs []string) ([]AgentConfig, error) {
 // string before the name is joined into a path or interpolated into TOML:
 // names containing path separators, "..", quotes, or control characters
 // (including an empty name) are refused with an actionable error.
-// Default-on for every caller of `axe agents init` and Scaffold.
+// Default-on for every caller of `axe agents init`, `axe agents edit`, and
+// Scaffold.
 func ValidateName(name string) error {
 	if name == "" {
 		return errors.New(`invalid agent name "": name must not be empty`)

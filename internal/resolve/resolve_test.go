@@ -762,6 +762,77 @@ func TestFiles_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
 	}
 }
 
+func TestFiles_MultiHopAndNestedSymlinkDirectoryLeaksSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Multi-hop chain: link1 -> link2 -> outside. Neither symlink escapes
+	// the workdir on its own cleaned path; only resolving the full chain
+	// reveals the escape.
+	if err := os.Symlink(outside, filepath.Join(workdir, "link2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("link2", filepath.Join(workdir, "link1")); err != nil {
+		t.Fatal(err)
+	}
+	// Nested form: a real subdirectory containing a symlinked directory
+	// that points outside, reached by a glob through the real directory.
+	if err := os.MkdirAll(filepath.Join(workdir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "sub", "inside.txt"), []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workdir, "sub", "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		patterns  []string
+		wantPaths []string
+	}{
+		{"multi-hop symlink chain", []string{"link1/*.txt"}, nil},
+		{"multi-hop direct name", []string{"link1/secret.txt"}, nil},
+		{"nested symlinked directory glob", []string{"sub/leak/*.txt"}, nil},
+		{"nested direct name", []string{"sub/leak/secret.txt"}, nil},
+		{"real nested directory still matches", []string{"sub/*.txt"}, []string{"sub/inside.txt"}},
+		{"double star skips both forms", []string{"**/*.txt"}, []string{"local.txt", "sub/inside.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Files(tt.patterns, workdir)
+			if err != nil {
+				t.Fatalf("Files(%q) unexpected error: %v", tt.patterns, err)
+			}
+			var got []string
+			for _, f := range result {
+				if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+					t.Fatalf("Files(%q) leaked outside content via match %q", tt.patterns, f.Path)
+				}
+				got = append(got, f.Path)
+			}
+			if !slices.Equal(got, tt.wantPaths) {
+				t.Errorf("Files(%q) paths = %v, want %v", tt.patterns, got, tt.wantPaths)
+			}
+		})
+	}
+}
+
 func TestFilesWithin_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink tests unreliable on Windows")

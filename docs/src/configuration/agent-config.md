@@ -135,7 +135,7 @@ Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (incl
 
 MCP servers are declared in `[[mcp_servers]]` with a `name`, `url`, `transport`, and optional `headers`; header values support `${ENV_VAR}` expansion for trusted configs.
 
-For every config, trusted or not, configured headers are never forwarded on a cross-host redirect: when a redirect target's host (hostname and effective port) differs from the configured server's, the configured headers are stripped from the redirected request, so credentials such as `Authorization` values cannot leak to another host. A redirect within the configured host still carries them.
+For every config, trusted or not, configured headers are never forwarded on a cross-host redirect: when a redirect target's host (hostname, compared case-insensitively, and effective port) differs from the configured server's, the configured headers are stripped from the redirected request, so credentials such as `Authorization` values cannot leak to another host. A redirect within the configured host still carries them.
 
 For untrusted auto-discovered project configs:
 

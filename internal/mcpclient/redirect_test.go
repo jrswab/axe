@@ -161,6 +161,16 @@ func TestHeaderRoundTripper_CrossHostRedirectPolicy(t *testing.T) {
 			wantKept:  true,
 		},
 		{
+			name:      "same host with different hostname casing keeps headers",
+			targetURL: "https://CONFIGURED.example/mcp",
+			wantKept:  true,
+		},
+		{
+			name:      "different host with different hostname casing strips headers",
+			targetURL: "https://OTHER.example/mcp",
+			wantKept:  false,
+		},
+		{
 			name:      "different host strips configured headers",
 			targetURL: "https://other.example/mcp",
 			wantKept:  false,
