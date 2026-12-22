@@ -277,6 +277,18 @@ func nestedCommands(operands []string) []string {
 				}
 				break
 			}
+			// Once -c was seen, a '-'/'+'-prefixed token may be the command
+			// string itself rather than an option: 'sh -c '-x; cmd'' hands the
+			// shell a command string that starts with '-', and a required-option
+			// argument convention consumes the token after -c regardless of a
+			// leading '-'. Capture it as a nested candidate and keep scanning:
+			// when the shell instead parses the token as an option ('sh -c -x
+			// 'cmd''), the first non-option operand below is still the command
+			// string, and a token consumed as a trailing -o option name is
+			// skipped before it is ever seen here.
+			if hasC {
+				nested = append(nested, arg)
+			}
 			// Scan the flag cluster before any attached option name. -o/-O (and
 			// +o/+O) consume the rest of the token as an attached option name
 			// ('zsh -oerrexit'), so a 'c' there is option-name text, not the -c
