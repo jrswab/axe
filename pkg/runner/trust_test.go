@@ -3,11 +3,16 @@ package runner
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/tool"
 )
@@ -32,38 +37,92 @@ func trustErrorChecks(t *testing.T, err error, field string) {
 		t.Errorf("error type = %T, want ConfigError: %v", err, err)
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, field) {
-		t.Errorf("error = %q, want it to name field %q", msg, field)
+	if !strings.Contains(msg, ": "+field+" ") && !strings.Contains(msg, ": "+field+":") {
+		t.Errorf("error = %q, want it to name field %q after the rejection prefix", msg, field)
 	}
 	if !strings.Contains(msg, "--trust-project-agents") {
 		t.Errorf("error = %q, want it to name --trust-project-agents", msg)
 	}
 }
 
+type staticHostResolver struct {
+	ip net.IP
+}
+
+func (r staticHostResolver) LookupIPAddr(_ context.Context, _ string) ([]net.IPAddr, error) {
+	return []net.IPAddr{{IP: r.ip}}, nil
+}
+
+type sequenceHostResolver struct {
+	mu    sync.Mutex
+	calls int
+	ips   []net.IP
+}
+
+func (r *sequenceHostResolver) LookupIPAddr(_ context.Context, _ string) ([]net.IPAddr, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	idx := r.calls
+	r.calls++
+	if idx >= len(r.ips) {
+		idx = len(r.ips) - 1
+	}
+	return []net.IPAddr{{IP: r.ips[idx]}}, nil
+}
+
+func (r *sequenceHostResolver) Calls() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+type failingHostResolver struct{}
+
+func (failingHostResolver) LookupIPAddr(_ context.Context, _ string) ([]net.IPAddr, error) {
+	return nil, fmt.Errorf("offline DNS")
+}
+
+func setMCPHostSeams(t *testing.T, resolver hostcheck.Resolver, dial func(ctx context.Context, network, addr string) (net.Conn, error)) {
+	t.Helper()
+	oldResolver := mcpHostResolver
+	oldDial := mcpHostDialContext
+	mcpHostResolver = resolver
+	mcpHostDialContext = dial
+	t.Cleanup(func() {
+		mcpHostResolver = oldResolver
+		mcpHostDialContext = oldDial
+	})
+}
+
 func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 	type testCase struct {
-		name      string
-		field     string
-		buildTOML func(t *testing.T, projectDir, outsideDir string) string
+		name               string
+		field              string
+		wantTrustedWorkdir func(projectDir, outsideDir string) string
+		wantTrustedFiles   []string
+		buildTOML          func(t *testing.T, projectDir, outsideDir string) string
 	}
 	cases := []testCase{
 		{
-			name:  "workdir absolute outside",
-			field: "workdir",
+			name:               "workdir absolute outside",
+			field:              "workdir",
+			wantTrustedWorkdir: func(projectDir, outsideDir string) string { return outsideDir },
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				return fmt.Sprintf("name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = %q\n", outsideDir)
 			},
 		},
 		{
-			name:  "workdir traversal escape",
-			field: "workdir",
+			name:               "workdir traversal escape",
+			field:              "workdir",
+			wantTrustedWorkdir: func(projectDir, outsideDir string) string { return "../outside" },
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				return "name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = \"../outside\"\n"
 			},
 		},
 		{
-			name:  "workdir symlink escape",
-			field: "workdir",
+			name:               "workdir symlink escape",
+			field:              "workdir",
+			wantTrustedWorkdir: func(projectDir, outsideDir string) string { return "worklink" },
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				if err := os.Symlink(outsideDir, filepath.Join(projectDir, "worklink")); err != nil {
 					t.Fatal(err)
@@ -122,6 +181,19 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 			},
 		},
 		{
+			name:  "memory path multi-hop symlink escape",
+			field: "memory.path",
+			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
+				if err := os.Symlink("link2", filepath.Join(projectDir, "link1")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link2")); err != nil {
+					t.Fatal(err)
+				}
+				return "name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n[memory]\nenabled = true\npath = \"link1/mem.md\"\n"
+			},
+		},
+		{
 			name:  "artifacts dir absolute outside",
 			field: "artifacts.dir",
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
@@ -135,26 +207,37 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 				if err := os.Symlink(outsideDir, filepath.Join(projectDir, "artlink")); err != nil {
 					t.Fatal(err)
 				}
-				return "name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n[artifacts]\nenabled = true\ndir = \"artlink\"\n"
+				return "name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n[artifacts]\nenabled = true\ndir = \"artlink/artifacts\"\n"
 			},
 		},
 		{
-			name:  "files absolute outside",
-			field: "files",
+			name:             "files absolute inside project root outside workdir",
+			field:            "files",
+			wantTrustedFiles: []string{},
+			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
+				return fmt.Sprintf("name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nworkdir = \"sub\"\nfiles = [%q]\n", filepath.Join(projectDir, "notes.txt"))
+			},
+		},
+		{
+			name:             "files absolute outside",
+			field:            "files",
+			wantTrustedFiles: []string{},
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				return fmt.Sprintf("name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nfiles = [%q]\n", filepath.Join(outsideDir, "secret.txt"))
 			},
 		},
 		{
-			name:  "files traversal escape",
-			field: "files",
+			name:             "files traversal escape",
+			field:            "files",
+			wantTrustedFiles: []string{},
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				return "name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nfiles = [\"../outside/secret.txt\"]\n"
 			},
 		},
 		{
-			name:  "files intermediate symlink directory escape",
-			field: "files",
+			name:             "files intermediate symlink directory escape",
+			field:            "files",
+			wantTrustedFiles: []string{"leak/mem.md", "leak/secret.txt"},
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				if err := os.Symlink(outsideDir, filepath.Join(projectDir, "leak")); err != nil {
 					t.Fatal(err)
@@ -163,8 +246,9 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 			},
 		},
 		{
-			name:  "files final symlink escape",
-			field: "files",
+			name:             "files final symlink escape",
+			field:            "files",
+			wantTrustedFiles: []string{},
 			buildTOML: func(t *testing.T, projectDir, outsideDir string) string {
 				if err := os.Symlink(filepath.Join(outsideDir, "secret.txt"), filepath.Join(projectDir, "link.txt")); err != nil {
 					t.Fatal(err)
@@ -183,6 +267,12 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(projectDir, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(projectDir, "notes.txt"), []byte("inside note"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
@@ -217,8 +307,43 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 			if err != nil {
 				t.Fatalf("trusted project run error = %v, want success", err)
 			}
-			if result == nil || !result.DryRun {
-				t.Fatalf("trusted project result = %+v, want dry-run result", result)
+			if result == nil || !result.DryRun || result.DryRunInfo == nil {
+				t.Fatalf("trusted project result = %+v, want dry-run result with info", result)
+			}
+			info := result.DryRunInfo
+			switch tc.field {
+			case "workdir":
+				if want := tc.wantTrustedWorkdir(projectDir, outsideDir); info.Workdir != want {
+					t.Errorf("trusted Workdir = %q, want %q", info.Workdir, want)
+				}
+			case "skill":
+				if info.Skill != "OUTSIDE_SECRET" {
+					t.Errorf("trusted Skill = %q, want OUTSIDE_SECRET", info.Skill)
+				}
+			case "memory.path":
+				if !info.MemoryEnabled || !strings.Contains(info.Memory, "## entry") {
+					t.Errorf("trusted MemoryEnabled = %v, Memory = %q, want loaded entry", info.MemoryEnabled, info.Memory)
+				}
+			case "files":
+				if !slices.Equal(info.Files, tc.wantTrustedFiles) {
+					t.Errorf("trusted Files = %v, want %v", info.Files, tc.wantTrustedFiles)
+				}
+			case "artifacts.dir":
+				prov := &seamProvider{replies: []seamReply{textReply("Done")}}
+				stdout, stderr = newMockStdoutStderr()
+				if _, err := run(context.Background(), Options{
+					AgentName:          "proj-agent",
+					TrustProjectAgents: true,
+					Stdin:              strings.NewReader(""),
+					Stdout:             stdout,
+					Stderr:             stderr,
+				}, nestedSeam(t, prov)); err != nil {
+					t.Fatalf("trusted project non-dry-run error = %v", err)
+				}
+				artifactsDir := filepath.Join(outsideDir, "artifacts")
+				if fi, statErr := os.Stat(artifactsDir); statErr != nil || !fi.IsDir() {
+					t.Errorf("trusted artifacts.dir = %q not created: %v", artifactsDir, statErr)
+				}
 			}
 		})
 	}
@@ -226,12 +351,13 @@ func TestUntrustedProjectConfig_PathConfinement(t *testing.T) {
 
 func TestUntrustedProjectConfig_AllowsContainedPaths(t *testing.T) {
 	projectDir := t.TempDir()
-	outsideDir := t.TempDir()
-	_ = outsideDir
 	if err := os.MkdirAll(filepath.Join(projectDir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(projectDir, "notes.txt"), []byte("inside"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectDir, "sub", "inside.txt"), []byte("inside workdir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "mem.md"), []byte("## entry\n**Task:** prior\n**Result:** done\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	skillPath := filepath.Join(projectDir, "SKILL.md")
@@ -242,7 +368,7 @@ func TestUntrustedProjectConfig_AllowsContainedPaths(t *testing.T) {
 model = "anthropic/claude-sonnet-4-20250514"
 workdir = "sub"
 skill = %q
-files = ["../notes.txt"]
+files = ["inside.txt"]
 
 [memory]
 enabled = true
@@ -269,8 +395,35 @@ dir = "artifacts"
 	if result.DryRunInfo == nil {
 		t.Fatal("missing dry-run info")
 	}
-	if want := filepath.Join(projectDir, "sub"); result.DryRunInfo.Workdir != want {
-		t.Errorf("Workdir = %q, want %q", result.DryRunInfo.Workdir, want)
+	info := result.DryRunInfo
+	if want := filepath.Join(projectDir, "sub"); info.Workdir != want {
+		t.Errorf("Workdir = %q, want %q", info.Workdir, want)
+	}
+	if info.Skill != "project skill" {
+		t.Errorf("Skill = %q, want project skill", info.Skill)
+	}
+	if len(info.Files) != 1 || info.Files[0] != "inside.txt" {
+		t.Errorf("Files = %v, want [inside.txt]", info.Files)
+	}
+	if !info.MemoryEnabled || !strings.Contains(info.Memory, "prior") {
+		t.Errorf("MemoryEnabled = %v, Memory = %q, want loaded memory entry", info.MemoryEnabled, info.Memory)
+	}
+
+	// Artifacts are only resolved on a non-dry run; the contained relative
+	// artifacts.dir must resolve under the workdir and be created there.
+	prov := &seamProvider{replies: []seamReply{textReply("Done")}}
+	stdout, stderr = newMockStdoutStderr()
+	if _, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov)); err != nil {
+		t.Fatalf("contained project non-dry-run error = %v", err)
+	}
+	artifactsDir := filepath.Join(projectDir, "sub", "artifacts")
+	if fi, statErr := os.Stat(artifactsDir); statErr != nil || !fi.IsDir() {
+		t.Errorf("artifacts dir %q not created: %v", artifactsDir, statErr)
 	}
 }
 
@@ -374,14 +527,14 @@ headers = { Authorization = "Bearer ${MCP_TEST_TOKEN}" }
 	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
 	t.Chdir(projectDir)
 
+	prov := &seamProvider{replies: []seamReply{textReply("Done")}}
 	stdout, stderr := newMockStdoutStderr()
 	_, err := run(context.Background(), Options{
 		AgentName: "proj-agent",
-		DryRun:    true,
 		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
-	}, nil)
+	}, nestedSeam(t, prov))
 	trustErrorChecks(t, err, "mcp_servers[0].headers.Authorization")
 	if strings.Contains(err.Error(), "tok-secret") {
 		t.Errorf("error leaked expanded header value: %v", err)
@@ -391,7 +544,7 @@ headers = { Authorization = "Bearer ${MCP_TEST_TOKEN}" }
 	}
 
 	// Trust flag restores env expansion and loopback connections.
-	prov := &seamProvider{replies: []seamReply{textReply("Done")}}
+	prov = &seamProvider{replies: []seamReply{textReply("Done")}}
 	stdout, stderr = newMockStdoutStderr()
 	_, err = run(context.Background(), Options{
 		AgentName:          "proj-agent",
@@ -436,19 +589,195 @@ transport = "streamable-http"
 			setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
 			t.Chdir(projectDir)
 
+			prov := &seamProvider{replies: []seamReply{textReply("Done")}}
 			stdout, stderr := newMockStdoutStderr()
 			_, err := run(context.Background(), Options{
 				AgentName: "proj-agent",
-				DryRun:    true,
 				Stdin:     strings.NewReader(""),
 				Stdout:    stdout,
 				Stderr:    stderr,
-			}, nil)
+			}, nestedSeam(t, prov))
 			trustErrorChecks(t, err, "mcp_servers[0].url")
 		})
 	}
 	if got := recorder.count.Load(); got != 0 {
 		t.Errorf("untrusted config connected to MCP server %d times, want 0", got)
+	}
+}
+
+func TestUntrustedProjectConfig_MCPHostResolutionFailureAllowsLoad(t *testing.T) {
+	setMCPHostSeams(t, failingHostResolver{}, nil)
+	projectDir := t.TempDir()
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = []
+
+[[mcp_servers]]
+name = "offline"
+url = "http://offline.example/mcp"
+transport = "streamable-http"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("dry-run with unresolvable host rejected: %v", err)
+	}
+	if result.DryRunInfo == nil || len(result.DryRunInfo.MCPServers) != 1 || !strings.Contains(result.DryRunInfo.MCPServers[0], "http://offline.example/mcp") {
+		t.Fatalf("dry-run info = %+v, want offline MCP server listed", result.DryRunInfo)
+	}
+}
+
+func TestUntrustedProjectConfig_PublicMCPHostAllowed(t *testing.T) {
+	server, recorder := newMCPServersTestServer(t, "mcp_echo")
+	localAddr := strings.TrimPrefix(server.URL, "http://")
+	_, port, err := net.SplitHostPort(localAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dialed atomic.Bool
+	setMCPHostSeams(t, staticHostResolver{ip: net.ParseIP("8.8.8.8")}, func(ctx context.Context, network, _ string) (net.Conn, error) {
+		dialed.Store(true)
+		return (&net.Dialer{}).DialContext(ctx, network, localAddr)
+	})
+	projectDir := t.TempDir()
+	writeProjectAgent(t, projectDir, "proj-agent", fmt.Sprintf(`name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = []
+
+[[mcp_servers]]
+name = "public"
+url = "http://localhost:%s/mcp"
+transport = "streamable-http"
+`, port))
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	prov := &seamProvider{replies: []seamReply{textReply("Done")}}
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	if err != nil {
+		t.Fatalf("public MCP host rejected or failed to connect: %v", err)
+	}
+	if result.Content != "Done" {
+		t.Errorf("result.Content = %q, want Done", result.Content)
+	}
+	if !dialed.Load() {
+		t.Error("expected public host dial through the seam")
+	}
+	if got := recorder.count.Load(); got == 0 {
+		t.Error("expected MCP server to receive the connection")
+	}
+}
+
+func TestUntrustedProjectConfig_MCPHostDialTimeCheck(t *testing.T) {
+	resolver := &sequenceHostResolver{ips: []net.IP{
+		net.ParseIP("8.8.8.8"),   // load-time check
+		net.ParseIP("8.8.8.8"),   // connect-time check
+		net.ParseIP("127.0.0.1"), // dial-time check (rebinding)
+	}}
+	var dialed atomic.Bool
+	setMCPHostSeams(t, resolver, func(context.Context, string, string) (net.Conn, error) {
+		dialed.Store(true)
+		return nil, fmt.Errorf("unexpected dial")
+	})
+	projectDir := t.TempDir()
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+tools = []
+
+[[mcp_servers]]
+name = "rebind"
+url = "http://rebind.example/mcp"
+transport = "streamable-http"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	prov := &seamProvider{replies: []seamReply{textReply("Done")}}
+	stdout, stderr := newMockStdoutStderr()
+	_, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov))
+	trustErrorChecks(t, err, "mcp_servers[0].url")
+	if !strings.Contains(err.Error(), "MCP server host blocked") {
+		t.Errorf("error = %q, want dial-time blocked-host error", err.Error())
+	}
+	if resolver.Calls() < 3 {
+		t.Errorf("resolver calls = %d, want load, connect, and dial lookups", resolver.Calls())
+	}
+	if dialed.Load() {
+		t.Error("dial occurred despite dial-time host rejection")
+	}
+}
+
+func TestUntrustedProjectConfig_SkillSymlinkDotDotEscapeRejected(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	outsideDir := filepath.Join(parent, "outside")
+	for _, dir := range []string{projectDir, outsideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	attack := filepath.Join(projectDir, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "outside" + string(filepath.Separator) + "secret.txt"
+	writeProjectAgent(t, projectDir, "proj-agent", fmt.Sprintf("name = \"proj-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\nskill = %q\n", attack))
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Chdir(projectDir)
+
+	stdout, stderr := newMockStdoutStderr()
+	result, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		DryRun:    true,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nil)
+	if err == nil {
+		t.Fatalf("untrusted symlink+dotdot skill accepted, result = %+v", result)
+	}
+	if strings.Contains(err.Error(), "OUTSIDE_SECRET") {
+		t.Errorf("error leaked outside secret: %v", err)
+	}
+
+	// Trusted configs keep the old behavior, proving the payload would read
+	// the outside file without confinement.
+	stdout, stderr = newMockStdoutStderr()
+	result, err = run(context.Background(), Options{
+		AgentName:          "proj-agent",
+		TrustProjectAgents: true,
+		DryRun:             true,
+		Stdin:              strings.NewReader(""),
+		Stdout:             stdout,
+		Stderr:             stderr,
+	}, nil)
+	if err != nil {
+		t.Fatalf("trusted symlink+dotdot skill error = %v", err)
+	}
+	if result.DryRunInfo == nil || result.DryRunInfo.Skill != "OUTSIDE_SECRET" {
+		t.Fatalf("trusted DryRunInfo = %+v, want Skill OUTSIDE_SECRET", result.DryRunInfo)
 	}
 }
 
@@ -570,38 +899,63 @@ headers = { Authorization = "Bearer ${MCP_TRUSTED_TOKEN}" }
 	}
 }
 
-func TestUntrustedProjectConfig_ArtifactsTraversalNamesTrustFlag(t *testing.T) {
-	projectDir := t.TempDir()
-	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+func TestUntrustedProjectConfig_ValidationErrorsDoNotSuggestTrust(t *testing.T) {
+	cases := []struct {
+		name   string
+		toml   string
+		detail string
+	}{
+		{
+			name: "artifacts dir traversal rejected for all configs",
+			toml: `name = "proj-agent"
 model = "anthropic/claude-sonnet-4-20250514"
 
 [artifacts]
 enabled = true
 dir = "../outside"
-`)
-	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
-	t.Chdir(projectDir)
-	stdout, stderr := newMockStdoutStderr()
-	_, err := run(context.Background(), Options{
-		AgentName: "proj-agent",
-		DryRun:    true,
-		Stdin:     strings.NewReader(""),
-		Stdout:    stdout,
-		Stderr:    stderr,
-	}, nil)
-	trustErrorChecks(t, err, "artifacts.dir")
+`,
+			detail: "artifacts.dir must not contain path traversal sequences",
+		},
+		{
+			name: "artifacts dir set while disabled rejected for all configs",
+			toml: `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
 
-	// The trust flag restores the existing traversal validation (still rejected).
-	stdout, stderr = newMockStdoutStderr()
-	_, err = run(context.Background(), Options{
-		AgentName:          "proj-agent",
-		TrustProjectAgents: true,
-		DryRun:             true,
-		Stdin:              strings.NewReader(""),
-		Stdout:             stdout,
-		Stderr:             stderr,
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "artifacts.dir must not contain path traversal sequences") {
-		t.Fatalf("trusted run error = %v, want existing traversal validation", err)
+[artifacts]
+enabled = false
+dir = "artifacts"
+`,
+			detail: "artifacts.dir is set but artifacts.enabled is false",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, trust := range []bool{false, true} {
+				projectDir := t.TempDir()
+				writeProjectAgent(t, projectDir, "proj-agent", tc.toml)
+				setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+				t.Chdir(projectDir)
+
+				stdout, stderr := newMockStdoutStderr()
+				_, err := run(context.Background(), Options{
+					AgentName:          "proj-agent",
+					TrustProjectAgents: trust,
+					DryRun:             true,
+					Stdin:              strings.NewReader(""),
+					Stdout:             stdout,
+					Stderr:             stderr,
+				}, nil)
+				if err == nil {
+					t.Fatalf("trust=%v: expected validation error, got nil", trust)
+				}
+				msg := err.Error()
+				if !strings.Contains(msg, tc.detail) {
+					t.Errorf("trust=%v: error = %q, want %q", trust, msg, tc.detail)
+				}
+				if strings.Contains(msg, "--trust-project-agents") {
+					t.Errorf("trust=%v: error = %q, must not suggest trust flag for validation error", trust, msg)
+				}
+			}
+		})
 	}
 }

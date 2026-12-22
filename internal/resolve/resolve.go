@@ -114,10 +114,11 @@ func files(patterns []string, workdir, root string, confined bool) ([]FileConten
 			}
 			if filepath.IsAbs(pattern) {
 				relToWorkdir, relErr := filepath.Rel(absWorkdir, pattern)
-				if relErr != nil || strings.HasPrefix(relToWorkdir, "..") {
-					// Absolute pattern inside root but outside the workdir
-					// sandbox: it cannot match anything readable under workdir.
-					continue
+				if relErr != nil {
+					return nil, fmt.Errorf("%w: pattern %q cannot be resolved relative to workdir %q: %v", pathguard.ErrEscapesRoot, pattern, absWorkdir, relErr)
+				}
+				if strings.HasPrefix(relToWorkdir, "..") {
+					return nil, fmt.Errorf("%w: pattern %q is inside project root but outside workdir %q", pathguard.ErrEscapesRoot, pattern, absWorkdir)
 				}
 				pattern = relToWorkdir
 			}
@@ -417,12 +418,11 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 	}
 	skillPath = expanded
 
-	checkConfined := func(candidate string) error {
+	checkConfined := func(candidate string) (string, error) {
 		if projectRoot == "" {
-			return nil
+			return candidate, nil
 		}
-		_, err := pathguard.ResolveWithin(projectRoot, projectRoot, candidate)
-		return err
+		return pathguard.ResolveWithin(projectRoot, projectRoot, candidate)
 	}
 
 	var tried []string
@@ -432,7 +432,8 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 	if !filepath.IsAbs(skillPath) {
 		resolved = filepath.Join(configDir, skillPath)
 	}
-	if err := checkConfined(resolved); err != nil {
+	resolved, err = checkConfined(resolved)
+	if err != nil {
 		return "", err
 	}
 
@@ -448,9 +449,9 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 
 	// Step 2: Directory with SKILL.md.
 	if err == nil && info.IsDir() {
-		candidate := filepath.Join(resolved, "SKILL.md")
-		if err := checkConfined(candidate); err != nil {
-			return "", err
+		candidate, checkErr := checkConfined(filepath.Join(resolved, "SKILL.md"))
+		if checkErr != nil {
+			return "", checkErr
 		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)
@@ -464,9 +465,9 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 
 	// Step 3: Bare name in skills directory.
 	if !strings.Contains(skillPath, "/") && !strings.Contains(skillPath, string(filepath.Separator)) {
-		candidate := filepath.Join(configDir, "skills", skillPath, "SKILL.md")
-		if err := checkConfined(candidate); err != nil {
-			return "", err
+		candidate, checkErr := checkConfined(filepath.Join(configDir, "skills", skillPath, "SKILL.md"))
+		if checkErr != nil {
+			return "", checkErr
 		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)

@@ -39,7 +39,7 @@ For an untrusted config:
 
 - `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
 - MCP server header values may not use `${ENV}` expansion.
-- MCP server hosts must be public; loopback, private, and reserved IPs are blocked at connect and dial time.
+- MCP server hosts must be public; `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time.
 
 Every rejection names the offending field and `--trust-project-agents`. Use `axe run --trust-project-agents` or `axe gc --trust-project-agents` (or `Options.TrustProjectAgents` in `pkg/runner`) to trust auto-discovered project configs for the whole run, including nested sub-agents, restoring the previous behavior: absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
 

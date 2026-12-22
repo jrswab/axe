@@ -911,7 +911,7 @@ func TestNested_LocalDirPropagated(t *testing.T) {
 				Arguments: map[string]string{"agent": agentName, "task": "do something"},
 			},
 			allowedAgents: []string{agentName},
-			searchDirs:    agent.BuildSearchDirs("", baseDir),
+			searchPlan:    agent.BuildSearchDirsWithTrust("", baseDir),
 			globalConfig:  &config.GlobalConfig{},
 			stderr:        io.Discard,
 			newProvider:   nestedSeam(t, prov),

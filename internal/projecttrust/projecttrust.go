@@ -75,8 +75,10 @@ func CheckMCPHeaders(servers []agent.MCPServerConfig) error {
 	return nil
 }
 
-// CheckMCPHost rejects an untrusted config MCP server URL whose host is not a
-// public address. It resolves DNS and checks every address through hostcheck.
+// CheckMCPHost rejects an untrusted config MCP server URL whose host has a
+// positive non-public answer: a literal private IP or a DNS result containing
+// a non-public address. A DNS resolution failure is not a positive non-public
+// answer, so it is left for the connect and dial-time checks to enforce.
 func CheckMCPHost(ctx context.Context, field, rawURL string, resolver hostcheck.Resolver) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
@@ -86,11 +88,25 @@ func CheckMCPHost(ctx context.Context, field, rawURL string, resolver hostcheck.
 	if host == "" {
 		return Error(field, "has no host")
 	}
+	if ip := net.ParseIP(host); ip != nil {
+		if hostcheck.IsPrivateIP(ip) {
+			return Error(field, fmt.Sprintf("host %q is not public: address %s is not a public IP", host, host))
+		}
+		return nil
+	}
 	if resolver == nil {
 		resolver = net.DefaultResolver
 	}
-	if _, err := hostcheck.CheckHost(ctx, host, nil, resolver); err != nil {
-		return Error(field, fmt.Sprintf("host %q is not public: %v", host, err))
+	addrs, err := resolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		// Resolution failure does not prove the host is non-public; the
+		// connect/dial-time check still enforces the host property.
+		return nil
+	}
+	for _, addr := range addrs {
+		if hostcheck.IsPrivateIP(addr.IP) {
+			return Error(field, fmt.Sprintf("host %q is not public: resolves to private address %s", host, addr.IP))
+		}
 	}
 	return nil
 }

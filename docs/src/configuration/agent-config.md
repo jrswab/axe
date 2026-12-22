@@ -118,7 +118,7 @@ A sub-agent does not inherit its parent's artifact directory or settings; it use
 
 Agents loaded from the global config directory (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, or `Options.AgentsDirs` are trusted and keep the full path behavior: `workdir`, `skill`, `memory.path`, and `artifacts.dir` may be absolute or outside the project, and `files` globs resolve from `workdir`.
 
-Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (including sub-agents) are untrusted by default. Their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected with an error naming the field and `--trust-project-agents`. `axe gc` applies the same `memory.path` confinement. The flag (or `Options.TrustProjectAgents`) applies to the whole run including nested sub-agents and restores the trusted behavior.
+Agents auto-discovered from `<cwd>/axe/agents/` or `<workdir>/axe/agents/` (including sub-agents) are untrusted by default. Their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected with an error naming the field and `--trust-project-agents`. Relative `skill` paths resolve from the config directory (`$XDG_CONFIG_HOME/axe/skills/...` or bare-name lookup), so an untrusted project config needs an absolute `skill` path inside the project root (or `--trust-project-agents`). `axe gc` applies the same `memory.path` confinement. The flag (or `Options.TrustProjectAgents`) applies to the whole run including nested sub-agents and restores the trusted behavior.
 
 ### MCP Servers
 
@@ -127,6 +127,6 @@ MCP servers are declared in `[[mcp_servers]]` with a `name`, `url`, `transport`,
 For untrusted auto-discovered project configs:
 
 - `${ENV_VAR}` expansion in `headers` is rejected with an error naming the header field and `--trust-project-agents`.
-- The server host must be public. Loopback, private, and reserved IP addresses are blocked via `hostcheck` both before connecting and again at dial time (and redirects are rechecked at dial time).
+- The server host must be public. `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local both before connecting and again at dial time (and redirects are rechecked at dial time).
 
 Trusted configs keep the previous behavior, including env-expanded headers and loopback/private MCP servers. `--trust-project-agents` / `Options.TrustProjectAgents` restores that behavior for project configs.

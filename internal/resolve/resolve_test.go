@@ -569,6 +569,55 @@ func TestSkill_EnvVarInPath(t *testing.T) {
 	}
 }
 
+func TestSkillWithin_SymlinkDotDotEscapeRejected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	outsideDir := filepath.Join(parent, "outside")
+	for _, dir := range []string{projectDir, outsideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// link -> outsideDir makes link/.. resolve to parent, so the OS resolves
+	// link/../outside/secret.txt to outsideDir/secret.txt even though the
+	// cleaned path stays inside projectDir.
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	attack := filepath.Join(projectDir, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "outside" + string(filepath.Separator) + "secret.txt"
+	got, err := SkillWithin(attack, projectDir, projectDir)
+	if err == nil {
+		t.Fatalf("SkillWithin(%q) = %q, want rejection", attack, got)
+	}
+	if strings.Contains(got, "OUTSIDE_SECRET") {
+		t.Fatalf("SkillWithin(%q) leaked outside secret %q", attack, got)
+	}
+}
+
+func TestSkillWithin_LegitimateRelativeStillWorks(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("relative skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SkillWithin("skills/review", root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin relative skill error = %v", err)
+	}
+	if got != "relative skill" {
+		t.Errorf("SkillWithin relative skill = %q, want %q", got, "relative skill")
+	}
+}
+
 // --- Stdin Tests ---
 
 func TestStdin_NotPiped(t *testing.T) {

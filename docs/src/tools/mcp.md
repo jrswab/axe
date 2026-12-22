@@ -7,7 +7,7 @@ Agents can use tools from external [MCP](https://modelcontextprotocol.io/) serve
 name = "my-tools"
 url = "https://my-mcp-server.example.com/sse"
 transport = "sse"
-headers = { Authorization = "Bearer ${MY_TOKEN}" }
+headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs only
 ```
 
 At startup, axe connects to each declared server, discovers available tools via `tools/list`, and makes them available to the LLM alongside built-in tools.
@@ -21,7 +21,7 @@ At startup, axe connects to each declared server, discovers available tools via 
 | `transport` | Yes | `"sse"` or `"streamable-http"` |
 | `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation (trusted configs only) |
 
-Auto-discovered project configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`) are untrusted by default: `${ENV_VAR}` expansion in `headers` is rejected, and server hosts must be public (loopback, private, and reserved IPs are blocked at connect and dial time). Use `--trust-project-agents` (or `Options.TrustProjectAgents`) to restore env-expanded headers and loopback/private MCP servers for project configs.
+Auto-discovered project configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`) are untrusted by default: `${ENV_VAR}` expansion in `headers` is rejected, and server hosts must be public (`hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT `100.64.0.0/10`, `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time). Use `--trust-project-agents` (or `Options.TrustProjectAgents`) to restore env-expanded headers and loopback/private MCP servers for project configs.
 
 ## stdio Transport
 

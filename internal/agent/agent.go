@@ -349,9 +349,6 @@ func LoadWithSource(name string, searchDirs []SearchDir) (*AgentConfig, Source, 
 			// Check if it's a validation error - pass through unchanged
 			var valErr *ValidationError
 			if errors.As(err, &valErr) {
-				if dir.Untrusted && strings.Contains(valErr.Error(), "artifacts.dir") {
-					return nil, Source{}, fmt.Errorf("%w; use --trust-project-agents to trust auto-discovered project configs", err)
-				}
 				return nil, Source{}, err
 			}
 			// Wrap other errors with context

@@ -54,7 +54,7 @@ This file is the compatibility promise for axe v1 releases. It follows Go 1 styl
 
 ## Recorded exceptions
 
-The temperature change shipped before this policy; the Go minimum increase was introduced alongside it and its floor patched in this repair. Both exceptions are recorded here and are not reverted.
+The temperature change shipped before this policy; the Go minimum increase was introduced alongside it and its floor patched in this repair. These exceptions are recorded here and are not reverted.
 
 1. **1.11.0 `temperature = 0` behavior change.** OpenAI and Atlas Cloud send `"temperature": 0` when agent TOML sets `temperature = 0`. This shipped in a minor release with no opt-out. See the 1.11.0 entry in `CHANGELOG.md`.
 2. **Minimum Go raised to 1.26.11.** Milestone 000 raised the `go` directive to 1.26.0; this repair raises it to 1.26.11. Without an explicit `toolchain` directive, the `go` directive implies a `go1.26.11` toolchain preference. The prior minimum was 1.25.0. Importers using a Go version older than 1.26.11 cannot build `pkg/runner` without switching toolchains.

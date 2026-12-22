@@ -344,7 +344,7 @@ max_entries = 100   # warn when exceeded
 name = "my-tools"
 url = "https://my-mcp-server.example.com/sse"
 transport = "sse"
-headers = { Authorization = "Bearer ${MY_TOKEN}" }
+headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs only
 
 [params]
 temperature = 0.3
@@ -514,7 +514,7 @@ servers. Declare servers in the agent TOML with `[[mcp_servers]]`:
 name = "my-tools"
 url = "https://my-mcp-server.example.com/sse"
 transport = "sse"
-headers = { Authorization = "Bearer ${MY_TOKEN}" }
+headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs only
 ```
 
 At startup, axe connects to each declared server, discovers available tools via
@@ -528,11 +528,12 @@ At startup, axe connects to each declared server, discovers available tools via
 | `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation (trusted configs only) |
 
 For untrusted auto-discovered project configs, `${ENV_VAR}` expansion in MCP
-headers is rejected, and MCP server hosts must be public: loopback, private, and
-reserved IPs are blocked at connect and dial time. Trusted configs keep the
-previous behavior. Use `--trust-project-agents` (or `Options.TrustProjectAgents`)
-to restore env-expanded headers and loopback/private MCP servers for project
-configs.
+headers is rejected, and MCP server hosts must be public. `hostcheck` blocks
+non-public addresses including loopback, RFC 1918 private, link-local, CGNAT
+(`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and
+dial time. Trusted configs keep the previous behavior. Use
+`--trust-project-agents` (or `Options.TrustProjectAgents`) to restore
+env-expanded headers and loopback/private MCP servers for project configs.
 
 MCP tools are controlled entirely by `[[mcp_servers]]` — they are not listed in
 the `tools` field. If an MCP tool has the same name as an enabled built-in tool,
@@ -617,7 +618,7 @@ For an untrusted config:
 
 - `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
 - MCP server header values may not use `${ENV}` expansion.
-- MCP server hosts must be public; loopback, private, and reserved IPs are blocked at connect and dial time.
+- MCP server hosts must be public; `hostcheck` blocks non-public addresses including loopback, RFC 1918 private, link-local, CGNAT (`100.64.0.0/10`), `0.0.0.0/8`, and IPv6 unique-local/link-local at connect and dial time.
 
 Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, and loopback/private MCP servers. The flag is off by default.
 

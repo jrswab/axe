@@ -23,6 +23,7 @@ import (
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/emptyreply"
 	"github.com/jrswab/axe/internal/envinterp"
+	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/mcpclient"
 	"github.com/jrswab/axe/internal/memory"
 	"github.com/jrswab/axe/internal/pathguard"
@@ -75,6 +76,15 @@ type effectiveMCPServer struct {
 	untrusted bool
 	field     string
 }
+
+// mcpHostResolver and mcpHostDialContext are test seams for the untrusted MCP
+// host policy: they let tests supply DNS answers and a local dial target
+// without real DNS lookups or external network access. Production uses
+// net.DefaultResolver and the default dialer.
+var (
+	mcpHostResolver    hostcheck.Resolver = net.DefaultResolver
+	mcpHostDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+)
 
 // @anchor:agent-run:projection Entry adapter: projects the Result onto stdout
 // (final text or JSON) and leaves dry-run presentation to the caller. Execution
@@ -272,13 +282,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 	}
 	var searchPlan []agent.SearchDir
 	if nested != nil {
-		if len(nested.searchPlan) > 0 {
-			searchPlan = nested.searchPlan
-		} else {
-			for _, dir := range nested.searchDirs {
-				searchPlan = append(searchPlan, agent.SearchDir{Path: dir})
-			}
-		}
+		searchPlan = nested.searchPlan
 	} else {
 		for _, dir := range opts.AgentsDirs {
 			searchPlan = append(searchPlan, agent.SearchDir{Path: dir})
@@ -299,7 +303,7 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		}
 		for i, server := range cfg.MCPServers {
 			field := fmt.Sprintf("mcp_servers[%d].url", i)
-			if err := projecttrust.CheckMCPHost(ctx, field, server.URL, net.DefaultResolver); err != nil {
+			if err := projecttrust.CheckMCPHost(ctx, field, server.URL, mcpHostResolver); err != nil {
 				return nil, nil, &ConfigError{Msg: "agent config rejected", Err: err}
 			}
 		}
@@ -866,6 +870,8 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 			if entry.untrusted {
 				connectOpts.PublicHostsOnly = true
 				connectOpts.Field = entry.field
+				connectOpts.Resolver = mcpHostResolver
+				connectOpts.DialContext = mcpHostDialContext
 			}
 			client, connErr := mcpclient.ConnectWithOptions(ctx, serverCfg, connectOpts)
 			if connErr != nil {

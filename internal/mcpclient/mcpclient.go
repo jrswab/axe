@@ -43,6 +43,8 @@ type ConnectOptions struct {
 	Resolver hostcheck.Resolver
 	// Field is the config field named in an untrusted-host rejection.
 	Field string
+	// DialContext dials the validated target address. Nil uses a net.Dialer.
+	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Connect initializes an MCP client session for one server config.
@@ -83,6 +85,10 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 		// Match url_fetch: an environment proxy must not bypass the public-host
 		// check by accepting the proxy address while reaching a private target.
 		base.Proxy = nil
+		dial := opts.DialContext
+		if dial == nil {
+			dial = (&net.Dialer{}).DialContext
+		}
 		base.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
 			dialHost, port, splitErr := net.SplitHostPort(addr)
 			if splitErr != nil {
@@ -96,7 +102,7 @@ func ConnectWithOptions(ctx context.Context, cfg agent.MCPServerConfig, opts Con
 			if dialIP != nil && port != "" {
 				target = net.JoinHostPort(dialIP.String(), port)
 			}
-			return (&net.Dialer{}).DialContext(dialCtx, network, target)
+			return dial(dialCtx, network, target)
 		}
 		transportBase = base
 	}
