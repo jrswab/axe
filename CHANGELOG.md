@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Optional `searchapi_search` tool for Google results through SearchApi; select it in `tools` and set `SEARCHAPI_API_KEY`. Existing Tavily `web_search` is unchanged.
+- Optional `tinyfish_search` tool using TinySearch, TinyFish's web search API for agents; select it in `tools` and set `TINYFISH_API_KEY`. Existing Tavily `web_search` is unchanged.
 
 ## [1.15.0] - 2026-12-20
 

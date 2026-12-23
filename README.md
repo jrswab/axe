@@ -253,6 +253,7 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `CONTEXT_DEV_API_KEY` | If using context_search | Context.dev search API key; requests consume API credits |
 | `SEARCHAPI_API_KEY` | If using searchapi_search | SearchApi API key |
 | `AXE_SEARCHAPI_RESOLVE_LINKS` | No | Set to `false` to keep Google redirect links in `searchapi_search` results |
+| `TINYFISH_API_KEY` | If using tinyfish_search | TinyFish API key for TinySearch |
 | `AXE_WEB_SEARCH_BASE_URL` | No | Override web search endpoint |
 
 ## CLI Reference
