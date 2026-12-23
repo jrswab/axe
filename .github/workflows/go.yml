@@ -79,39 +79,24 @@ jobs:
         (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
         (allow mach-lookup)
         (allow network*)'
-        run_case base "$BASE"
-        run_case plus_process_info "$BASE
-        (allow process-info*)"
-        run_case plus_private_var "$BASE
-        (allow file-read* (subpath "/private/var"))"
-        run_case plus_root_read "$BASE
-        (allow file-read* (subpath "/"))"
-        run_case plus_preboot "$BASE
-        (allow file-read* (subpath "/System/Volumes/Preboot"))"
-        run_case plus_ipc_posix "$BASE
-        (allow ipc-posix*)"
-        run_case plus_system_extensions "$BASE
-        (allow system-extension)"
-        run_case root_read_only "$BASE
-        (allow file-read* (subpath "/"))
-        (deny file-read* (subpath "/Users/runner/work/secrettest"))"
-        run_case exact_prod_profile "(version 1)
-        (deny default)
-        (allow process-exec*)
-        (allow process-fork)
-        (allow signal (target self))
-        (allow file-read-metadata)
-        (allow file-read* file-write* (subpath \"$WD\"))
-        (allow file-read* (subpath \"/usr\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/Applications\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/private/var/db/dyld\"))
-        (allow file-read* (literal \"/etc/resolv.conf\") (literal \"/private/etc/resolv.conf\") (literal \"/private/var/run/resolv.conf\") (literal \"/etc/hosts\") (literal \"/private/etc/hosts\") (literal \"/etc/ssl/cert.pem\") (literal \"/private/etc/ssl/cert.pem\") (subpath \"/private/etc/ssl\") (literal \"/etc/localtime\") (literal \"/private/etc/localtime\") (subpath \"/private/var/db/timezone\") (literal \"/var/db/xcode_select_link\") (literal \"/private/var/db/xcode_select_link\"))
-        (allow file-read* file-write* (subpath \"/dev\"))
-        (allow sysctl-read (sysctl-name \"hw.cputype\") (sysctl-name \"hw.cpusubtype\") (sysctl-name \"hw.machine\") (sysctl-name \"hw.model\") (sysctl-name \"hw.ncpu\") (sysctl-name \"hw.physicalcpu\") (sysctl-name \"hw.logicalcpu\") (sysctl-name \"hw.memsize\") (sysctl-name \"hw.pagesize\") (sysctl-name \"kern.argmax\") (sysctl-name \"kern.hostname\") (sysctl-name \"kern.osproductversion\") (sysctl-name \"kern.osrelease\") (sysctl-name \"kern.ostype\") (sysctl-name \"kern.osvariant_status\") (sysctl-name \"kern.osversion\") (sysctl-name \"kern.securelevel\") (sysctl-name \"kern.version\"))
-        (allow mach-lookup)
-        (allow network*)"
-        run_case plus_proc_info_and_root "$BASE
-        (allow process-info*)
-        (allow file-read* (subpath \"/\"))
-        (allow file-write* (subpath \"/dev/null\"))"
+        A_ROOT='(allow file-read* (subpath "/"))'
+        A_PROC='(allow process-info*)'
+        A_VAR='(allow file-read* (subpath "/private/var"))'
+        A_ETC='(allow file-read* (subpath "/private/etc"))'
+        A_PREBOOT='(allow file-read* (subpath "/System/Volumes/Preboot"))'
+        A_LIBAPPLE='(allow file-read* (subpath "/Library/Apple"))'
+        A_TMP='(allow file-read* (subpath "/private/tmp")) {WD}'
+        run_case root_only "$BASE $A_ROOT"
+        run_case proc_info_only "$BASE $A_PROC"
+        run_case proc_and_var "$BASE $A_PROC $A_VAR"
+        run_case proc_and_etc "$BASE $A_PROC $A_ETC"
+        run_case proc_and_preboot "$BASE $A_PROC $A_PREBOOT"
+        run_case proc_and_libapple "$BASE $A_PROC $A_LIBAPPLE"
+        run_case var_only "$BASE $A_VAR"
+        run_case etc_only "$BASE $A_ETC"
+        run_case preboot_only "$BASE $A_PREBOOT"
+        run_case libapple_only "$BASE $A_LIBAPPLE"
+        run_case proc_var_etc "$BASE $A_PROC $A_VAR $A_ETC"
 
     - name: Run macOS sandbox tests
       run: |
