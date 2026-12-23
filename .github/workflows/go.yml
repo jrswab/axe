@@ -66,8 +66,7 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        NAMES=''
-        NUM=''
+        NAMES=''; NUM=''
         while IFS='|' read -r k oid; do
           NAMES="$NAMES (sysctl-name \"$k\")"
           NUM="$NUM (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
@@ -106,23 +105,46 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
+        printf '%s\n' "$PROD (allow sysctl-read $N2O $NAMES $NUM)" > /tmp/prof.sb
         mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
         go build -o /tmp/hello ./.diagtmp && echo "hello built"
-        tryg() {
-          name="$1"; rule="$2"
-          out=$(/usr/bin/sandbox-exec -p "$PROD $rule" /tmp/hello 2>&1 | head -1); echo "=== $name -> [$out] ==="
-        }
-        tryg X1_names "(allow sysctl-read $NAMES)"
-        tryg X2_n2o "(allow sysctl-read $N2O)"
-        tryg X3_num "(allow sysctl-read $NUM)"
-        tryg X4_names_n2o "(allow sysctl-read $N2O $NAMES)"
-        tryg X5_names_num "(allow sysctl-read $NAMES $NUM)"
-        tryg X6_n2o_num "(allow sysctl-read $N2O $NUM)"
-        tryg X7_all "(allow sysctl-read $N2O $NAMES $NUM)"
-        echo "=== E5 dtrace under X7 (failing) ==="
-        printf '%s\n' "$PROD (allow sysctl-read $N2O $NAMES $NUM)" > /tmp/prof.sb
-        sudo dtrace -qn 'syscall::sysctl:entry { self->in = 1; m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->in/ { printf(" -> err=%d\n", errno); self->in = 0; }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' 2>&1 | head -40
-        rm -rf .diagtmp /tmp/hello /tmp/prof.sb
+        echo "=== pid-filtered dtrace under failing profile ==="
+        sudo dtrace -qn 'syscall::sysctl:entry /pid == $target/ { self->in = 1; m = (int*)copyin(arg0, 16); printf("mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->in && pid == $target/ { printf(" -> err=%d\n", errno); self->in = 0; }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' > /tmp/dt.log 2>&1
+        cat /tmp/dt.log | head -30
+        echo "=== mib->name lookup for failing mibs ==="
+        FAILMIBS=$(grep 'err=1' /tmp/dt.log | sed -E 's/.*mib=([0-9.]+).*/\1/' | head -5)
+        echo "failing mibs: $FAILMIBS"
+        python3 - "$FAILMIBS" <<'PYEOF2'
+        import subprocess, sys, ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        targets = set()
+        for arg in sys.argv[1:]:
+            for m in arg.split():
+                targets.add(m)
+        out = subprocess.run(["sysctl", "-a"], capture_output=True, text=True).stdout
+        hits = 0
+        for line in out.splitlines():
+            name = line.split(":")[0].strip()
+            if not name or " " in name: continue
+            mib = (ctypes.c_int * 16)()
+            size = ctypes.c_size_t(16)
+            try:
+                if libc.sysctlnametomib(name.encode(), mib, ctypes.byref(size)) != 0: continue
+            except Exception:
+                continue
+            dotted = ".".join(str(mib[i]) for i in range(size.value))
+            if dotted in targets:
+                print("NAME_MATCH", name, dotted); hits += 1
+        if not hits:
+            print("NO_NAME_MATCH; trying sysctl -a names with 102 prefix scan")
+            for line in out.splitlines():
+                name = line.split(":")[0].strip()
+                mib = (ctypes.c_int * 16)(); size = ctypes.c_size_t(16)
+                if libc.sysctlnametomib(name.encode(), mib, ctypes.byref(size)) != 0: continue
+                if mib[0] == 102:
+                    print("CTL102", name, ".".join(str(mib[i]) for i in range(size.value)))
+        PYEOF2
+        rm -rf .diagtmp /tmp/hello /tmp/prof.sb /tmp/dt.log
 
     - name: Run macOS sandbox tests
       run: |
