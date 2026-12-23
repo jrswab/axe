@@ -65,8 +65,6 @@ jobs:
     - name: Diagnostics (temporary)
       run: |
         set +e
-        WD="$PWD/wdtest"; mkdir -p "$WD"; echo workdirmarker > "$WD/m.txt"
-        echo "=== root listing ==="; ls -la / | head -40
         BASE='(version 1)
         (deny default)
         (allow process-exec*)
@@ -75,24 +73,18 @@ jobs:
         (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
         (allow mach-lookup)
         (allow network*)'
-        A_ROOT='(allow file-read* (subpath "/"))'
-        A_APPS='(allow file-read* (subpath "/Applications"))'
-        A_DATA='(allow file-read* (subpath "/System/Volumes/Data"))'
-        A_ETCROOT='(allow file-read* (literal "/etc") (literal "/private/etc") (subpath "/private/etc"))'
-        runp() {
-          name="$1"; prof="$2"; child="$3"; shift 3
-          out=$(env "$@" /usr/bin/sandbox-exec -p "$prof" $child 2>&1); st=$?
-          echo "=== $name status=$st ==="; echo "$out" | head -25
-        }
-        runp b_sh_dyldprint "$BASE" '/bin/sh -c "echo hello"' DYLD_PRINT_LIBRARIES=1
-        runp b_true_dyldprint "$BASE" '/usr/bin/true' DYLD_PRINT_LIBRARIES=1
-        runp b_plus_apps "$BASE $A_APPS" '/bin/sh -c "echo hello"'
-        runp b_plus_data "$BASE $A_DATA" '/bin/sh -c "echo hello"'
-        runp b_plus_etcroot "$BASE $A_ETCROOT" '/bin/sh -c "echo hello"'
-        runp r_deny_apps "$BASE $A_ROOT (deny file-read* (subpath \"/Applications\"))" '/bin/sh -c "echo hello"'
-        runp r_deny_data "$BASE $A_ROOT (deny file-read* (subpath \"/System/Volumes/Data\"))" '/bin/sh -c "echo hello"'
-        runp r_deny_users "$BASE $A_ROOT (deny file-read* (subpath \"/Users\"))" '/bin/sh -c "echo hello"'
-        runp base_no_mach "$BASE" '/bin/sh -c "echo hello"'
+        echo "=== sudo check ==="; sudo -n true 2>&1 && echo SUDO_OK
+        echo "=== full dyld trace, base + /usr/bin/true ==="
+        DYLD_PRINT_LIBRARIES=1 /usr/bin/sandbox-exec -p "$BASE" /usr/bin/true 2>&1; echo "status=$?"
+        echo "=== fs_usage capture, base + /usr/bin/true ==="
+        sudo fs_usage -w -f filesys > /tmp/fs.log 2>/dev/null &
+        FSPID=$!
+        sleep 2
+        /usr/bin/sandbox-exec -p "$BASE" /usr/bin/true 2>&1; echo "status=$?"
+        sleep 2
+        sudo kill $FSPID 2>/dev/null; wait $FSPID 2>/dev/null
+        echo "=== fs_usage relevant lines ==="
+        grep -E "sandbox-exec|/usr/bin/true|dyld|\.dylib|shared_cache" /tmp/fs.log | grep -v "fs_usage" | tail -60
 
     - name: Run macOS sandbox tests
       run: |
