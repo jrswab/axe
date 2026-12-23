@@ -66,7 +66,6 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        # R_full: replica of the repo-generated sysctl rule
         R_FULL='(allow sysctl-read (sysctl-name "sysctl.name2oid")'
         while IFS='|' read -r k oid; do
           R_FULL="$R_FULL (sysctl-name \"$k\") (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
@@ -91,9 +90,6 @@ jobs:
         kern.version|1.4
         OIDLIST
         R_FULL="$R_FULL)"
-        R_ALL='(allow sysctl-read)'
-        D_PAGESIZE='(deny sysctl-read (sysctl-name "hw.pagesize"))'
-        D_NAME2OID='(deny sysctl-read (sysctl-name "sysctl.name2oid"))'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -110,18 +106,12 @@ jobs:
         PROD="${PROD_TMPL//@@WD@@/$WD}"
         mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
         go build -o /tmp/hello ./.diagtmp && echo "hello built"
-        echo "=== H1 hello under R_full (repo rule) ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_FULL" /tmp/hello 2>&1 | head -2; echo "H1 status=$?"
-        echo "=== H2 hello under R_all (control) ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_ALL" /tmp/hello 2>&1 | head -2; echo "H2 status=$?"
-        echo "=== H3 R_all + deny hw.pagesize ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_PAGESIZE" /tmp/hello 2>&1 | head -2; echo "H3 status=$?"
-        echo "=== H4 R_all + deny sysctl.name2oid ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_NAME2OID" /tmp/hello 2>&1 | head -2; echo "H4 status=$?"
-        echo "=== H5 R_full + name2oid with name suffix ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"sysctl.name2oid.hw.pagesize\"))" /tmp/hello 2>&1 | head -2; echo "H5 status=$?"
-        echo "=== H6 R_all + deny both ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_PAGESIZE $D_NAME2OID" /tmp/hello 2>&1 | head -2; echo "H6 status=$?"
+        echo "=== D1 dtrace sysctls of hello (unsandboxed) ==="
+        sudo dtrace -qn 'syscall::sysctl:entry { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d\n", m[0], m[1], m[2], m[3]); } syscall::sysctlbyname:entry { n = (char*)copyin(arg0, 64); printf("BYNAME %s\n", n); }' -c /tmp/hello 2>&1 | head -25
+        echo "=== F1 R_full + hw.activecpu ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"hw.activecpu\"))" /tmp/hello 2>&1 | head -1; echo "F1 done"
+        echo "=== F2 R_full + perflevel ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"hw.perflevel0.logicalcpu\") (sysctl-name \"hw.perflevel0.physicalcpu\"))" /tmp/hello 2>&1 | head -1; echo "F2 done"
         rm -rf .diagtmp /tmp/hello
 
     - name: Run macOS sandbox tests
