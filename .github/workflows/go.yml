@@ -62,6 +62,68 @@ jobs:
         test -x /usr/bin/sandbox-exec
         /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
 
+    - name: Diagnostics (temporary)
+      run: |
+        set +e
+        WD="$PWD/wdtest"; mkdir -p "$WD"
+        # R_full: replica of the repo-generated sysctl rule
+        R_FULL='(allow sysctl-read (sysctl-name "sysctl.name2oid")'
+        while IFS='|' read -r k oid; do
+          R_FULL="$R_FULL (sysctl-name \"$k\") (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
+        done <<'OIDLIST'
+        hw.cputype|6.108
+        hw.cpusubtype|6.109
+        hw.machine|6.1
+        hw.model|6.2
+        hw.ncpu|6.3
+        hw.physicalcpu|6.104
+        hw.logicalcpu|6.106
+        hw.memsize|6.24
+        hw.pagesize|6.115
+        kern.argmax|1.8
+        kern.hostname|1.10
+        kern.osproductversion|1.141
+        kern.osrelease|1.2
+        kern.ostype|1.1
+        kern.osvariant_status|1.144
+        kern.osversion|1.65
+        kern.securelevel|1.9
+        kern.version|1.4
+        OIDLIST
+        R_FULL="$R_FULL)"
+        R_ALL='(allow sysctl-read)'
+        D_PAGESIZE='(deny sysctl-read (sysctl-name "hw.pagesize"))'
+        D_NAME2OID='(deny sysctl-read (sysctl-name "sysctl.name2oid"))'
+        PROD_TMPL='(version 1)
+        (deny default)
+        (allow process-exec*)
+        (allow process-fork)
+        (allow signal (target self))
+        (allow file-read-metadata)
+        (allow file-read* (literal "/"))
+        (allow file-read* file-write* (subpath "@@WD@@"))
+        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
+        (allow file-read* (literal "/etc/resolv.conf") (literal "/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/etc/localtime"))
+        (allow file-read* file-write* (subpath "/dev"))
+        (allow mach-lookup)
+        (allow network*)'
+        PROD="${PROD_TMPL//@@WD@@/$WD}"
+        mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
+        go build -o /tmp/hello ./.diagtmp && echo "hello built"
+        echo "=== H1 hello under R_full (repo rule) ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_FULL" /tmp/hello 2>&1 | head -2; echo "H1 status=$?"
+        echo "=== H2 hello under R_all (control) ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_ALL" /tmp/hello 2>&1 | head -2; echo "H2 status=$?"
+        echo "=== H3 R_all + deny hw.pagesize ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_PAGESIZE" /tmp/hello 2>&1 | head -2; echo "H3 status=$?"
+        echo "=== H4 R_all + deny sysctl.name2oid ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_NAME2OID" /tmp/hello 2>&1 | head -2; echo "H4 status=$?"
+        echo "=== H5 R_full + name2oid with name suffix ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"sysctl.name2oid.hw.pagesize\"))" /tmp/hello 2>&1 | head -2; echo "H5 status=$?"
+        echo "=== H6 R_all + deny both ==="
+        /usr/bin/sandbox-exec -p "$PROD $R_ALL $D_PAGESIZE $D_NAME2OID" /tmp/hello 2>&1 | head -2; echo "H6 status=$?"
+        rm -rf .diagtmp /tmp/hello
+
     - name: Run macOS sandbox tests
       run: |
         go test ./internal/tool -run 'TestCommandSandbox|TestRunCommand_CommandSandbox' -v
