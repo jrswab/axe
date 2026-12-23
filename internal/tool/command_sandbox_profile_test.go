@@ -19,6 +19,10 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`(subpath "/Library")`,
 		`(subpath "/bin")`,
 		`(subpath "/sbin")`,
+		// Homebrew prefixes: read+exec only (never writable) so
+		// Homebrew-installed developer tools (e.g. CI git) can run.
+		`(subpath "/opt/homebrew")`,
+		`(subpath "/usr/local")`,
 		// macOS 26 (Tahoe): dyld4's CacheFinder reads the root directory
 		// itself to enumerate volumes and locate the dyld shared cache;
 		// without this single literal allow the child aborts during dyld
@@ -31,6 +35,9 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`(literal "/etc/ssl/cert.pem")`,
 		`(allow sysctl-read`,
 		`(sysctl-name "kern.osrelease")`,
+		// CLI metadata lookup before value reads; XNU kern_newsysctl.c
+		// registers it as sysctl child 4 "oidfmt".
+		`(sysctl-name "sysctl.oidfmt")`,
 		`(allow network*)`,
 	} {
 		if !strings.Contains(profile, want) {
@@ -60,7 +67,7 @@ func TestCommandSandboxProfileRuntimeAllowlistIsReadOnly(t *testing.T) {
 	}
 	// The runtime allowlist must be one exact read-only rule; a change to
 	// file-read* file-write* on those subpaths fails this assertion on Linux.
-	wantRule := `(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))`
+	wantRule := `(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/var/db/dyld"))`
 	if !strings.Contains(profile, wantRule) {
 		t.Errorf("profile missing exact read-only runtime allowlist rule %q:\n%s", wantRule, profile)
 	}
@@ -77,7 +84,7 @@ func TestCommandSandboxProfileRuntimeAllowlistIsReadOnly(t *testing.T) {
 	// No write rule may reference the runtime allowlist subpaths, the root
 	// directory as a whole, or /Users as a whole (the workdir rule may name
 	// a directory under /Users).
-	writeForbidden := []string{"/usr", "/System", "/Library", "/bin", "/sbin", "/Applications", "/private/var/db/dyld", "/", "/Users"}
+	writeForbidden := []string{"/usr", "/System", "/Library", "/bin", "/sbin", "/opt/homebrew", "/usr/local", "/Applications", "/private/var/db/dyld", "/", "/Users"}
 	for _, line := range strings.Split(profile, "\n") {
 		if !strings.Contains(line, "file-write*") {
 			continue
