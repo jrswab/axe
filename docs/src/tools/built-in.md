@@ -20,6 +20,7 @@ tools = ["read_file", "list_directory", "run_command"]
 | `url_fetch` | Fetch URL content with HTML stripping and truncation |
 | `web_search` | Search the web and return results |
 | `context_search` | Search Context.dev with Highlights and source URLs; requires `CONTEXT_DEV_API_KEY` |
+| `tinyfish_search` | Search the web with TinySearch and return titles, source URLs and snippets; requires `TINYFISH_API_KEY` |
 | `call_agent` | Delegate a task to a sub-agent (controlled via `sub_agents`, not `tools`) |
 
 > **Note:** The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached.
@@ -33,6 +34,14 @@ Select `tools = ["context_search"]` to use Context.dev; the existing Tavily `web
 Queries accept 1–500 characters and return up to ten results with Highlights enabled. Missing or unsuccessful Highlights use labelled search descriptions. Empty results are reported explicitly; malformed or partial responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically.
 
 If `allowed_hosts` is configured, include `api.context.dev` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
+
+## TinyFish search
+
+Select `tools = ["tinyfish_search"]` to use [TinySearch](https://docs.tinyfish.ai/tinysearch/api/search), TinyFish's web search API for agents; the existing Tavily `web_search` is unchanged. Set `TINYFISH_API_KEY` in the environment.
+
+Queries accept 1–2000 characters. No location or language is sent, so results default to US/English. The API has no result-count parameter; every returned result is listed with its title, URL, publication date when present, and snippet. Empty results are reported explicitly; malformed responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically. Requests send `X-TF-Client-Name: axe` so TinyFish can identify traffic from Axe.
+
+If `allowed_hosts` is configured, include `api.search.tinyfish.ai` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
 
 ## Path Security
 
