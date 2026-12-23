@@ -90,6 +90,7 @@ jobs:
         kern.version|1.4
         OIDLIST
         R_FULL="$R_FULL)"
+        R_ALL='(allow sysctl-read)'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -104,15 +105,19 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
+        printf '%s\n' "$PROD $R_FULL" > /tmp/prof.sb
+        printf '%s\n' "$PROD $R_ALL" > /tmp/prof_all.sb
         mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
         go build -o /tmp/hello ./.diagtmp && echo "hello built"
-        echo "=== D1 dtrace sysctls of hello (unsandboxed) ==="
-        sudo dtrace -qn 'syscall::sysctl:entry { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d\\n", m[0], m[1], m[2], m[3]); } syscall::sysctl:return { printf(" -> err=%d\\n", errno); }' -c /tmp/hello 2>&1 | head -30
-        echo "=== F1 R_full + hw.activecpu ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"hw.activecpu\"))" /tmp/hello 2>&1 | head -1; echo "F1 done"
-        echo "=== F2 R_full + perflevel ==="
-        /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"hw.perflevel0.logicalcpu\") (sysctl-name \"hw.perflevel0.physicalcpu\"))" /tmp/hello 2>&1 | head -1; echo "F2 done"
-        rm -rf .diagtmp /tmp/hello
+        echo "=== E5 dtrace hello under R_full profile (find EPERM sysctl) ==="
+        sudo dtrace -qn 'syscall::sysctl:entry /pid != $pid/ { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->t/ { printf(" -> err=%d\n", errno); }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' 2>&1 | head -40
+        echo "=== E1 R_all + deny hw.ncpu ==="
+        printf '%s\n' "$PROD $R_ALL (deny sysctl-read (sysctl-name \"hw.ncpu\"))" > /tmp/prof_e1.sb
+        /usr/bin/sandbox-exec -f /tmp/prof_e1.sb /tmp/hello 2>&1 | head -1; echo "E1 done"
+        echo "=== E2 R_all + deny kern.ostype, cli ostype ==="
+        printf '%s\n' "$PROD $R_ALL (deny sysctl-read (sysctl-name \"kern.ostype\"))" > /tmp/prof_e2.sb
+        /usr/bin/sandbox-exec -f /tmp/prof_e2.sb /bin/sh -c 'sysctl -n kern.ostype' 2>&1 | head -1; echo "E2 done"
+        rm -rf .diagtmp /tmp/hello /tmp/prof*.sb
 
     - name: Run macOS sandbox tests
       run: |
