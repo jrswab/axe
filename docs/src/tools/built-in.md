@@ -20,6 +20,8 @@ tools = ["read_file", "list_directory", "run_command"]
 | `url_fetch` | Fetch URL content with HTML stripping and truncation |
 | `web_search` | Search the web and return results |
 | `context_search` | Search Context.dev with Highlights and source URLs; requires `CONTEXT_DEV_API_KEY` |
+| `searchapi_search` | Search Google through SearchApi; requires `SEARCHAPI_API_KEY` |
+| `tinyfish_search` | Search the web with TinySearch and return titles, source URLs and snippets; requires `TINYFISH_API_KEY` |
 | `call_agent` | Delegate a task to a sub-agent (controlled via `sub_agents`, not `tools`) |
 
 > **Note:** The `call_agent` tool is not listed in `tools` — it is automatically available when `sub_agents` is configured and the depth limit has not been reached.
@@ -43,6 +45,24 @@ Select `tools = ["context_search"]` to use Context.dev; the existing Tavily `web
 Queries accept 1–500 characters and return up to ten results with Highlights enabled. Missing or unsuccessful Highlights use labelled search descriptions. Empty results are reported explicitly; malformed or partial responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically.
 
 If `allowed_hosts` is configured, include `api.context.dev` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
+
+## SearchApi search
+
+Select `tools = ["searchapi_search"]` to search Google through [SearchApi](https://www.searchapi.io/docs/google); the existing Tavily `web_search` is unchanged. Set `SEARCHAPI_API_KEY` in the environment.
+
+Each call returns the first page of organic results (up to ten) with title, URL, date when present and snippet. Results default to the United States and English. The search has a 30-second deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically.
+
+Google returns some results as `google.com/goto` redirects that often open a Google page instead of the site. The tool sends those links to SearchApi's [Google Resolve API](https://www.searchapi.io/docs/google-resolve-api) in one batch to get the publisher URL. This can take tens of seconds, so it stops after 45 seconds or half of the time the agent has left, whichever is shorter. A link that is not resolved keeps the redirect and shows its site in the title. Set `AXE_SEARCHAPI_RESOLVE_LINKS=false` to skip this step.
+
+If `allowed_hosts` is configured, include `www.searchapi.io` for the outbound requests. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
+
+## TinyFish search
+
+Select `tools = ["tinyfish_search"]` to use [TinySearch](https://docs.tinyfish.ai/tinysearch/api/search), TinyFish's web search API for agents; the existing Tavily `web_search` is unchanged. Set `TINYFISH_API_KEY` in the environment.
+
+Queries accept 1–2000 characters. No location or language is sent, so results default to US/English. The API has no result-count parameter; every returned result is listed with its title, URL, publication date when present, and snippet. Empty results are reported explicitly; malformed responses fail. Search has a 30-second overall deadline and a 2 MiB decoded-response limit. Pages are not fetched automatically. Requests send `X-TF-Client-Name: axe` so TinyFish can identify traffic from Axe.
+
+If `allowed_hosts` is configured, include `api.search.tinyfish.ai` for the outbound search request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
 
 ## Path Security
 

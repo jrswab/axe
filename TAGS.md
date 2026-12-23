@@ -19,6 +19,8 @@ This excludes Markdown documentation examples and binary files; exit 1 means no 
 - **context-search** — Optional native Context.dev search entry, tool name and registration. Lookup: `@anchor:context-search:`.
 - **hostcheck** — Private and reserved IP range list and exact hostname allowlist matching used by URL and MCP host guards. Lookup: `@anchor:hostcheck:`.
 - **web-search** — Tavily `web_search` effective base URL selection and `allowed_hosts` policy. Lookup: `@anchor:web-search:`.
+- **searchapi-search** — Optional native SearchApi (Google) search entry, tool name and registration. Lookup: `@anchor:searchapi-search:`.
+- **tinyfish-search** — Optional native TinySearch (TinyFish) search entry, tool name and registration. Lookup: `@anchor:tinyfish-search:`.
 - **command-env** — Host-supplied extra environment for model-chosen commands: policy for rejecting malformed or sandbox-owned `Options.CommandEnv` keys and the boundary where validated pairs join the run_command sandbox. Lookup: `@anchor:command-env:`.
 - **command-sandbox** — Opt-in OS filesystem sandbox for `run_command` (`command_sandbox` TOML key and `Options.CommandSandbox`): strict Linux Landlock profile with its self-re-exec child-only wrapper, strict macOS `sandbox-exec` profile with workdir SBPL escaping, the platform availability query and macOS `/usr/bin/sandbox-exec` probe, network-allowed scope, and the hard actionable error when the platform sandbox is unavailable. Lookup: `@anchor:command-sandbox:`.
 - **empty-reply** — Opt-in recovery of a final reply with no content and no tool calls: when it counts as empty, how a retry nudges the model and raises the output cap, and the error when retries are spent. Lookup: `@anchor:empty-reply:`.

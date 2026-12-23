@@ -502,11 +502,13 @@ model = "provider/model-name"
 # stream = false
 
 # Tools this agent can use (optional)
-# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search
+# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search, searchapi_search, tinyfish_search
 # tools = []
 
 # Restrict url_fetch hosts (optional, omit to inherit parent's list)
 # For context_search, include api.context.dev in a nonempty list.
+# For searchapi_search, include www.searchapi.io.
+# For tinyfish_search, include api.search.tinyfish.ai in a nonempty list.
 # This restricts the API destination, not returned citation hosts.
 # allowed_hosts = []
 
