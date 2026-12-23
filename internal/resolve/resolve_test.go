@@ -625,6 +625,71 @@ func TestSkillWithin_LegitimateRelativeStillWorks(t *testing.T) {
 	}
 }
 
+// TestSkillWithin_RelativeConfigDirOutsideRootRejected pins that a relative
+// candidate is anchored to its actual I/O base (the process working
+// directory) before validation. Previously the confinement check resolved a
+// relative configDir against projectRoot while the read resolved it against
+// the process cwd, so a cwd-relative file outside the project root could
+// become the untrusted child's skill even though a different, in-root path
+// passed validation.
+func TestSkillWithin_RelativeConfigDirOutsideRootRejected(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	launchDir := filepath.Join(parent, "launch")
+	for _, dir := range []string{
+		projectDir,
+		// The path validation used to check: <projectRoot>/cfg/axe/skill.md.
+		filepath.Join(projectDir, "cfg", "axe"),
+		// The path the read actually used: <cwd>/cfg/axe/skill.md, outside root.
+		filepath.Join(launchDir, "cfg", "axe"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "cfg", "axe", "skill.md"), []byte("IN_ROOT_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(launchDir, "cfg", "axe", "skill.md"), []byte("OUTSIDE_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(launchDir)
+
+	got, err := SkillWithin("skill.md", filepath.Join("cfg", "axe"), projectDir)
+	if err == nil {
+		t.Fatalf("SkillWithin relative configDir outside root = %q, want rejection", got)
+	}
+	if !errors.Is(err, pathguard.ErrEscapesRoot) {
+		t.Fatalf("SkillWithin relative configDir error = %v, want ErrEscapesRoot", err)
+	}
+	if strings.Contains(got, "OUTSIDE_SKILL") {
+		t.Fatalf("SkillWithin leaked outside skill %q", got)
+	}
+}
+
+// TestSkillWithin_RelativeConfigDirInsideRootReadsCwdBaseFile pins the
+// legitimate case: when the process cwd makes the relative candidate land
+// inside the project root, the validated file is the file that is read.
+func TestSkillWithin_RelativeConfigDirInsideRootReadsCwdBaseFile(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "cfg", "axe")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "skill.md"), []byte("IN_ROOT_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	got, err := SkillWithin("skill.md", filepath.Join("cfg", "axe"), root)
+	if err != nil {
+		t.Fatalf("SkillWithin relative configDir inside root error = %v", err)
+	}
+	if got != "IN_ROOT_SKILL" {
+		t.Errorf("SkillWithin relative configDir = %q, want %q", got, "IN_ROOT_SKILL")
+	}
+}
+
 // --- Stdin Tests ---
 
 func TestStdin_NotPiped(t *testing.T) {

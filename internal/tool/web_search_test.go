@@ -53,6 +53,19 @@ func redirectWebSearchDefaultTransport(t *testing.T, target string) *[]webSearch
 	return &seen
 }
 
+// stubPublicWebSearchLookup makes the redirect preflight resolve any hostname
+// to a public address. Fixture-transport tests redirect to reserved example
+// hostnames that cannot resolve in the test environment, and the preflight
+// fails closed on lookup errors.
+func stubPublicWebSearchLookup(t *testing.T) {
+	t.Helper()
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+}
+
 func TestWebSearch_EmptyQuery(t *testing.T) {
 	t.Setenv("TAVILY_API_KEY", "test-key")
 
@@ -666,6 +679,7 @@ func newRedirectingWebSearchServer(t *testing.T, location string) *httptest.Serv
 func TestWebSearch_RedirectAllowedHost(t *testing.T) {
 	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
 	seen := redirectWebSearchDefaultTransport(t, server.URL)
+	stubPublicWebSearchLookup(t)
 
 	t.Setenv("TAVILY_API_KEY", "test-key")
 	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
@@ -722,6 +736,7 @@ func TestWebSearch_RedirectDisallowedHost(t *testing.T) {
 func TestWebSearch_RedirectEmptyAllowlist(t *testing.T) {
 	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
 	seen := redirectWebSearchDefaultTransport(t, server.URL)
+	stubPublicWebSearchLookup(t)
 
 	t.Setenv("TAVILY_API_KEY", "test-key")
 	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
@@ -865,10 +880,10 @@ func TestWebSearch_RedirectHostnameResolvingPrivateBlockedEmptyAllowlist(t *test
 	}
 }
 
-// TestWebSearch_RedirectDNSLookupFailureAllowedAtLookupTime pins that a DNS
-// resolution failure is intentionally fail-open at lookup time; the request
-// itself still fails unless a transport handles it.
-func TestWebSearch_RedirectDNSLookupFailureAllowedAtLookupTime(t *testing.T) {
+// TestWebSearch_RedirectDNSLookupFailureBlocked pins that a DNS resolution
+// failure on a redirect destination fails closed instead of falling through to
+// an unchecked connection.
+func TestWebSearch_RedirectDNSLookupFailureBlocked(t *testing.T) {
 	server := newRedirectingWebSearchServer(t, "https://unresolvable.example.test/result")
 	seen := redirectWebSearchDefaultTransport(t, server.URL)
 
@@ -884,15 +899,18 @@ func TestWebSearch_RedirectDNSLookupFailureAllowedAtLookupTime(t *testing.T) {
 	entry := webSearchEntry()
 	result := entry.Execute(
 		context.Background(),
-		provider.ToolCall{ID: "ws-redirect-dns-fail-open", Arguments: map[string]string{"query": "test"}},
+		provider.ToolCall{ID: "ws-redirect-dns-fail-closed", Arguments: map[string]string{"query": "test"}},
 		ExecContext{},
 	)
 
-	if result.IsError {
-		t.Fatalf("expected DNS lookup failure to be fail-open at lookup time, got content %q", result.Content)
+	if !result.IsError {
+		t.Fatalf("expected DNS lookup failure on redirect to fail closed, got content %q", result.Content)
 	}
-	if len(*seen) != 2 {
-		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	if !strings.Contains(result.Content, "could not be resolved") {
+		t.Errorf("Content = %q, want unresolvable redirect rejection", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("recorded %d requests; want 1 (redirect must not be followed): %+v", len(*seen), *seen)
 	}
 }
 
@@ -915,5 +933,213 @@ func TestWebSearch_RedirectPublicIPAllowedEmptyAllowlist(t *testing.T) {
 	}
 	if len(*seen) != 2 {
 		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+}
+
+// TestWebSearchGuardedDialContext_PinsValidatedAddress pins that the guarded
+// dialer connects to the address that passed the public-IP check instead of
+// letting the transport resolve the hostname a second time.
+func TestWebSearchGuardedDialContext_PinsValidatedAddress(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "redirect.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "redirect.example.test:443"); err != nil {
+		t.Fatalf("guarded dial error = %v, want pinned dial", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "93.184.216.34:443" {
+		t.Errorf("dialed addresses = %v, want [93.184.216.34:443]", dialed)
+	}
+}
+
+// TestWebSearchGuardedDialContext_ExemptBaseHostSkipsLookup pins that only the
+// operator-configured base URL host bypasses the private-IP check.
+func TestWebSearchGuardedDialContext_ExemptBaseHostSkipsLookup(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("lookup must not run for exempt base host %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "base.example.com:443"); err != nil {
+		t.Fatalf("guarded dial of exempt base host error = %v", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "base.example.com:443" {
+		t.Errorf("dialed addresses = %v, want [base.example.com:443]", dialed)
+	}
+}
+
+// TestWebSearchGuardedDialContext_PrivateLiteralBlocked pins that a redirect
+// to a literal private IP is refused before any connection is made.
+func TestWebSearchGuardedDialContext_PrivateLiteralBlocked(t *testing.T) {
+	oldDial := webSearchDialContext
+	dialCalls := 0
+	webSearchDialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		dialCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "10.0.0.5:443"); err == nil {
+		t.Fatal("guarded dial of private literal succeeded, want rejection")
+	}
+	if dialCalls != 0 {
+		t.Errorf("dialer called %d times for blocked private literal, want 0", dialCalls)
+	}
+}
+
+// TestWebSearchGuardedDialContext_LookupFailureFailsClosed pins that a
+// resolution failure at dial time refuses the connection.
+func TestWebSearchGuardedDialContext_LookupFailureFailsClosed(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("offline DNS for %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	dialCalls := 0
+	webSearchDialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		dialCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "unresolvable.example.test:443"); err == nil {
+		t.Fatal("guarded dial with failing lookup succeeded, want fail-closed rejection")
+	}
+	if dialCalls != 0 {
+		t.Errorf("dialer called %d times after failed lookup, want 0", dialCalls)
+	}
+}
+
+// TestWebSearch_RedirectDNSRebindingBlocked exercises the full client path
+// against the real default transport: the redirect preflight resolves a public
+// address, then the dial-time resolution returns a private address. The
+// guarded transport must block the connection rather than re-resolve and dial
+// the private address.
+func TestWebSearch_RedirectDNSRebindingBlocked(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://rebind.example.test/result")
+
+	oldLookup := webSearchLookupIPAddr
+	lookupCalls := 0
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "rebind.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		lookupCalls++
+		if lookupCalls == 1 {
+			// Preflight answer: public, so CheckRedirect accepts the hop.
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		}
+		// Rebinding answer at dial time.
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", server.URL)
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-rebind", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected rebinding redirect to be blocked, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "rebind.example.test") || !strings.Contains(result.Content, "private") {
+		t.Errorf("Content = %q, want rebinding host private-address rejection", result.Content)
+	}
+	for _, addr := range dialed {
+		if strings.Contains(addr, "10.0.0.5") || strings.Contains(addr, "rebind.example.test") {
+			t.Errorf("dialed rebinding destination %q, want no connection to it (all dials: %v)", addr, dialed)
+		}
+	}
+	if lookupCalls < 2 {
+		t.Errorf("lookup calls = %d, want preflight + dial-time lookups", lookupCalls)
+	}
+}
+
+// TestWebSearchTransport_InstallsGuardedDialAndNoProxy pins the structural
+// guarantees of the guarded transport: the dialer is replaced and the
+// environment proxy is dropped so a proxy address cannot bypass the
+// redirect host checks.
+func TestWebSearchTransport_InstallsGuardedDialAndNoProxy(t *testing.T) {
+	rt := webSearchTransport("base.example.com")
+	transport, ok := rt.(*http.Transport)
+	if !ok {
+		t.Fatalf("webSearchTransport returned %T, want *http.Transport", rt)
+	}
+	if transport.Proxy != nil {
+		t.Error("guarded transport Proxy != nil, want nil (env proxy must not bypass host checks)")
+	}
+	if transport.DialContext == nil {
+		t.Error("guarded transport DialContext == nil, want the guarded dialer installed")
+	}
+}
+
+// TestWebSearchGuardedDialContext_ExemptCoversPrivateBaseHost pins that the
+// base-host exemption is the only bypass: a private literal that equals the
+// configured base host dials through, while the same literal as a redirect
+// destination (non-exempt host) is refused.
+func TestWebSearchGuardedDialContext_ExemptCoversPrivateBaseHost(t *testing.T) {
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	exemptDial := webSearchGuardedDialContext("127.0.0.1")
+	if _, err := exemptDial(context.Background(), "tcp", "127.0.0.1:8443"); err != nil {
+		t.Fatalf("guarded dial of exempt private base host error = %v, want exemption", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "127.0.0.1:8443" {
+		t.Fatalf("dialed addresses = %v, want [127.0.0.1:8443]", dialed)
+	}
+
+	redirectDial := webSearchGuardedDialContext("base.example.com")
+	if _, err := redirectDial(context.Background(), "tcp", "127.0.0.1:8443"); err == nil {
+		t.Fatal("guarded dial of private literal as redirect destination succeeded, want rejection")
+	}
+	if len(dialed) != 1 {
+		t.Errorf("dialed addresses = %v, want no additional dial for the rejected redirect", dialed)
 	}
 }

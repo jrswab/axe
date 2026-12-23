@@ -1502,7 +1502,15 @@ func execute(ctx context.Context, opts Options, streamOut io.Writer, newProvider
 		var appendErr error
 		switch {
 		case memoryPathConfined && confinedMemoryPath != "":
-			appendPath = confinedMemoryPath
+			// @anchor:config-trust:memory-append Re-resolve at append time: a
+			// run_command executed during this run can replace the in-project
+			// memory file with a symlink to an outside target, and
+			// memory.AppendEntry follows symlinks. Re-checking rejects the
+			// escape instead of writing outside the project root.
+			appendPath, appendErr = projecttrust.ResolvePath("memory.path", projectRoot, projectRoot, memoryCustomPath)
+			if appendErr == nil && appendPath == "" {
+				appendPath, appendErr = memory.FilePath(opts.AgentName, "")
+			}
 		case memoryPathConfined:
 			appendPath, appendErr = memory.FilePath(opts.AgentName, "")
 		default:

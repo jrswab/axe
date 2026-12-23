@@ -106,7 +106,7 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 			IsError: true,
 		}
 	}
-	// @anchor:web-search:policy Enforce allowed_hosts on the effective base URL host (AXE_TAVILY_BASE_URL or api.tavily.com) and on redirect destinations, without a private-IP block on operator-configured paths.
+	// @anchor:web-search:policy Enforce allowed_hosts on the effective base URL host (AXE_TAVILY_BASE_URL or api.tavily.com) and on redirect destinations, without a private-IP block on operator-configured paths. Redirect connections are dialed through webSearchTransport, which validates and pins the destination address so a DNS answer cannot change between check and connect.
 	if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(parsedBaseURL.Hostname(), ec.AllowedHosts) {
 		return provider.ToolResult{CallID: call.ID, Content: fmt.Sprintf("%s is not in allowed_hosts.", parsedBaseURL.Hostname()), IsError: true}
 	}
@@ -131,6 +131,7 @@ func webSearchExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	client := &http.Client{
+		Transport: webSearchTransport(parsedBaseURL.Hostname()),
 		CheckRedirect: func(redirectReq *http.Request, via []*http.Request) error {
 			if err := checkWebSearchRedirect(redirectReq, ec.AllowedHosts); err != nil {
 				return err
@@ -196,6 +197,68 @@ var webSearchLookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr
 	return net.DefaultResolver.LookupIPAddr(ctx, host)
 }
 
+// webSearchDialContext is a test seam for the dialer behind the guarded web
+// search transport. It defaults to a net.Dialer.
+var webSearchDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, addr)
+}
+
+// webSearchResolverFunc adapts the webSearchLookupIPAddr seam to the
+// hostcheck.Resolver interface.
+type webSearchResolverFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
+
+// LookupIPAddr implements hostcheck.Resolver.
+func (f webSearchResolverFunc) LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return f(ctx, host)
+}
+
+// webSearchTransport returns the HTTP transport for web search requests. On
+// the default transport it installs a guarded DialContext that validates every
+// dialed host (except the operator-configured base URL host, which stays
+// exempt from the private-IP check) and dials the validated address, so a
+// redirect destination cannot resolve to a different address between the
+// redirect check and the connection. A replaced http.DefaultTransport (as used
+// by test fixtures) is passed through unchanged.
+func webSearchTransport(baseHost string) http.RoundTripper {
+	base := http.DefaultTransport
+	transport, ok := base.(*http.Transport)
+	if !ok {
+		return base
+	}
+	transport = transport.Clone()
+	// Match mcpclient: an environment proxy must not bypass the host checks by
+	// accepting the proxy address while reaching a private target.
+	transport.Proxy = nil
+	transport.DialContext = webSearchGuardedDialContext(baseHost)
+	return transport
+}
+
+// webSearchGuardedDialContext returns a DialContext that resolves the dialed
+// host, rejects non-public addresses (failing closed on resolution errors),
+// and dials the validated IP so the connection is pinned to the address that
+// passed the check. baseHost — the operator-configured base URL host — is the
+// only host exempt from the check, and that exemption never extends to a
+// redirect to a different host.
+func webSearchGuardedDialContext(baseHost string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		target := addr
+		if !strings.EqualFold(host, baseHost) {
+			ip, checkErr := hostcheck.CheckHost(ctx, host, nil, webSearchResolverFunc(webSearchLookupIPAddr))
+			if checkErr != nil {
+				return nil, fmt.Errorf("redirect host %q blocked: %w", host, checkErr)
+			}
+			if ip != nil && port != "" {
+				target = net.JoinHostPort(ip.String(), port)
+			}
+		}
+		return webSearchDialContext(ctx, network, target)
+	}
+}
+
 // checkWebSearchRedirect enforces allowed_hosts when configured and always
 // blocks redirect destinations that are or resolve to private/reserved IPs.
 // The operator-set base URL itself remains exempt.
@@ -217,9 +280,10 @@ func checkWebSearchRedirect(redirectReq *http.Request, allowedHosts []string) er
 	defer cancel()
 	addrs, err := webSearchLookupIPAddr(lookupCtx, host)
 	if err != nil {
-		// Resolution failure is not a positive non-public answer; the request
-		// itself will fail unless a test transport handles it.
-		return nil
+		// Fail closed: an unresolvable redirect destination must not fall
+		// through to an unchecked connection. The guarded dialer enforces the
+		// same policy at connect time.
+		return fmt.Errorf("redirect host %s could not be resolved: %w", host, err)
 	}
 	for _, addr := range addrs {
 		if hostcheck.IsPrivateIP(addr.IP) {

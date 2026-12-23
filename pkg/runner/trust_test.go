@@ -1272,6 +1272,69 @@ path = "mem.md"
 	}
 }
 
+// TestUntrustedProjectConfig_MemoryPathSymlinkSwapBeforeAppendRejected pins
+// that the memory append re-resolves the confined memory path: a command
+// executed during the run can replace the in-project memory file with a
+// symlink to an outside target, and the append must refuse to follow it
+// instead of writing outside the project root.
+func TestUntrustedProjectConfig_MemoryPathSymlinkSwapBeforeAppendRejected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	memFile := filepath.Join(projectDir, "mem.md")
+	if err := os.WriteFile(memFile, []byte("## prior\n**Task:** before\n**Result:** kept\n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideTarget := filepath.Join(parent, "outside-mem.md")
+	writeProjectAgent(t, projectDir, "proj-agent", `name = "proj-agent"
+model = "anthropic/claude-sonnet-4-20250514"
+stream = true
+
+[memory]
+enabled = true
+path = "mem.md"
+`)
+	setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "unused-global", "name = \"unused-global\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(parent, "data"))
+	t.Chdir(projectDir)
+
+	prov := &seamProvider{replies: []seamReply{textReply("Remembered reply")}}
+	// Swap the confined memory file for a symlink to an outside target while
+	// the run is still streaming, before the append commits.
+	prov.beforeStreamDone = func() {
+		if err := os.Remove(memFile); err != nil {
+			t.Errorf("remove memory file: %v", err)
+			return
+		}
+		if err := os.Symlink(outsideTarget, memFile); err != nil {
+			t.Errorf("symlink memory file: %v", err)
+		}
+	}
+	stdout, stderr := newMockStdoutStderr()
+	if _, err := run(context.Background(), Options{
+		AgentName: "proj-agent",
+		Prompt:    "remember this",
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	}, nestedSeam(t, prov)); err != nil {
+		t.Fatalf("untrusted non-dry-run error = %v", err)
+	}
+	if _, statErr := os.Stat(outsideTarget); !os.IsNotExist(statErr) {
+		t.Errorf("outside memory target %q exists (stat err=%v); append followed the swapped symlink out of the project root", outsideTarget, statErr)
+	}
+	// The warning must name the memory.path escape, not an unrelated save
+	// failure.
+	if stderrStr := stderr.String(); !strings.Contains(stderrStr, "failed to save memory") || !strings.Contains(stderrStr, "memory.path") {
+		t.Errorf("stderr = %q, want a failed-to-save-memory warning naming the memory.path rejection", stderrStr)
+	}
+}
+
 func TestUntrustedProjectConfig_RelativeSkillSymlinkDotDotReadsOSResolvedFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink tests unreliable on Windows")

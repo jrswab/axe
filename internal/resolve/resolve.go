@@ -435,6 +435,17 @@ func skill(skillPath, configDir, projectRoot string) (string, error) {
 		if projectRoot == "" {
 			return candidate, nil
 		}
+		// @anchor:config-trust:skill-io-base Anchor a relative candidate to its
+		// actual I/O base (the process working directory) before validation so
+		// ResolveWithin checks the same file the later os.Stat/os.ReadFile open;
+		// resolving it against projectRoot would validate a different path.
+		if !filepath.IsAbs(candidate) {
+			wd, wdErr := os.Getwd()
+			if wdErr != nil {
+				return "", fmt.Errorf("failed to resolve working directory: %w", wdErr)
+			}
+			candidate = joinRaw(wd, candidate)
+		}
 		if _, err := pathguard.ResolveWithin(projectRoot, projectRoot, candidate); err != nil {
 			return "", err
 		}
