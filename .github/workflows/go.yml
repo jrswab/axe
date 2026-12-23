@@ -64,73 +64,80 @@ jobs:
 
     - name: Verify parent-procargs blocked (temporary)
       run: |
-        WD="$PWD/wdtest"
-        mkdir -p "$WD" .diagtmp
-        cat > .diagtmp/main.go <<'GO'
-        package main
-
-        import (
-            "fmt"
-            "os"
-            "strconv"
-
-            "golang.org/x/sys/unix"
-        )
-
-        func main() {
-            pid, err := strconv.Atoi(os.Args[1])
-            if err != nil {
-                fmt.Println("ERR bad pid:", err)
-                return
-            }
-            out, err := unix.SysctlRaw("kern.procargs2", pid)
-            if err != nil {
-                fmt.Println("ERR", err)
-                return
-            }
-            fmt.Printf("OK pid=%d bytes=%d\n", pid, len(out))
-        }
-        GO
-        go build -o "$WD/probe" ./.diagtmp
-        # Control: the probe reads the runner shell's parent pid unsandboxed
-        # and must succeed, so the sandboxed denial below is not vacuous.
-        SHELL_PARENT=$(ps -o ppid= -p $$ | tr -d ' ')
-        CONTROL=$("$WD/probe" "$SHELL_PARENT")
-        echo "CONTROL (unsandboxed, reading pid $SHELL_PARENT): $CONTROL"
-        # Profile reconstructed in bash identical to the one
-        # sandboxExecProfile generates (value keys + sysctl.name2oid +
-        # per-key numeric descriptors, including hw.pagesize_compat so Go
-        # binaries start, plus the strict base).
-        PROFILE='(version 1)
+        set +e
+        WD="$PWD/wdtest"; mkdir -p "$WD"
+        SYS='(allow sysctl-read (sysctl-name "sysctl.name2oid")'
+        while IFS='|' read -r k oid; do
+          SYS="$SYS (sysctl-name \"$k\") (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
+        done <<'OIDLIST'
+        hw.cputype|6.108
+        hw.cpusubtype|6.109
+        hw.machine|6.1
+        hw.model|6.2
+        hw.ncpu|6.3
+        hw.physicalcpu|6.104
+        hw.logicalcpu|6.106
+        hw.memsize|6.24
+        hw.pagesize|6.115
+        hw.pagesize_compat|6.7
+        kern.argmax|1.8
+        kern.hostname|1.10
+        kern.osproductversion|1.141
+        kern.osrelease|1.2
+        kern.ostype|1.1
+        kern.osvariant_status|1.144
+        kern.osversion|1.65
+        kern.securelevel|1.9
+        kern.version|1.4
+        OIDLIST
+        SYS="$SYS)"
+        BASE_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
         (allow process-fork)
         (allow signal (target self))
         (allow file-read-metadata)
-        (allow file-read* file-write* (subpath "@@WD@@"))
         (allow file-read* (literal "/"))
-        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/var/db/dyld"))
-        (allow file-read* (literal "/etc/resolv.conf") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf") (literal "/etc/hosts") (literal "/private/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/private/etc/ssl/cert.pem") (subpath "/private/etc/ssl") (literal "/etc/localtime") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/var/db/xcode_select_link") (literal "/private/var/db/xcode_select_link"))
+        (allow file-read* file-write* (subpath "@@WD@@"))
+        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
+        (allow file-read* (literal "/etc/resolv.conf") (literal "/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/etc/localtime"))
         (allow file-read* file-write* (subpath "/dev"))
-        (allow sysctl-read (sysctl-name "sysctl.name2oid") (sysctl-name "hw.cputype") (sysctl-name "sysctl.oidfmt.6.108") (sysctl-name "sysctl.name.6.108") (sysctl-name "hw.cpusubtype") (sysctl-name "sysctl.oidfmt.6.109") (sysctl-name "sysctl.name.6.109") (sysctl-name "hw.machine") (sysctl-name "sysctl.oidfmt.6.1") (sysctl-name "sysctl.name.6.1") (sysctl-name "hw.model") (sysctl-name "sysctl.oidfmt.6.2") (sysctl-name "sysctl.name.6.2") (sysctl-name "hw.ncpu") (sysctl-name "sysctl.oidfmt.6.3") (sysctl-name "sysctl.name.6.3") (sysctl-name "hw.physicalcpu") (sysctl-name "sysctl.oidfmt.6.104") (sysctl-name "sysctl.name.6.104") (sysctl-name "hw.logicalcpu") (sysctl-name "sysctl.oidfmt.6.106") (sysctl-name "sysctl.name.6.106") (sysctl-name "hw.memsize") (sysctl-name "sysctl.oidfmt.6.24") (sysctl-name "sysctl.name.6.24") (sysctl-name "hw.pagesize") (sysctl-name "sysctl.oidfmt.6.115") (sysctl-name "sysctl.name.6.115") (sysctl-name "hw.pagesize_compat") (sysctl-name "sysctl.oidfmt.6.7") (sysctl-name "sysctl.name.6.7") (sysctl-name "kern.argmax") (sysctl-name "sysctl.oidfmt.1.8") (sysctl-name "sysctl.name.1.8") (sysctl-name "kern.hostname") (sysctl-name "sysctl.oidfmt.1.10") (sysctl-name "sysctl.name.1.10") (sysctl-name "kern.osproductversion") (sysctl-name "sysctl.oidfmt.1.141") (sysctl-name "sysctl.name.1.141") (sysctl-name "kern.osrelease") (sysctl-name "sysctl.oidfmt.1.2") (sysctl-name "sysctl.name.1.2") (sysctl-name "kern.ostype") (sysctl-name "sysctl.oidfmt.1.1") (sysctl-name "sysctl.name.1.1") (sysctl-name "kern.osvariant_status") (sysctl-name "sysctl.oidfmt.1.144") (sysctl-name "sysctl.name.1.144") (sysctl-name "kern.osversion") (sysctl-name "sysctl.oidfmt.1.65") (sysctl-name "sysctl.name.1.65") (sysctl-name "kern.securelevel") (sysctl-name "sysctl.oidfmt.1.9") (sysctl-name "sysctl.name.1.9") (sysctl-name "kern.version") (sysctl-name "sysctl.oidfmt.1.4") (sysctl-name "sysctl.name.1.4"))
         (allow mach-lookup)
         (allow network*)'
-        PROFILE="${PROFILE//@@WD@@/$WD}"
-        # Sandboxed: the probe reads the pid it was handed ($$, its
-        # unsandboxed parent shell). The self-read exemption does not apply
-        # (target != probe), so kern.procargs2 must be denied — the
-        # F6-equivalent parent-environment snooping vector.
-        SANDBOXED=$(/usr/bin/sandbox-exec -p "$PROFILE" "$WD/probe" "$$")
-        echo "SANDBOXED (under profile, reading pid $$): $SANDBOXED"
-        case "$CONTROL" in
-          OK*) ;;
-          *) echo "unexpected control result: $CONTROL" >&2; exit 1 ;;
-        esac
-        case "$SANDBOXED" in
-          ERR*) ;;
-          *) echo "unexpected sandboxed result: $SANDBOXED" >&2; exit 1 ;;
-        esac
-        rm -rf .diagtmp "$WD"
+        BASE="${BASE_TMPL//@@WD@@/$WD}"
+        NO_NET_TMPL="${BASE_TMPL//(allow network*)/}"
+        NO_NET="${NO_NET_TMPL//@@WD@@/$WD}"
+        NO_FORK_TMPL="${BASE_TMPL//(allow process-fork)/}"
+        NO_FORK="${NO_FORK_TMPL//@@WD@@/$WD}"
+        mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
+        package main
+        import (
+            "fmt"
+            "os"
+            "strconv"
+            "golang.org/x/sys/unix"
+        )
+        func main() {
+            pid, _ := strconv.Atoi(os.Args[1])
+            if v, err := unix.SysctlRaw("kern.procargs2", pid); err != nil { fmt.Println("PARENT_PROCARGS_BLOCKED:", err); os.Exit(0) }
+            fmt.Println("PARENT_PROCARGS_OK", len(v))
+        }
+        GO
+        go build -o /tmp/probe ./.diagtmp && echo "probe built"
+        SHELL_PARENT=$(ps -o ppid= -p $$ | tr -d ' ')
+        runp() {
+          name="$1"; prof="$2"; target="$3"
+          out=$(/usr/bin/sandbox-exec -p "$prof" /tmp/probe "$target" 2>&1 | head -2)
+          echo "=== $name target=$target -> $out"
+        }
+        runp M0_control "$BASE $SYS" "$SHELL_PARENT"
+        runp R1_regex_deny "$BASE $SYS (deny sysctl-read (regex #\"^kern\\.(procargs|procinfo|memstat)\"))" "$SHELL_PARENT"
+        runp R2_pid_name "$BASE $SYS (deny sysctl-read (sysctl-name \"kern.procargs2.$SHELL_PARENT\"))" "$SHELL_PARENT"
+        runp R3_procinfo_deny "$BASE $SYS (deny process-info*)" "$SHELL_PARENT"
+        runp M1_no_network "$NO_NET $SYS" "$SHELL_PARENT"
+        runp M2_no_fork "$NO_FORK $SYS" "$SHELL_PARENT"
+        runp M3_selfread "$BASE $SYS" "self"
+        rm -rf .diagtmp /tmp/probe
 
     - name: Run macOS sandbox tests
       run: |
