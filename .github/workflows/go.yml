@@ -66,24 +66,22 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        KEYS="hw.cputype hw.cpusubtype hw.machine hw.model hw.ncpu hw.physicalcpu hw.logicalcpu hw.memsize hw.pagesize kern.argmax kern.hostname kern.osproductversion kern.osrelease kern.ostype kern.osvariant_status kern.osversion kern.securelevel kern.version"
-        SYSCTL_RULE='(allow sysctl-read'
-        for k in $KEYS; do SYSCTL_RULE="$SYSCTL_RULE (sysctl-name \"$k\")"; done
-        SYSCTL_RULE="$SYSCTL_RULE (sysctl-name \"sysctl.oidfmt\")"
+        SYSCTL_RULE='(allow sysctl-read (sysctl-name "hw.cputype") (sysctl-name "hw.cpusubtype") (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize") (sysctl-name "kern.argmax") (sysctl-name "kern.hostname") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion") (sysctl-name "kern.securelevel") (sysctl-name "kern.version") (sysctl-name "sysctl.oidfmt"))'
         NUM_RULE='(allow sysctl-read (sysctl-name "sysctl.oidfmt.1.1") (sysctl-name "sysctl.name.1.1"))'
-        PROD="(version 1)
+        PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
         (allow process-fork)
         (allow signal (target self))
         (allow file-read-metadata)
-        (allow file-read* (literal \"/\"))
-        (allow file-read* file-write* (subpath \"$WD\"))
-        (allow file-read* (subpath \"/usr\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/Applications\") (subpath \"/opt/homebrew\") (subpath \"/usr/local\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/private/var/db/dyld\"))
-        (allow file-read* (literal \"/etc/resolv.conf\") (literal \"/etc/hosts\") (literal \"/etc/ssl/cert.pem\") (literal \"/etc/localtime\"))
-        (allow file-read* file-write* (subpath \"/dev\"))
+        (allow file-read* (literal "/"))
+        (allow file-read* file-write* (subpath "@@WD@@"))
+        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
+        (allow file-read* (literal "/etc/resolv.conf") (literal "/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/etc/localtime"))
+        (allow file-read* file-write* (subpath "/dev"))
         (allow mach-lookup)
-        (allow network*)"
+        (allow network*)'
+        PROD="${PROD_TMPL//@@WD@@/$WD}"
         mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
         package main
         import (
@@ -100,13 +98,11 @@ jobs:
         go build -o /tmp/sysctlprobe ./.diagtmp && echo "probe built"
         echo "=== G1 probe under full prod profile ==="
         /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /tmp/sysctlprobe 2>&1; echo "G1 status=$?"
-        echo "=== G2 probe control (all sysctl) ==="
-        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read)" /tmp/sysctlprobe 2>&1; echo "G2 status=$?"
         echo "=== C1 cli with numeric metadata ==="
         /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE $NUM_RULE" /bin/sh -c 'sysctl -n kern.ostype' 2>&1; echo "C1 status=$?"
         echo "=== C2 cli without numeric metadata (control) ==="
         /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /bin/sh -c 'sysctl -n kern.ostype' 2>&1; echo "C2 status=$?"
-        echo "=== C3 cli blocked key with numeric metadata (boottime must stay blocked) ==="
+        echo "=== C3 cli blocked key with numeric metadata (boottime stays blocked) ==="
         /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE $NUM_RULE" /bin/sh -c 'sysctl -n kern.boottime' 2>&1; echo "C3 status=$?"
         rm -rf .diagtmp /tmp/sysctlprobe
 
