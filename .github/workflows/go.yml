@@ -62,40 +62,6 @@ jobs:
         test -x /usr/bin/sandbox-exec
         /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
 
-    - name: Diagnostics (temporary)
-      run: |
-        set +e
-        BASE='(version 1)
-        (deny default)
-        (allow process-exec*)
-        (allow process-fork)
-        (allow file-read-metadata)
-        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
-        (allow mach-lookup)
-        (allow network*)'
-        runp() {
-          name="$1"; prof="$2"
-          out=$(/usr/bin/sandbox-exec -p "$prof" /bin/sh -c "echo hello" 2>&1); st=$?
-          echo "=== $name status=$st out=[$out] ==="
-        }
-        runp M1_root_literal "$BASE
-        (allow file-read* (literal \"/\"))"
-        runp M2_sysvolumes "$BASE
-        (allow file-read* (subpath \"/System/Volumes\"))"
-        runp M3_both "$BASE
-        (allow file-read* (literal \"/\") (subpath \"/System/Volumes\"))"
-        runp N1_unfiltered_read "$BASE
-        (allow file-read*)"
-        runp P_cryptex_os "$BASE
-        (allow file-read* (subpath \"/System/Volumes/Preboot/Cryptexes/OS\"))"
-        runp M4_root_and_cryptex "$BASE
-        (allow file-read* (literal \"/\") (subpath \"/System/Volumes/Preboot/Cryptexes/OS\"))"
-        runp prod_plus_root "$BASE
-        (allow signal (target self))
-        (allow file-read* file-write* (subpath \"/tmp/wdfix\"))
-        (allow file-read* file-write* (subpath \"/dev\"))
-        (allow file-read* (literal \"/\") (subpath \"/System/Volumes\"))"
-
     - name: Run macOS sandbox tests
       run: |
         go test ./internal/tool -run 'TestCommandSandbox|TestRunCommand_CommandSandbox' -v

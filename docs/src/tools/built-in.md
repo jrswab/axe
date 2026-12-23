@@ -89,6 +89,7 @@ On macOS the same `command_sandbox` setting wraps the child as `sandbox-exec -p 
 - `/Users` and other paths outside the working directory (such as `/etc/passwd`) are unreadable, and writes outside the working directory (such as `/tmp`) are blocked;
 - `sysctl-read` is denied broadly with a small allowlist of the keys commands need, which blocks the macOS equivalent of parent-environment snooping (`kern.procargs2`, `kern.procinfo`, `kern.memstat`) because macOS has no `/proc`;
 - `mach-lookup` (Mach IPC service lookup) is allowed without a name filter because `dyld` and libsystem require it to start a process; the sandbox confines filesystem and sysctl access, not the Mach IPC surface.
+- The root directory `/` itself is readable: on macOS 26 (Tahoe) `dyld` enumerates volumes there to locate the shared cache, so without this literal allow the child aborts at dyld startup (discovered on macOS 26.7, where deny-default profiles otherwise abort). Only the top-level directory listing is exposed — file contents outside the workdir and the runtime allowlist remain unreadable.
 
 Network access stays allowed on macOS too: the profile allows network operations and does not confine network traffic, so use Docker when you need network isolation. Because `HOME` is the working directory, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; that warning is expected and does not fail the command.
 

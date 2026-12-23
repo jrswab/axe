@@ -19,6 +19,13 @@ import (
 // mach-lookup is allowed without a name filter because dyld and libsystem
 // require Mach IPC service lookup at process startup; the profile confines
 // files and sysctl, not the Mach IPC surface.
+// On macOS 26 (Tahoe) dyld4's CacheFinder reads the root directory / itself
+// to enumerate volumes and locate the dyld shared cache: without a single
+// (literal "/") read allow, every child aborts during dyld startup with
+// SIGABRT (CacheFinder -> ignite -> boot_boot -> ignition_halt ->
+// __abort_with_payload). Reading / only exposes the top-level directory
+// listing, so file contents outside the workdir and the runtime allowlist
+// remain unreadable and the confidentiality posture is otherwise intact.
 const sandboxExecProfileTemplate = `(version 1)
 (deny default)
 (allow process-exec*)
@@ -26,6 +33,7 @@ const sandboxExecProfileTemplate = `(version 1)
 (allow signal (target self))
 (allow file-read-metadata)
 (allow file-read* file-write* (subpath %s))
+(allow file-read* (literal "/"))
 (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
 (allow file-read* (literal "/etc/resolv.conf") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf") (literal "/etc/hosts") (literal "/private/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/private/etc/ssl/cert.pem") (subpath "/private/etc/ssl") (literal "/etc/localtime") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/var/db/xcode_select_link") (literal "/private/var/db/xcode_select_link"))
 (allow file-read* file-write* (subpath "/dev"))

@@ -19,6 +19,11 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`(subpath "/Library")`,
 		`(subpath "/bin")`,
 		`(subpath "/sbin")`,
+		// macOS 26 (Tahoe): dyld4's CacheFinder reads the root directory
+		// itself to enumerate volumes and locate the dyld shared cache;
+		// without this single literal allow the child aborts during dyld
+		// startup (SIGABRT). Removing the rule fails this test on Linux.
+		`(allow file-read* (literal "/"))`,
 		`(allow file-read* file-write* (subpath "/dev"))`,
 		`(literal "/etc/resolv.conf")`,
 		`(literal "/private/var/run/resolv.conf")`,
@@ -59,13 +64,20 @@ func TestCommandSandboxProfileRuntimeAllowlistIsReadOnly(t *testing.T) {
 	if !strings.Contains(profile, wantRule) {
 		t.Errorf("profile missing exact read-only runtime allowlist rule %q:\n%s", wantRule, profile)
 	}
+	// The root-directory read (dyld shared-cache volume enumeration on
+	// macOS 26) must stay one exact read-only rule: no file-write* on "/".
+	wantRootRule := `(allow file-read* (literal "/"))`
+	if !strings.Contains(profile, wantRootRule) {
+		t.Errorf("profile missing exact read-only root-directory read rule %q:\n%s", wantRootRule, profile)
+	}
 	// /dev keeps its read+write rule.
 	if !strings.Contains(profile, `(allow file-read* file-write* (subpath "/dev"))`) {
 		t.Errorf("profile missing /dev read+write rule:\n%s", profile)
 	}
-	// No write rule may reference the runtime allowlist subpaths or /Users
-	// as a whole (the workdir rule may name a directory under /Users).
-	writeForbidden := []string{"/usr", "/System", "/Library", "/bin", "/sbin", "/Applications", "/private/var/db/dyld", "/Users"}
+	// No write rule may reference the runtime allowlist subpaths, the root
+	// directory as a whole, or /Users as a whole (the workdir rule may name
+	// a directory under /Users).
+	writeForbidden := []string{"/usr", "/System", "/Library", "/bin", "/sbin", "/Applications", "/private/var/db/dyld", "/", "/Users"}
 	for _, line := range strings.Split(profile, "\n") {
 		if !strings.Contains(line, "file-write*") {
 			continue
