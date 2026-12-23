@@ -107,7 +107,7 @@ jobs:
         mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
         go build -o /tmp/hello ./.diagtmp && echo "hello built"
         echo "=== D1 dtrace sysctls of hello (unsandboxed) ==="
-        sudo dtrace -qn 'syscall::sysctl:entry { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d\n", m[0], m[1], m[2], m[3]); } syscall::sysctlbyname:entry { n = (char*)copyin(arg0, 64); printf("BYNAME %s\n", n); }' -c /tmp/hello 2>&1 | head -25
+        sudo dtrace -qn 'syscall::sysctl:entry { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d\\n", m[0], m[1], m[2], m[3]); } syscall::sysctl:return { printf(" -> err=%d\\n", errno); }' -c /tmp/hello 2>&1 | head -30
         echo "=== F1 R_full + hw.activecpu ==="
         /usr/bin/sandbox-exec -p "$PROD $R_FULL (allow sysctl-read (sysctl-name \"hw.activecpu\"))" /tmp/hello 2>&1 | head -1; echo "F1 done"
         echo "=== F2 R_full + perflevel ==="
