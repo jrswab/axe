@@ -66,7 +66,26 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        SYSCTL_RULE='(allow sysctl-read (sysctl-name "hw.cputype") (sysctl-name "hw.cpusubtype") (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize") (sysctl-name "kern.argmax") (sysctl-name "kern.hostname") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion") (sysctl-name "kern.securelevel") (sysctl-name "kern.version") (sysctl-name "sysctl.name2oid"))'
+        KEYS="hw.cputype hw.cpusubtype hw.machine hw.model hw.ncpu hw.physicalcpu hw.logicalcpu hw.memsize hw.pagesize kern.argmax kern.hostname kern.osproductversion kern.osrelease kern.ostype kern.osvariant_status kern.osversion kern.securelevel kern.version"
+        echo "=== OIDs via python ctypes ==="
+        python3 - <<'PYEOF2'
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        keys = "hw.cputype hw.cpusubtype hw.machine hw.model hw.ncpu hw.physicalcpu hw.logicalcpu hw.memsize hw.pagesize kern.argmax kern.hostname kern.osproductversion kern.osrelease kern.ostype kern.osvariant_status kern.osversion kern.securelevel kern.version".split()
+        for k in keys:
+            mib = (ctypes.c_int * 16)()
+            size = ctypes.c_size_t(16)
+            if libc.sysctlnametomib(k.encode(), mib, ctypes.byref(size)) != 0:
+                print("OID", k, "ERR", ctypes.get_errno()); continue
+            print("OID", k, ".".join(str(mib[i]) for i in range(size.value)))
+        PYEOF2
+        NUM_RULE='(allow sysctl-read (sysctl-name "sysctl.name2oid")'
+        for k in $KEYS; do
+          oid=$(python3 -c "import ctypes;libc=ctypes.CDLL(None,use_errno=True);mib=(ctypes.c_int*16)();size=ctypes.c_size_t(16);libc.sysctlnametomib('$k'.encode(),mib,ctypes.byref(size));print('.'.join(str(mib[i]) for i in range(size.value)))")
+          NUM_RULE="$NUM_RULE (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
+        done
+        NUM_RULE="$NUM_RULE (sysctl-name \"sysctl.oidfmt\"))"
+        SYSCTL_RULE="$NUM_RULE"
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -85,29 +104,26 @@ jobs:
         package main
         import (
             "fmt"
-            "strings"
             "golang.org/x/sys/unix"
         )
         func main() {
-            keys := []string{"hw.cputype", "hw.cpusubtype", "hw.machine", "hw.model", "hw.ncpu", "hw.physicalcpu", "hw.logicalcpu", "hw.memsize", "hw.pagesize", "kern.argmax", "kern.hostname", "kern.osproductversion", "kern.osrelease", "kern.ostype", "kern.osvariant_status", "kern.osversion", "kern.securelevel", "kern.version"}
-            for _, k := range keys {
-                mib, err := unix.Sysctlnametomib(k)
-                if err != nil { fmt.Println(k, "ERR", err); continue }
-                parts := make([]string, len(mib))
-                for i, m := range mib { parts[i] = fmt.Sprint(m) }
-                fmt.Println("OID", k, strings.Join(parts, "."))
-            }
             v, err := unix.Sysctl("kern.ostype")
             if err != nil { fmt.Println("OSTYPE_ERR:", err); return }
             fmt.Println("OSTYPE_OK", v)
         }
         GO
-        go build -o /tmp/mibprobe ./.diagtmp && echo "probe built"
-        echo "=== OIDs (unsandboxed) ==="
-        /tmp/mibprobe
-        echo "=== G1 go probe under prod + name2oid ==="
-        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /tmp/mibprobe 2>&1 | tail -3; echo "G1 status=$?"
-        rm -rf .diagtmp /tmp/mibprobe
+        go build -o /tmp/sysctlprobe ./.diagtmp && echo "probe built"
+        echo "=== full profile size check ==="
+        echo "$PROD $SYSCTL_RULE" | wc -c
+        echo "=== C1 cli allowed key ==="
+        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /bin/sh -c 'sysctl -n kern.ostype' 2>&1; echo "C1 status=$?"
+        echo "=== C3 cli blocked key ==="
+        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /bin/sh -c 'sysctl -n kern.boottime' 2>&1; echo "C3 status=$?"
+        echo "=== C4 cli blocked procargs2 ==="
+        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /bin/sh -c 'sysctl -n kern.procargs2 $$' 2>&1; echo "C4 status=$?"
+        echo "=== G1 go probe ==="
+        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /tmp/sysctlprobe 2>&1; echo "G1 status=$?"
+        rm -rf .diagtmp /tmp/sysctlprobe
 
     - name: Run macOS sandbox tests
       run: |
