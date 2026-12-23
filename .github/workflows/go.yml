@@ -66,6 +66,31 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
+        NAMES=''; NUM=''
+        while IFS='|' read -r k oid; do
+          NAMES="$NAMES (sysctl-name \"$k\")"
+          NUM="$NUM (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
+        done <<'OIDLIST'
+        hw.cputype|6.108
+        hw.cpusubtype|6.109
+        hw.machine|6.1
+        hw.model|6.2
+        hw.ncpu|6.3
+        hw.physicalcpu|6.104
+        hw.logicalcpu|6.106
+        hw.memsize|6.24
+        hw.pagesize|6.115
+        kern.argmax|1.8
+        kern.hostname|1.10
+        kern.osproductversion|1.141
+        kern.osrelease|1.2
+        kern.ostype|1.1
+        kern.osvariant_status|1.144
+        kern.osversion|1.65
+        kern.securelevel|1.9
+        kern.version|1.4
+        OIDLIST
+        N2O='(sysctl-name "sysctl.name2oid")'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -80,6 +105,9 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
+        FIX='(allow sysctl-read (sysctl-name "hw.pagesize_compat"))'
+        echo "=== OID of hw.pagesize_compat ==="
+        python3 -c "import ctypes;libc=ctypes.CDLL(None,use_errno=True);mib=(ctypes.c_int*16)();size=ctypes.c_size_t(16);libc.sysctlnametomib(b'hw.pagesize_compat',mib,ctypes.byref(size));print('.'.join(str(mib[i]) for i in range(size.value)))"
         mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
         package main
         import (
@@ -87,26 +115,24 @@ jobs:
             "os"
             "golang.org/x/sys/unix"
         )
-        func one(label, fn string) {}
         func main() {
-            if v, err := unix.Sysctl("hw.pagesize"); err != nil { fmt.Println("PAGESIZE_ERR:", err) } else { fmt.Println("PAGESIZE_OK", v) }
-            if v, err := unix.Sysctl("hw.ncpu"); err != nil { fmt.Println("NCPU_ERR:", err) } else { fmt.Println("NCPU_OK", v) }
-            if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
-            if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("PROCARGS_ERR:", err) } else { fmt.Println("PROCARGS_OK", len(v)) }
+            if len(os.Args) > 1 && os.Args[1] == "probe" {
+                if v, err := unix.Sysctl("hw.pagesize"); err != nil { fmt.Println("PAGESIZE_ERR:", err) } else { fmt.Println("PAGESIZE_OK", v) }
+                if v, err := unix.Sysctl("hw.ncpu"); err != nil { fmt.Println("NCPU_ERR:", err) } else { fmt.Println("NCPU_OK", v) }
+                if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
+                if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("PROCARGS_ERR:", err) } else { fmt.Println("PROCARGS_OK", len(v)) }
+                return
+            }
+            println("HELLO_GO_OK")
         }
         GO
         go build -o /tmp/probe ./.diagtmp && echo "probe built"
-        runp() {
-          name="$1"; prof="$2"
-          out=$(/usr/bin/sandbox-exec -p "$prof" /tmp/probe 2>&1 | head -5); st=$?
-          echo "=== $name (exit $st) ==="; echo "$out"
-        }
-        runp PA_generic_allow "$PROD (allow sysctl-read)"
-        runp PB_deny_sensitive "$PROD (allow sysctl-read) (deny sysctl-read (sysctl-name \"kern.procargs2\") (sysctl-name \"kern.procinfo\") (sysctl-name \"kern.memstat\") (sysctl-name \"kern.boottime\"))"
-        runp PC_deny_ncpu "$PROD (allow sysctl-read) (deny sysctl-read (sysctl-name \"hw.ncpu\"))"
-        echo "=== T3 seatbelt denial log for a failing run ==="
-        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read (sysctl-name \"hw.ncpu\"))" /tmp/probe 2>&1 | head -1
-        sudo log show --last 1m --predicate 'process CONTAINS "sandbox" OR subsystem CONTAINS "sandbox"' --style compact 2>/dev/null | grep -iE "deny|violation" | tail -20
+        echo "=== V1 hello under R_full + hw.pagesize_compat ==="
+        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /tmp/probe 2>&1 | head -1
+        echo "=== V2 full probe under R_full + fix ==="
+        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /tmp/probe probe 2>&1 | head -5
+        echo "=== V3 cli under R_full + fix ==="
+        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /bin/sh -c 'sysctl -n kern.ostype; sysctl -n kern.boottime' 2>&1 | head -4
         rm -rf .diagtmp /tmp/probe
 
     - name: Run macOS sandbox tests
