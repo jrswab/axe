@@ -62,89 +62,75 @@ jobs:
         test -x /usr/bin/sandbox-exec
         /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
 
-    - name: Diagnostics (temporary)
+    - name: Verify parent-procargs blocked (temporary)
       run: |
-        set +e
-        WD="$PWD/wdtest"; mkdir -p "$WD"
-        PROD_TMPL='(version 1)
+        WD="$PWD/wdtest"
+        mkdir -p "$WD" .diagtmp
+        cat > .diagtmp/main.go <<'GO'
+        package main
+
+        import (
+            "fmt"
+            "os"
+            "strconv"
+
+            "golang.org/x/sys/unix"
+        )
+
+        func main() {
+            pid, err := strconv.Atoi(os.Args[1])
+            if err != nil {
+                fmt.Println("ERR bad pid:", err)
+                return
+            }
+            out, err := unix.SysctlRaw("kern.procargs2", pid)
+            if err != nil {
+                fmt.Println("ERR", err)
+                return
+            }
+            fmt.Printf("OK pid=%d bytes=%d\n", pid, len(out))
+        }
+        GO
+        go build -o "$WD/probe" ./.diagtmp
+        # Control: the probe reads the runner shell's parent pid unsandboxed
+        # and must succeed, so the sandboxed denial below is not vacuous.
+        SHELL_PARENT=$(ps -o ppid= -p $$ | tr -d ' ')
+        CONTROL=$("$WD/probe" "$SHELL_PARENT")
+        echo "CONTROL (unsandboxed, reading pid $SHELL_PARENT): $CONTROL"
+        # Profile reconstructed in bash identical to the one
+        # sandboxExecProfile generates (value keys + sysctl.name2oid +
+        # per-key numeric descriptors, including hw.pagesize_compat so Go
+        # binaries start, plus the strict base).
+        PROFILE='(version 1)
         (deny default)
         (allow process-exec*)
         (allow process-fork)
         (allow signal (target self))
         (allow file-read-metadata)
-        (allow file-read* (literal "/"))
         (allow file-read* file-write* (subpath "@@WD@@"))
-        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
-        (allow file-read* (literal "/etc/resolv.conf") (literal "/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/etc/localtime"))
+        (allow file-read* (literal "/"))
+        (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/private/var/db/dyld"))
+        (allow file-read* (literal "/etc/resolv.conf") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf") (literal "/etc/hosts") (literal "/private/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/private/etc/ssl/cert.pem") (subpath "/private/etc/ssl") (literal "/etc/localtime") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/var/db/xcode_select_link") (literal "/private/var/db/xcode_select_link"))
         (allow file-read* file-write* (subpath "/dev"))
+        (allow sysctl-read (sysctl-name "sysctl.name2oid") (sysctl-name "hw.cputype") (sysctl-name "sysctl.oidfmt.6.108") (sysctl-name "sysctl.name.6.108") (sysctl-name "hw.cpusubtype") (sysctl-name "sysctl.oidfmt.6.109") (sysctl-name "sysctl.name.6.109") (sysctl-name "hw.machine") (sysctl-name "sysctl.oidfmt.6.1") (sysctl-name "sysctl.name.6.1") (sysctl-name "hw.model") (sysctl-name "sysctl.oidfmt.6.2") (sysctl-name "sysctl.name.6.2") (sysctl-name "hw.ncpu") (sysctl-name "sysctl.oidfmt.6.3") (sysctl-name "sysctl.name.6.3") (sysctl-name "hw.physicalcpu") (sysctl-name "sysctl.oidfmt.6.104") (sysctl-name "sysctl.name.6.104") (sysctl-name "hw.logicalcpu") (sysctl-name "sysctl.oidfmt.6.106") (sysctl-name "sysctl.name.6.106") (sysctl-name "hw.memsize") (sysctl-name "sysctl.oidfmt.6.24") (sysctl-name "sysctl.name.6.24") (sysctl-name "hw.pagesize") (sysctl-name "sysctl.oidfmt.6.115") (sysctl-name "sysctl.name.6.115") (sysctl-name "hw.pagesize_compat") (sysctl-name "sysctl.oidfmt.6.7") (sysctl-name "sysctl.name.6.7") (sysctl-name "kern.argmax") (sysctl-name "sysctl.oidfmt.1.8") (sysctl-name "sysctl.name.1.8") (sysctl-name "kern.hostname") (sysctl-name "sysctl.oidfmt.1.10") (sysctl-name "sysctl.name.1.10") (sysctl-name "kern.osproductversion") (sysctl-name "sysctl.oidfmt.1.141") (sysctl-name "sysctl.name.1.141") (sysctl-name "kern.osrelease") (sysctl-name "sysctl.oidfmt.1.2") (sysctl-name "sysctl.name.1.2") (sysctl-name "kern.ostype") (sysctl-name "sysctl.oidfmt.1.1") (sysctl-name "sysctl.name.1.1") (sysctl-name "kern.osvariant_status") (sysctl-name "sysctl.oidfmt.1.144") (sysctl-name "sysctl.name.1.144") (sysctl-name "kern.osversion") (sysctl-name "sysctl.oidfmt.1.65") (sysctl-name "sysctl.name.1.65") (sysctl-name "kern.securelevel") (sysctl-name "sysctl.oidfmt.1.9") (sysctl-name "sysctl.name.1.9") (sysctl-name "kern.version") (sysctl-name "sysctl.oidfmt.1.4") (sysctl-name "sysctl.name.1.4"))
         (allow mach-lookup)
         (allow network*)'
-        PROD="${PROD_TMPL//@@WD@@/$WD}"
-        MIN='(allow sysctl-read (sysctl-name "hw.pagesize_compat") (sysctl-name "sysctl.name2oid"))'
-        mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
-        package main
-        import (
-            "fmt"
-            "os"
-            "unsafe"
-            "golang.org/x/sys/unix"
-        )
-        // resolveMib performs the name2oid sysctl {0,3,"name"} directly.
-        func resolveMib(name string) []int32 {
-            qoid := [2]int32{0, 3}
-            var mib [8]int32
-            mibLen := unsafe.Sizeof(mib)
-            n, _ := unix.ByteSliceFromString(name)
-            _, _, errno := unix.Syscall6(unix.SYS_SYSCTL, uintptr(unsafe.Pointer(&qoid[0])), 2,
-                uintptr(unsafe.Pointer(&mib[0])), uintptr(unsafe.Pointer(&mibLen)),
-                uintptr(unsafe.Pointer(&n[0])), uintptr(len(n)))
-            if errno != 0 { return nil }
-            out := make([]int32, 0, mibLen/4)
-            for i := range mib {
-                if i >= int(mibLen/4) { break }
-                out = append(out, mib[i])
-            }
-            return out
-        }
-        func rawRead(mib []int32) (int, error) {
-            buf := make([]byte, 65536)
-            l := uint64(len(buf))
-            _, _, errno := unix.Syscall6(unix.SYS_SYSCTL, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
-                uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&l)), 0, 0)
-            return int(l), errno
-        }
-        func main() {
-            mode := os.Args[1]
-            if mode == "resolve" {
-                for _, n := range []string{"kern.procargs2", "kern.boottime", "hw.pagesize_compat", "kern.ostype"} {
-                    fmt.Println("MIB", n, resolveMib(n))
-                }
-                return
-            }
-            if mode == "raw" {
-                pid := int32(os.Getpid())
-                for _, m := range [][]int32{{1, 66, pid}, {1, 38, pid}, {1, 21}, {6, 7}} {
-                    n, errno := rawRead(m)
-                    fmt.Println("RAW", m, "len:", n, "errno:", errno)
-                }
-                return
-            }
-            if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("BYNAME_PROCARGS_ERR:", err) } else { fmt.Println("BYNAME_PROCARGS_OK", len(v)) }
-            if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
-        }
-        GO
-        go build -o /tmp/probe ./.diagtmp && echo "probe built"
-        echo "=== resolve mibs unsandboxed ==="
-        /tmp/probe resolve
-        echo "=== W1 resolve under minimal profile ==="
-        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe resolve 2>&1 | head -5
-        echo "=== W2 raw reads under minimal profile ==="
-        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe raw 2>&1 | head -6
-        echo "=== W3 byname under minimal profile ==="
-        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe byname 2>&1 | head -4
-        echo "=== W4 raw reads unsandboxed (control) ==="
-        /tmp/probe raw
-        rm -rf .diagtmp /tmp/probe
+        PROFILE="${PROFILE//@@WD@@/$WD}"
+        # Sandboxed: the probe reads the pid it was handed ($$, its
+        # unsandboxed parent shell). The self-read exemption does not apply
+        # (target != probe), so kern.procargs2 must be denied — the
+        # F6-equivalent parent-environment snooping vector.
+        SANDBOXED=$(/usr/bin/sandbox-exec -p "$PROFILE" "$WD/probe" "$$")
+        echo "SANDBOXED (under profile, reading pid $$): $SANDBOXED"
+        case "$CONTROL" in
+          OK*) ;;
+          *) echo "unexpected control result: $CONTROL" >&2; exit 1 ;;
+        esac
+        case "$SANDBOXED" in
+          ERR*) ;;
+          *) echo "unexpected sandboxed result: $SANDBOXED" >&2; exit 1 ;;
+        esac
+        rm -rf .diagtmp "$WD"
 
     - name: Run macOS sandbox tests
       run: |

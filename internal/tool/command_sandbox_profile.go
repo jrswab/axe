@@ -26,11 +26,19 @@ import (
 // the per-OID format descriptor "sysctl.oidfmt.<oid>" and name descriptor
 // "sysctl.name.<oid>" for the target OID before reading a value. The name2oid
 // node is allowed because sysctlbyname (used by every Go binary, e.g. for
-// hw.pagesize) resolves names at startup and resolution maps names only, so
-// no values are exposed; each allowed key therefore also emits its numeric
-// descriptors. Allowing the descriptors for one key does not unblock other
-// keys: boottime/procargs2 CLI queries still fail EPERM without their own
-// descriptors.
+// hw.pagesize_compat) resolves names at startup and resolution maps names
+// only, so no values are exposed; each allowed key therefore also emits its
+// numeric descriptors. Allowing the descriptors for one key does not unblock
+// other keys: boottime/procargs2 CLI queries still fail EPERM without their
+// own descriptors. hw.pagesize_compat is in the value-key allowlist because
+// the Go runtime reads it at startup via sysctlbyname: without it every Go
+// binary (including this repo's test helpers) fatals in mallocinit with
+// "failed to get system page size" before any tool code runs; the key
+// exposes only the page size. Procargs confidentiality note: macOS exempts
+// self-reads, so a sandboxed process may read its OWN kern.procargs2
+// regardless of the profile (harmless — a process already knows its own
+// args/env); reading OTHER processes' procargs — the environment-snooping
+// vector the deny-default base guards — stays denied.
 // mach-lookup is allowed without a name filter because dyld and libsystem
 // require Mach IPC service lookup at process startup; the profile confines
 // files and sysctl, not the Mach IPC surface.
@@ -48,7 +56,9 @@ type sysctlKey struct{ name, oid string }
 
 // sysctlAllowKeys lists the sysctl value keys the macOS sandbox allows, in a
 // stable order. Sensitive process-environment keys (kern.procargs2,
-// kern.procinfo, kern.memstat, kern.boottime) are intentionally absent.
+// kern.procinfo, kern.memstat, kern.boottime) are intentionally absent; a
+// process may still read its OWN procargs because macOS exempts self-reads,
+// but any other process's procargs stays denied.
 var sysctlAllowKeys = []sysctlKey{
 	{"hw.cputype", "6.108"},
 	{"hw.cpusubtype", "6.109"},
@@ -59,6 +69,10 @@ var sysctlAllowKeys = []sysctlKey{
 	{"hw.logicalcpu", "6.106"},
 	{"hw.memsize", "6.24"},
 	{"hw.pagesize", "6.115"},
+	// The Go runtime reads hw.pagesize_compat at startup via sysctlbyname;
+	// without it a Go child fatals in mallocinit before tool code runs.
+	// OID dumped via sysctlnametomib on the macOS 26.7 runner.
+	{"hw.pagesize_compat", "6.7"},
 	{"kern.argmax", "1.8"},
 	{"kern.hostname", "1.10"},
 	{"kern.osproductversion", "1.141"},

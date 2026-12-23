@@ -45,6 +45,16 @@ func resetSandboxExecProbeMemo(t *testing.T) {
 	t.Cleanup(func() { sandboxExecProbeOK.Store(orig) })
 }
 
+// TestHelperProcArgsQuery re-executes the test binary as a standalone helper
+// and reads kern.procargs2 for the PARENT's pid (os.Getppid()): unsandboxed
+// that is the go test process, sandboxed the wrapper that spawned the helper.
+// It must not read its OWN pid: macOS exempts self-reads of procargs (a
+// process already knows its own args/env, so the read is harmless), which
+// would make the blocked assertion vacuous under the strict profile. Reading
+// another process's procargs is the F6-equivalent environment-snooping
+// vector, so the unsandboxed control succeeds (positive control) and the
+// sandboxed run must be denied. The distinct stderr marker keeps an
+// unrelated startup failure from satisfying the blocked assertion.
 func TestHelperProcArgsQuery(t *testing.T) {
 	query := false
 	for _, arg := range os.Args {
@@ -56,16 +66,17 @@ func TestHelperProcArgsQuery(t *testing.T) {
 	if !query {
 		t.Skip("helper process invoked only by sandbox procargs tests")
 	}
-	out, err := unix.SysctlRaw("kern.procargs2", os.Getpid())
+	pid := os.Getppid()
+	out, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "kern.procargs2 query failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "kern.procargs2 query failed pid=%d: %v\n", pid, err)
 		os.Exit(1)
 	}
 	if len(out) == 0 {
-		fmt.Fprintln(os.Stderr, "kern.procargs2 query returned no data")
+		fmt.Fprintf(os.Stderr, "kern.procargs2 query failed pid=%d: returned no data\n", pid)
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stdout, "PROCARGS_OK %d\n", len(out))
+	fmt.Fprintf(os.Stdout, "PROCARGS_OK pid=%d bytes=%d\n", pid, len(out))
 	os.Exit(0)
 }
 
@@ -331,8 +342,11 @@ sysctl -n kern.ostype
 	writeDarwinSandboxScript(t, workdir, script)
 	helper := writeProcArgsHelper(t, workdir)
 
-	// Positive control: the MIB-based kern.procargs2 helper succeeds outside
-	// the profile, so the sandboxed blocked assertion is not vacuous.
+	// Positive control: the helper reads its PARENT's kern.procargs2 (the
+	// unsandboxed test process) successfully outside the profile, so the
+	// sandboxed blocked assertion is not vacuous. Reading the helper's own
+	// pid would prove nothing: macOS exempts self-reads of procargs even
+	// under the profile.
 	controlOut, controlErrOut, controlErr := runProcArgsQuery(t, helper, workdir, false)
 	if controlErr != nil || !strings.Contains(controlOut, "PROCARGS_OK") {
 		t.Fatalf("unsandboxed kern.procargs2 helper failed (err=%v, out=%q, stderr=%q); the sandboxed blocked assertion would be vacuous", controlErr, controlOut, controlErrOut)
@@ -367,6 +381,10 @@ sysctl -n kern.ostype
 			t.Errorf("output leaked or allowed %q:\n%s", forbidden, result.Content)
 		}
 	}
+	// Sandboxed: the helper's parent (the unsandboxed process that spawned
+	// it) is a DIFFERENT process, so the self-read exemption does not apply
+	// and the kern.procargs2 value read must be denied — the F6-equivalent
+	// parent-environment snooping assertion.
 	sandboxedOut, sandboxedErrOut, sandboxedErr := runProcArgsQuery(t, helper, workdir, true)
 	if sandboxedErr == nil || strings.Contains(sandboxedOut, "PROCARGS_OK") {
 		t.Fatalf("sandboxed kern.procargs2 query succeeded (err=%v, out=%q, stderr=%q), want blocked", sandboxedErr, sandboxedOut, sandboxedErrOut)

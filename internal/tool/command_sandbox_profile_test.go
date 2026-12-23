@@ -39,6 +39,13 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		// sysctlbyname; the CLI reads kern.ostype).
 		`(sysctl-name "kern.ostype")`,
 		`(sysctl-name "hw.pagesize")`,
+		// The Go runtime (every Go binary) reads hw.pagesize_compat (oid
+		// 6.7) at startup via sysctlbyname; without it a Go child fatals
+		// in mallocinit ("failed to get system page size") before any
+		// tool code runs. The key exposes only the page size.
+		`(sysctl-name "hw.pagesize_compat")`,
+		`(sysctl-name "sysctl.oidfmt.6.7")`,
+		`(sysctl-name "sysctl.name.6.7")`,
 		// Seatbelt matches sysctl queries by fully-qualified name:
 		// sysctlbyname (used by every Go binary) resolves names at startup
 		// via the sysctl.name2oid node, and resolution maps names only, so
