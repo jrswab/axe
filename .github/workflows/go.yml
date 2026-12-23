@@ -65,10 +65,6 @@ jobs:
     - name: Diagnostics (temporary)
       run: |
         set +e
-        SYSCTL_RULE=$(grep -o '(allow sysctl-read [^)]*)[^)]*)' internal/tool/command_sandbox_profile.go || true)
-        echo "profile sysctl rule line present: $(grep -c sysctlReadRule internal/tool/command_sandbox_profile.go)"
-        # Build the prod profile directly from the test-visible template by invoking the test helper via go:
-        # simpler: reconstruct an equivalent profile here.
         WD="$PWD/wdtest"; mkdir -p "$WD"
         PROD="(version 1)
         (deny default)
@@ -83,23 +79,41 @@ jobs:
         (allow file-read* file-write* (subpath \"/dev\"))
         (allow mach-lookup)
         (allow network*)"
-        SYSCTL_BASE='(allow sysctl-read (sysctl-name "kern.ostype"))'
-        try() {
-          name="$1"; extra="$2"
-          out=$(/usr/bin/sandbox-exec -p "$PROD $SYSCTL_BASE $extra" /bin/sh -c "sysctl -n kern.ostype" 2>&1); st=$?
+        KERN_OSTYPE='(allow sysctl-read (sysctl-name "kern.ostype"))'
+        # tiny Go probe using unix.Sysctl (sysctlbyname) inside the module
+        mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
+        package main
+        import (
+            "fmt"
+            "os"
+            "golang.org/x/sys/unix"
+        )
+        func main() {
+            which := os.Args[1]
+            if which == "ostype" {
+                v, err := unix.Sysctl("kern.ostype")
+                if err != nil { fmt.Println("ERR:", err); os.Exit(1) }
+                fmt.Println("OSTYPE_OK", v)
+                return
+            }
+            // raw mib form {1,71} = kern.procargs2 for own pid via SysctlRaw name+args
+            v, err := unix.SysctlRaw("kern", 71, os.Getpid())
+            if err != nil { fmt.Println("PROCARGS_BLOCKED:", err); os.Exit(1) }
+            fmt.Println("PROCARGS_OK", len(v))
+        }
+        GO
+        go build -o /tmp/sysctlprobe ./.diagtmp && echo "probe built"
+        runp() {
+          name="$1"; prof="$2"; child="$3"
+          out=$(/usr/bin/sandbox-exec -p "$prof" $child 2>&1); st=$?
           echo "=== $name status=$st out=[$out] ==="
         }
-        try P0_control ""
-        try P1_all_sysctl '(allow sysctl-read)'
-        try P2_name2oid '(allow sysctl-read (sysctl-name "sysctl.name2oid"))'
-        try P3_name '(allow sysctl-read (sysctl-name "sysctl.name"))'
-        try P4_next '(allow sysctl-read (sysctl-name "sysctl.next"))'
-        try P5_oiddescr '(allow sysctl-read (sysctl-name "sysctl.oiddescr"))'
-        try P6_oidfmt_11 '(allow sysctl-read (sysctl-name "sysctl.oidfmt.1.1"))'
-        try P7_oidfmt_qualified '(allow sysctl-read (sysctl-name "sysctl.oidfmt.kern.ostype"))'
-        try P8_oidfmt_bare '(allow sysctl-read (sysctl-name "sysctl.oidfmt"))'
-        try P9_names_tree '(allow sysctl-read (sysctl-name "sysctl.name") (sysctl-name "sysctl.name2oid") (sysctl-name "sysctl.next") (sysctl-name "sysctl.oidfmt") (sysctl-name "sysctl.oiddescr"))'
-        try PA_allow_default "(allow default)"
+        runp P10_fmt_name "$PROD $KERN_OSTYPE (allow sysctl-read (sysctl-name \"sysctl.oidfmt.1.1\") (sysctl-name \"sysctl.name.1.1\"))" '/bin/sh -c "sysctl -n kern.ostype"'
+        runp P11_fmt_name_descr "$PROD $KERN_OSTYPE (allow sysctl-read (sysctl-name \"sysctl.oidfmt.1.1\") (sysctl-name \"sysctl.name.1.1\") (sysctl-name \"sysctl.oiddescr.1.1\"))" '/bin/sh -c "sysctl -n kern.ostype"'
+        runp G1_go_ostype "$PROD $KERN_OSTYPE" '/tmp/sysctlprobe ostype'
+        runp G2_go_procargs "$PROD $KERN_OSTYPE" '/tmp/sysctlprobe procargs'
+        runp G3_go_control "$PROD (allow sysctl-read)" '/tmp/sysctlprobe procargs'
+        rm -rf .diagtmp /tmp/sysctlprobe
 
     - name: Run macOS sandbox tests
       run: |
