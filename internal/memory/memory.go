@@ -77,10 +77,23 @@ func AppendEntry(path, task, result string) error {
 	return nil
 }
 
+// findEntryStarts returns the indices of the lines where entries begin. An entry
+// begins with a "## " heading followed by a "**Task:**" line, as AppendEntry
+// writes it. Any other "## " line is part of an entry's result.
+func findEntryStarts(lines []string) []int {
+	var starts []int
+	for i := 0; i+1 < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "## ") && strings.HasPrefix(lines[i+1], "**Task:**") {
+			starts = append(starts, i)
+		}
+	}
+	return starts
+}
+
 // LoadEntries reads memory entries from the file at path.
 // If the file does not exist, it returns ("", nil).
 // If lastN is 0, all content is returned.
-// If lastN > 0, only the last N entries (starting with "## ") are returned.
+// If lastN > 0, only the last N entries are returned.
 func LoadEntries(path string, lastN int) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -100,14 +113,9 @@ func LoadEntries(path string, lastN int) (string, error) {
 		return content, nil
 	}
 
-	// Parse entries by finding lines starting with "## "
+	// Parse entries by finding their heading lines
 	lines := strings.SplitAfter(content, "\n")
-	var entryStarts []int // indices into lines where entries begin
-	for i, line := range lines {
-		if strings.HasPrefix(line, "## ") {
-			entryStarts = append(entryStarts, i)
-		}
-	}
+	entryStarts := findEntryStarts(lines)
 
 	if len(entryStarts) == 0 {
 		return "", nil
@@ -156,14 +164,9 @@ func TrimEntries(path string, keepN int) (int, error) {
 		return 0, nil
 	}
 
-	// Parse entries by finding lines starting with "## "
+	// Parse entries by finding their heading lines
 	lines := strings.SplitAfter(content, "\n")
-	var entryStarts []int
-	for i, line := range lines {
-		if strings.HasPrefix(line, "## ") {
-			entryStarts = append(entryStarts, i)
-		}
-	}
+	entryStarts := findEntryStarts(lines)
 
 	if len(entryStarts) == 0 {
 		return 0, nil
@@ -224,7 +227,6 @@ func TrimEntries(path string, keepN int) (int, error) {
 }
 
 // CountEntries counts the number of entries in the memory file at path.
-// An entry is any line starting with "## ".
 // If the file does not exist, it returns (0, nil).
 func CountEntries(path string) (int, error) {
 	data, err := os.ReadFile(path)
@@ -240,12 +242,5 @@ func CountEntries(path string) (int, error) {
 		return 0, nil
 	}
 
-	count := 0
-	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(line, "## ") {
-			count++
-		}
-	}
-
-	return count, nil
+	return len(findEntryStarts(strings.Split(content, "\n"))), nil
 }

@@ -945,3 +945,52 @@ func TestAppendEntry_ResultTruncationKeepsUTF8(t *testing.T) {
 		t.Error("memory file contains invalid UTF-8 after truncation")
 	}
 }
+
+// Agent results are often Markdown. Their own "## " headings used to count as
+// entries, so last_n and gc kept only a piece of the last result.
+func TestEntries_ResultWithMarkdownHeadings(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.md")
+
+	oldNow := Now
+	defer func() { Now = oldNow }()
+	for day := 1; day <= 3; day++ {
+		Now = func() time.Time { return time.Date(2026, 1, day, 9, 0, 0, 0, time.UTC) }
+		result := fmt.Sprintf("report %d\n\n## Findings\nnone\n\n## 2026 plan\nship it", day)
+		if err := AppendEntry(path, fmt.Sprintf("task%d", day), result); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	last := "## 2026-01-03T09:00:00Z\n**Task:** task3\n**Result:** report 3\n\n## Findings\nnone\n\n## 2026 plan\nship it\n\n"
+
+	count, err := CountEntries(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if count != 3 {
+		t.Errorf("CountEntries() = %d, want 3", count)
+	}
+
+	loaded, err := LoadEntries(path, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if loaded != last {
+		t.Errorf("LoadEntries() = %q, want %q", loaded, last)
+	}
+
+	removed, err := TrimEntries(path, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if removed != 2 {
+		t.Errorf("TrimEntries() removed = %d, want 2", removed)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("failed to read file: %v", err)
+	}
+	if string(data) != last {
+		t.Errorf("memory file = %q, want %q", string(data), last)
+	}
+}
