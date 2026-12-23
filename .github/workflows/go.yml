@@ -67,8 +67,8 @@ jobs:
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"; echo workdirmarker > "$WD/m.txt"
         run_case() {
-          name="$1"; prof="$2"
-          out=$(/usr/bin/sandbox-exec -p "$prof" /bin/sh -c "echo hello; cat $WD/m.txt" 2>&1); st=$?
+          name="$1"; dir="$2"; prof="$3"
+          out=$(cd "$dir" && /usr/bin/sandbox-exec -p "$prof" /bin/sh -c "echo hello; cat $WD/m.txt" 2>&1); st=$?
           echo "=== $name status=$st out=[$out] ==="
         }
         BASE='(version 1)
@@ -80,23 +80,29 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         A_ROOT='(allow file-read* (subpath "/"))'
-        A_PROC='(allow process-info*)'
-        A_VAR='(allow file-read* (subpath "/private/var"))'
-        A_ETC='(allow file-read* (subpath "/private/etc"))'
-        A_PREBOOT='(allow file-read* (subpath "/System/Volumes/Preboot"))'
-        A_LIBAPPLE='(allow file-read* (subpath "/Library/Apple"))'
-        A_TMP='(allow file-read* (subpath "/private/tmp")) {WD}'
-        run_case root_only "$BASE $A_ROOT"
-        run_case proc_info_only "$BASE $A_PROC"
-        run_case proc_and_var "$BASE $A_PROC $A_VAR"
-        run_case proc_and_etc "$BASE $A_PROC $A_ETC"
-        run_case proc_and_preboot "$BASE $A_PROC $A_PREBOOT"
-        run_case proc_and_libapple "$BASE $A_PROC $A_LIBAPPLE"
-        run_case var_only "$BASE $A_VAR"
-        run_case etc_only "$BASE $A_ETC"
-        run_case preboot_only "$BASE $A_PREBOOT"
-        run_case libapple_only "$BASE $A_LIBAPPLE"
-        run_case proc_var_etc "$BASE $A_PROC $A_VAR $A_ETC"
+        D_USERS='(deny file-read* (subpath "/Users"))'
+        D_WORK='(deny file-read* (subpath "/Users/runner/work"))'
+        D_RUNLIB='(deny file-read* (subpath "/Users/runner/Library"))'
+        D_PRIVATE='(deny file-read* (subpath "/private"))'
+        D_VARFOLDERS='(deny file-read* (subpath "/private/var/folders"))'
+        D_OPT='(deny file-read* (subpath "/opt"))'
+        D_VOLUMES='(deny file-read* (subpath "/Volumes"))'
+        D_CORES='(deny file-read* (subpath "/cores"))'
+        D_SYSTEM='(deny file-read* (subpath "/System"))'
+        D_USR='(deny file-read* (subpath "/usr"))'
+        D_DEV='(deny file-read* (subpath "/dev"))'
+        run_case d_users "$PWD" "$BASE $A_ROOT $D_USERS"
+        run_case d_work "$PWD" "$BASE $A_ROOT $D_WORK"
+        run_case d_runlib "$PWD" "$BASE $A_ROOT $D_RUNLIB"
+        run_case d_private "$PWD" "$BASE $A_ROOT $D_PRIVATE"
+        run_case d_varfolders "$PWD" "$BASE $A_ROOT $D_VARFOLDERS"
+        run_case d_opt "$PWD" "$BASE $A_ROOT $D_OPT"
+        run_case d_volumes "$PWD" "$BASE $A_ROOT $D_VOLUMES"
+        run_case d_cores "$PWD" "$BASE $A_ROOT $D_CORES"
+        run_case d_system_sanity "$PWD" "$BASE $A_ROOT $D_SYSTEM"
+        run_case d_usr_sanity "$PWD" "$BASE $A_ROOT $D_USR"
+        run_case d_dev_sanity "$PWD" "$BASE $A_ROOT $D_DEV"
+        run_case d_users_from_tmp "/tmp" "$BASE $A_ROOT $D_USERS"
 
     - name: Run macOS sandbox tests
       run: |
