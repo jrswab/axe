@@ -35,8 +35,14 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`(literal "/etc/ssl/cert.pem")`,
 		`(allow sysctl-read`,
 		`(sysctl-name "kern.osrelease")`,
-		// CLI metadata lookup before value reads; XNU kern_newsysctl.c
-		// registers it as sysctl child 4 "oidfmt".
+		// Plain value keys must stay allowed alongside their descriptors.
+		`(sysctl-name "kern.ostype")`,
+		// Seatbelt matches sysctl queries by fully-qualified name: the CLI's
+		// format-descriptor fetch for a value is "sysctl.oidfmt.<key>", so
+		// each allowed key also allows that descriptor. XNU
+		// kern_newsysctl.c registers it as sysctl child 4 "oidfmt".
+		`(sysctl-name "sysctl.oidfmt.kern.ostype")`,
+		`(sysctl-name "sysctl.oidfmt.hw.cputype")`,
 		`(sysctl-name "sysctl.oidfmt")`,
 		`(allow network*)`,
 	} {
@@ -53,6 +59,11 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`kern.procinfo`,
 		`kern.memstat`,
 		`kern.boottime`,
+		// Sensitive keys must not gain generated format descriptors either.
+		`sysctl.oidfmt.kern.procargs2`,
+		`sysctl.oidfmt.kern.procinfo`,
+		`sysctl.oidfmt.kern.memstat`,
+		`sysctl.oidfmt.kern.boottime`,
 	} {
 		if strings.Contains(profile, forbidden) {
 			t.Errorf("profile must not contain %q:\n%s", forbidden, profile)
