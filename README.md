@@ -371,11 +371,11 @@ All fields except `name` and `model` are optional.
 
 ### Parameters
 
-`reasoning_effort` is an optional string. Axe passes it through unchanged without value validation. Empty or omitted values mean the key is not sent. Only OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send it as top-level `reasoning_effort`. Anthropic, MiniMax, Ollama, OpenCode, Gemini, Bedrock, and OpenRouter ignore it. Supported values depend on the model, for example `low`, `none`, `high`, or `max`.
+`reasoning_effort` is an optional string. Axe passes it through unchanged without value validation. Empty or omitted values mean the key is not sent. Only OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, MartLLM, Morse, Runcrate, and Standard Compute send it as top-level `reasoning_effort`. Anthropic, MiniMax, Ollama, OpenCode, Gemini, Bedrock, and OpenRouter ignore it. Supported values depend on the model, for example `low`, `none`, `high`, or `max`.
 
 `empty_reply_retries` makes a run retry a final reply that has no content and no tool calls, up to that many times. Reasoning models produce such replies when they spend their whole output on reasoning. A retry drops the empty reply and adds a short user message asking for the answer. When the reply ended at its output-token limit (`length`, `max_tokens` or `MAX_TOKENS`), the retry also raises the output cap to `empty_reply_max_tokens`, or, when that is 0, to double `max_tokens`, or 16384 when `max_tokens` is unset. Each retry counts as a turn toward `max_turns` and its tokens toward the budget. When the retries are spent and the reply is still empty, the run fails with a runtime error instead of returning an empty answer. The default, 0, keeps the earlier behaviour: an empty reply ends the run successfully. `Options.EmptyReplyRetries` and `Options.EmptyReplyMaxTokens` override both keys for embedders. `--json` output reports `empty_reply_retries` when a retry happened.
 
-OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Runcrate, and Standard Compute send `temperature` when TOML explicitly sets it, including `"temperature": 0`. When TOML omits `temperature`, these providers omit the key. Other providers still omit zero temperatures.
+OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, MartLLM, Morse, Runcrate, and Standard Compute send `temperature` when TOML explicitly sets it, including `"temperature": 0`. When TOML omits `temperature`, these providers omit the key. Other providers still omit zero temperatures.
 
 `params.cache_enabled` defaults to `true` when omitted; set it to `true` or `false` explicitly to choose whether Axe uses applicable cache hints. Each run uses its own agent definition, so a sub-agent does not inherit its parent's choice. OpenAI Chat caching is provider-managed and automatic; setting this to `false` does not disable it.
 
@@ -445,7 +445,7 @@ With `--verbose`, each turn logs cumulative usage to stderr. With `--json`, the 
 
 ### Response Format
 
-Constrain LLM output to a specific format via the `[params]` section. Forwarded by OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
+Constrain LLM output to a specific format via the `[params]` section. Forwarded by OpenAI, Atlas Cloud, Cheaper Inference, Eden AI, LiteLLM, LLMTR, MartLLM, Morse, Ollama, OpenRouter, Runcrate, and Standard Compute providers; other providers ignore this setting. For gateways, support depends on the selected model and backend.
 
 ```toml
 # String shorthand
@@ -610,6 +610,7 @@ The first directory containing a matching `<name>.toml` wins.
 | Cheaper Inference | `CHEAPER_INFERENCE_API_KEY` | `https://api.cheaperinference.com/v1` |
 | Eden AI | `EDENAI_API_KEY` | `https://api.edenai.run/v3` |
 | LiteLLM (proxy) | `LITELLM_API_KEY` | `http://localhost:4000/v1` |
+| MartLLM | `MARTLLM_API_KEY` | `https://api.martllm.com/v1` |
 | Morse | `MORSE_API_KEY` | `https://inference.trymorse.ai/v1` |
 | OpenAI | `OPENAI_API_KEY` | `https://api.openai.com` |
 | Ollama | (none required) | `http://localhost:11434` |
@@ -634,6 +635,8 @@ For Atlas Cloud, use model names such as `atlascloud/qwen/qwen3.8-max` in agent 
 For Cheaper Inference, use model names such as `cheaperinference/gpt-5.4-mini` in agent TOML.
 
 For Eden AI, model ids carry the upstream vendor as a prefix, such as `edenai/openai/gpt-4o-mini` or `edenai/anthropic/claude-haiku-4-5`. Custom Eden AI base URLs require HTTPS, except for `localhost` and loopback/private IP literals (for local proxies).
+
+[MartLLM](https://martllm.com/?ref=agent:axe) is a prepaid gateway with an OpenAI-compatible Chat Completions API. Set an agent model to `martllm/<vendor>/<model>`, for example `martllm/deepseek/deepseek-v4.1-flash` or `martllm/anthropic/claude-sonnet-5.5`; the model ids are listed by `GET https://api.martllm.com/v1/models`, which needs no key. A key is created at https://martllm.com/signup?ref=agent:axe&next=/dashboard/keys.
 
 [Morse](https://trymorse.ai/inference?src=gh-axe) is a private OpenAI-compatible API whose catalog includes uncensored open-weight models. Use model names such as `morse/z-ai/glm-5.3-flash-uncensored` in agent TOML.
 
