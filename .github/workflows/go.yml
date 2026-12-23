@@ -66,9 +66,11 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        R_FULL='(allow sysctl-read (sysctl-name "sysctl.name2oid")'
+        NAMES=''
+        NUM=''
         while IFS='|' read -r k oid; do
-          R_FULL="$R_FULL (sysctl-name \"$k\") (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
+          NAMES="$NAMES (sysctl-name \"$k\")"
+          NUM="$NUM (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
         done <<'OIDLIST'
         hw.cputype|6.108
         hw.cpusubtype|6.109
@@ -89,8 +91,7 @@ jobs:
         kern.securelevel|1.9
         kern.version|1.4
         OIDLIST
-        R_FULL="$R_FULL)"
-        R_ALL='(allow sysctl-read)'
+        N2O='(sysctl-name "sysctl.name2oid")'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -105,19 +106,23 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
-        printf '%s\n' "$PROD $R_FULL" > /tmp/prof.sb
-        printf '%s\n' "$PROD $R_ALL" > /tmp/prof_all.sb
         mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
         go build -o /tmp/hello ./.diagtmp && echo "hello built"
-        echo "=== E5 dtrace hello under R_full profile (find EPERM sysctl) ==="
-        sudo dtrace -qn 'syscall::sysctl:entry /pid != $pid/ { m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->t/ { printf(" -> err=%d\n", errno); }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' 2>&1 | head -40
-        echo "=== E1 R_all + deny hw.ncpu ==="
-        printf '%s\n' "$PROD $R_ALL (deny sysctl-read (sysctl-name \"hw.ncpu\"))" > /tmp/prof_e1.sb
-        /usr/bin/sandbox-exec -f /tmp/prof_e1.sb /tmp/hello 2>&1 | head -1; echo "E1 done"
-        echo "=== E2 R_all + deny kern.ostype, cli ostype ==="
-        printf '%s\n' "$PROD $R_ALL (deny sysctl-read (sysctl-name \"kern.ostype\"))" > /tmp/prof_e2.sb
-        /usr/bin/sandbox-exec -f /tmp/prof_e2.sb /bin/sh -c 'sysctl -n kern.ostype' 2>&1 | head -1; echo "E2 done"
-        rm -rf .diagtmp /tmp/hello /tmp/prof*.sb
+        tryg() {
+          name="$1"; rule="$2"
+          out=$(/usr/bin/sandbox-exec -p "$PROD $rule" /tmp/hello 2>&1 | head -1); echo "=== $name -> [$out] ==="
+        }
+        tryg X1_names "(allow sysctl-read $NAMES)"
+        tryg X2_n2o "(allow sysctl-read $N2O)"
+        tryg X3_num "(allow sysctl-read $NUM)"
+        tryg X4_names_n2o "(allow sysctl-read $N2O $NAMES)"
+        tryg X5_names_num "(allow sysctl-read $NAMES $NUM)"
+        tryg X6_n2o_num "(allow sysctl-read $N2O $NUM)"
+        tryg X7_all "(allow sysctl-read $N2O $NAMES $NUM)"
+        echo "=== E5 dtrace under X7 (failing) ==="
+        printf '%s\n' "$PROD (allow sysctl-read $N2O $NAMES $NUM)" > /tmp/prof.sb
+        sudo dtrace -qn 'syscall::sysctl:entry { self->in = 1; m = (int*)copyin(arg0, 16); printf("SYSCTL mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->in/ { printf(" -> err=%d\n", errno); self->in = 0; }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' 2>&1 | head -40
+        rm -rf .diagtmp /tmp/hello /tmp/prof.sb
 
     - name: Run macOS sandbox tests
       run: |
