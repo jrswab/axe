@@ -59,6 +59,11 @@ func TestCommandSandboxProfileInterpolatesWorkdirAndAllowlists(t *testing.T) {
 		`(sysctl-name "sysctl.name.1.1")`,
 		`(sysctl-name "sysctl.oidfmt.6.115")`,
 		`(sysctl-name "sysctl.name.6.115")`,
+		// Cross-process kern.procargs2/procinfo reads are classified under
+		// the process-info operation on macOS 26, which deny default does
+		// not cover there; the explicit deny blocks the environment-
+		// snooping vector (verified on a macOS 26.7 runner).
+		`(deny process-info*)`,
 		`(allow network*)`,
 	} {
 		if !strings.Contains(profile, want) {

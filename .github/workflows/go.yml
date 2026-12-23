@@ -102,6 +102,7 @@ jobs:
         (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/Applications") (subpath "/opt/homebrew") (subpath "/usr/local") (subpath "/bin") (subpath "/sbin") (subpath "/private/var/db/dyld"))
         (allow file-read* (literal "/etc/resolv.conf") (literal "/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/etc/localtime"))
         (allow file-read* file-write* (subpath "/dev"))
+        (deny process-info*)
         (allow mach-lookup)
         (allow network*)'
         BASE="${BASE_TMPL//@@WD@@/$WD}"

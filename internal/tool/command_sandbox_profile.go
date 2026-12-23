@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist plus the Homebrew prefixes (/opt/homebrew, /usr/local), /dev read+write, sysctl-read denied broadly with a small value-key allowlist plus sysctl.name2oid name resolution and per-key numeric format/name descriptors (sysctl.oidfmt.<oid>, sysctl.name.<oid>), unfiltered mach-lookup allowed for dyld/libsystem IPC, and network allowed.
+// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist plus the Homebrew prefixes (/opt/homebrew, /usr/local), /dev read+write, sysctl-read denied broadly with a small value-key allowlist plus sysctl.name2oid name resolution and per-key numeric format/name descriptors (sysctl.oidfmt.<oid>, sysctl.name.<oid>), process-info denied explicitly (macOS 26 deny default does not cover cross-process procargs reads), unfiltered mach-lookup allowed for dyld/libsystem IPC, and network allowed.
 //
 // The workdir is interpolated as a single quoted SBPL string literal via
 // sbplQuote, so parentheses or quotes in the path cannot inject profile rules.
@@ -37,8 +37,14 @@ import (
 // exposes only the page size. Procargs confidentiality note: macOS exempts
 // self-reads, so a sandboxed process may read its OWN kern.procargs2
 // regardless of the profile (harmless — a process already knows its own
-// args/env); reading OTHER processes' procargs — the environment-snooping
-// vector the deny-default base guards — stays denied.
+// args/env). Reading OTHER processes' procargs — the environment-snooping
+// vector — is classified under the process-info operation on macOS 26,
+// which deny default does NOT cover there, so the profile denies
+// process-info explicitly; that is the only working mechanism (sysctl-name
+// filters, including regex and pid-suffixed forms, do not match per-pid
+// procargs queries), verified via CI probes on a macOS 26.7 runner where
+// the explicit deny blocks cross-process reads while sandboxed binaries
+// still start and run.
 // mach-lookup is allowed without a name filter because dyld and libsystem
 // require Mach IPC service lookup at process startup; the profile confines
 // files and sysctl, not the Mach IPC surface.
@@ -116,6 +122,7 @@ const sandboxExecProfileTemplate = `(version 1)
 (allow file-read* (literal "/etc/resolv.conf") (literal "/private/etc/resolv.conf") (literal "/private/var/run/resolv.conf") (literal "/etc/hosts") (literal "/private/etc/hosts") (literal "/etc/ssl/cert.pem") (literal "/private/etc/ssl/cert.pem") (subpath "/private/etc/ssl") (literal "/etc/localtime") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (literal "/var/db/xcode_select_link") (literal "/private/var/db/xcode_select_link"))
 (allow file-read* file-write* (subpath "/dev"))
 %[2]s
+(deny process-info*)
 (allow mach-lookup)
 (allow network*)
 `
