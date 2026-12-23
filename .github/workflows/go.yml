@@ -66,31 +66,6 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        NAMES=''; NUM=''
-        while IFS='|' read -r k oid; do
-          NAMES="$NAMES (sysctl-name \"$k\")"
-          NUM="$NUM (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
-        done <<'OIDLIST'
-        hw.cputype|6.108
-        hw.cpusubtype|6.109
-        hw.machine|6.1
-        hw.model|6.2
-        hw.ncpu|6.3
-        hw.physicalcpu|6.104
-        hw.logicalcpu|6.106
-        hw.memsize|6.24
-        hw.pagesize|6.115
-        kern.argmax|1.8
-        kern.hostname|1.10
-        kern.osproductversion|1.141
-        kern.osrelease|1.2
-        kern.ostype|1.1
-        kern.osvariant_status|1.144
-        kern.osversion|1.65
-        kern.securelevel|1.9
-        kern.version|1.4
-        OIDLIST
-        N2O='(sysctl-name "sysctl.name2oid")'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -105,46 +80,34 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
-        printf '%s\n' "$PROD (allow sysctl-read $N2O $NAMES $NUM)" > /tmp/prof.sb
-        mkdir -p .diagtmp && printf 'package main\nfunc main() { println(\"HELLO_GO_OK\") }\n' > .diagtmp/main.go
-        go build -o /tmp/hello ./.diagtmp && echo "hello built"
-        echo "=== pid-filtered dtrace under failing profile ==="
-        sudo dtrace -qn 'syscall::sysctl:entry /pid == $target/ { self->in = 1; m = (int*)copyin(arg0, 16); printf("mib=%d.%d.%d.%d", m[0], m[1], m[2], m[3]); } syscall::sysctl:return /self->in && pid == $target/ { printf(" -> err=%d\n", errno); self->in = 0; }' -c '/usr/bin/sandbox-exec -f /tmp/prof.sb /tmp/hello' > /tmp/dt.log 2>&1
-        cat /tmp/dt.log | head -30
-        echo "=== mib->name lookup for failing mibs ==="
-        FAILMIBS=$(grep 'err=1' /tmp/dt.log | sed -E 's/.*mib=([0-9.]+).*/\1/' | head -5)
-        echo "failing mibs: $FAILMIBS"
-        python3 - "$FAILMIBS" <<'PYEOF2'
-        import subprocess, sys, ctypes
-        libc = ctypes.CDLL(None, use_errno=True)
-        targets = set()
-        for arg in sys.argv[1:]:
-            for m in arg.split():
-                targets.add(m)
-        out = subprocess.run(["sysctl", "-a"], capture_output=True, text=True).stdout
-        hits = 0
-        for line in out.splitlines():
-            name = line.split(":")[0].strip()
-            if not name or " " in name: continue
-            mib = (ctypes.c_int * 16)()
-            size = ctypes.c_size_t(16)
-            try:
-                if libc.sysctlnametomib(name.encode(), mib, ctypes.byref(size)) != 0: continue
-            except Exception:
-                continue
-            dotted = ".".join(str(mib[i]) for i in range(size.value))
-            if dotted in targets:
-                print("NAME_MATCH", name, dotted); hits += 1
-        if not hits:
-            print("NO_NAME_MATCH; trying sysctl -a names with 102 prefix scan")
-            for line in out.splitlines():
-                name = line.split(":")[0].strip()
-                mib = (ctypes.c_int * 16)(); size = ctypes.c_size_t(16)
-                if libc.sysctlnametomib(name.encode(), mib, ctypes.byref(size)) != 0: continue
-                if mib[0] == 102:
-                    print("CTL102", name, ".".join(str(mib[i]) for i in range(size.value)))
-        PYEOF2
-        rm -rf .diagtmp /tmp/hello /tmp/prof.sb /tmp/dt.log
+        mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
+        package main
+        import (
+            "fmt"
+            "os"
+            "golang.org/x/sys/unix"
+        )
+        func one(label, fn string) {}
+        func main() {
+            if v, err := unix.Sysctl("hw.pagesize"); err != nil { fmt.Println("PAGESIZE_ERR:", err) } else { fmt.Println("PAGESIZE_OK", v) }
+            if v, err := unix.Sysctl("hw.ncpu"); err != nil { fmt.Println("NCPU_ERR:", err) } else { fmt.Println("NCPU_OK", v) }
+            if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
+            if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("PROCARGS_ERR:", err) } else { fmt.Println("PROCARGS_OK", len(v)) }
+        }
+        GO
+        go build -o /tmp/probe ./.diagtmp && echo "probe built"
+        runp() {
+          name="$1"; prof="$2"
+          out=$(/usr/bin/sandbox-exec -p "$prof" /tmp/probe 2>&1 | head -5); st=$?
+          echo "=== $name (exit $st) ==="; echo "$out"
+        }
+        runp PA_generic_allow "$PROD (allow sysctl-read)"
+        runp PB_deny_sensitive "$PROD (allow sysctl-read) (deny sysctl-read (sysctl-name \"kern.procargs2\") (sysctl-name \"kern.procinfo\") (sysctl-name \"kern.memstat\") (sysctl-name \"kern.boottime\"))"
+        runp PC_deny_ncpu "$PROD (allow sysctl-read) (deny sysctl-read (sysctl-name \"hw.ncpu\"))"
+        echo "=== T3 seatbelt denial log for a failing run ==="
+        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read (sysctl-name \"hw.ncpu\"))" /tmp/probe 2>&1 | head -1
+        sudo log show --last 1m --predicate 'process CONTAINS "sandbox" OR subsystem CONTAINS "sandbox"' --style compact 2>/dev/null | grep -iE "deny|violation" | tail -20
+        rm -rf .diagtmp /tmp/probe
 
     - name: Run macOS sandbox tests
       run: |
