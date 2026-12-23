@@ -66,8 +66,7 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        SYSCTL_RULE='(allow sysctl-read (sysctl-name "hw.cputype") (sysctl-name "hw.cpusubtype") (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize") (sysctl-name "kern.argmax") (sysctl-name "kern.hostname") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion") (sysctl-name "kern.securelevel") (sysctl-name "kern.version") (sysctl-name "sysctl.oidfmt"))'
-        NUM_RULE='(allow sysctl-read (sysctl-name "sysctl.oidfmt.1.1") (sysctl-name "sysctl.name.1.1"))'
+        SYSCTL_RULE='(allow sysctl-read (sysctl-name "hw.cputype") (sysctl-name "hw.cpusubtype") (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name "hw.pagesize") (sysctl-name "kern.argmax") (sysctl-name "kern.hostname") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.ostype") (sysctl-name "kern.osvariant_status") (sysctl-name "kern.osversion") (sysctl-name "kern.securelevel") (sysctl-name "kern.version") (sysctl-name "sysctl.name2oid"))'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -86,25 +85,29 @@ jobs:
         package main
         import (
             "fmt"
-            "os"
+            "strings"
             "golang.org/x/sys/unix"
         )
         func main() {
+            keys := []string{"hw.cputype", "hw.cpusubtype", "hw.machine", "hw.model", "hw.ncpu", "hw.physicalcpu", "hw.logicalcpu", "hw.memsize", "hw.pagesize", "kern.argmax", "kern.hostname", "kern.osproductversion", "kern.osrelease", "kern.ostype", "kern.osvariant_status", "kern.osversion", "kern.securelevel", "kern.version"}
+            for _, k := range keys {
+                mib, err := unix.Sysctlnametomib(k)
+                if err != nil { fmt.Println(k, "ERR", err); continue }
+                parts := make([]string, len(mib))
+                for i, m := range mib { parts[i] = fmt.Sprint(m) }
+                fmt.Println("OID", k, strings.Join(parts, "."))
+            }
             v, err := unix.Sysctl("kern.ostype")
-            if err != nil { fmt.Println("OSTYPE_ERR:", err); os.Exit(1) }
+            if err != nil { fmt.Println("OSTYPE_ERR:", err); return }
             fmt.Println("OSTYPE_OK", v)
         }
         GO
-        go build -o /tmp/sysctlprobe ./.diagtmp && echo "probe built"
-        echo "=== G1 probe under full prod profile ==="
-        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /tmp/sysctlprobe 2>&1; echo "G1 status=$?"
-        echo "=== C1 cli with numeric metadata ==="
-        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE $NUM_RULE" /bin/sh -c 'sysctl -n kern.ostype' 2>&1; echo "C1 status=$?"
-        echo "=== C2 cli without numeric metadata (control) ==="
-        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /bin/sh -c 'sysctl -n kern.ostype' 2>&1; echo "C2 status=$?"
-        echo "=== C3 cli blocked key with numeric metadata (boottime stays blocked) ==="
-        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE $NUM_RULE" /bin/sh -c 'sysctl -n kern.boottime' 2>&1; echo "C3 status=$?"
-        rm -rf .diagtmp /tmp/sysctlprobe
+        go build -o /tmp/mibprobe ./.diagtmp && echo "probe built"
+        echo "=== OIDs (unsandboxed) ==="
+        /tmp/mibprobe
+        echo "=== G1 go probe under prod + name2oid ==="
+        /usr/bin/sandbox-exec -p "$PROD $SYSCTL_RULE" /tmp/mibprobe 2>&1 | tail -3; echo "G1 status=$?"
+        rm -rf .diagtmp /tmp/mibprobe
 
     - name: Run macOS sandbox tests
       run: |
