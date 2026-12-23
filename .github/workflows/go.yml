@@ -66,31 +66,6 @@ jobs:
       run: |
         set +e
         WD="$PWD/wdtest"; mkdir -p "$WD"
-        NAMES=''; NUM=''
-        while IFS='|' read -r k oid; do
-          NAMES="$NAMES (sysctl-name \"$k\")"
-          NUM="$NUM (sysctl-name \"sysctl.oidfmt.$oid\") (sysctl-name \"sysctl.name.$oid\")"
-        done <<'OIDLIST'
-        hw.cputype|6.108
-        hw.cpusubtype|6.109
-        hw.machine|6.1
-        hw.model|6.2
-        hw.ncpu|6.3
-        hw.physicalcpu|6.104
-        hw.logicalcpu|6.106
-        hw.memsize|6.24
-        hw.pagesize|6.115
-        kern.argmax|1.8
-        kern.hostname|1.10
-        kern.osproductversion|1.141
-        kern.osrelease|1.2
-        kern.ostype|1.1
-        kern.osvariant_status|1.144
-        kern.osversion|1.65
-        kern.securelevel|1.9
-        kern.version|1.4
-        OIDLIST
-        N2O='(sysctl-name "sysctl.name2oid")'
         PROD_TMPL='(version 1)
         (deny default)
         (allow process-exec*)
@@ -105,34 +80,70 @@ jobs:
         (allow mach-lookup)
         (allow network*)'
         PROD="${PROD_TMPL//@@WD@@/$WD}"
-        FIX='(allow sysctl-read (sysctl-name "hw.pagesize_compat"))'
-        echo "=== OID of hw.pagesize_compat ==="
-        python3 -c "import ctypes;libc=ctypes.CDLL(None,use_errno=True);mib=(ctypes.c_int*16)();size=ctypes.c_size_t(16);libc.sysctlnametomib(b'hw.pagesize_compat',mib,ctypes.byref(size));print('.'.join(str(mib[i]) for i in range(size.value)))"
+        MIN='(allow sysctl-read (sysctl-name "hw.pagesize_compat") (sysctl-name "sysctl.name2oid"))'
         mkdir -p .diagtmp && cat > .diagtmp/main.go <<'GO'
         package main
         import (
             "fmt"
             "os"
+            "unsafe"
             "golang.org/x/sys/unix"
         )
+        // resolveMib performs the name2oid sysctl {0,3,"name"} directly.
+        func resolveMib(name string) []int32 {
+            qoid := [2]int32{0, 3}
+            var mib [8]int32
+            mibLen := unsafe.Sizeof(mib)
+            n, _ := unix.ByteSliceFromString(name)
+            _, _, errno := unix.Syscall6(unix.SYS_SYSCTL, uintptr(unsafe.Pointer(&qoid[0])), 2,
+                uintptr(unsafe.Pointer(&mib[0])), uintptr(unsafe.Pointer(&mibLen)),
+                uintptr(unsafe.Pointer(&n[0])), uintptr(len(n)))
+            if errno != 0 { return nil }
+            out := make([]int32, 0, mibLen/4)
+            for i := range mib {
+                if i >= int(mibLen/4) { break }
+                out = append(out, mib[i])
+            }
+            return out
+        }
+        func rawRead(mib []int32) (int, error) {
+            buf := make([]byte, 65536)
+            l := uint64(len(buf))
+            _, _, errno := unix.Syscall6(unix.SYS_SYSCTL, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
+                uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&l)), 0, 0)
+            return int(l), errno
+        }
         func main() {
-            if len(os.Args) > 1 && os.Args[1] == "probe" {
-                if v, err := unix.Sysctl("hw.pagesize"); err != nil { fmt.Println("PAGESIZE_ERR:", err) } else { fmt.Println("PAGESIZE_OK", v) }
-                if v, err := unix.Sysctl("hw.ncpu"); err != nil { fmt.Println("NCPU_ERR:", err) } else { fmt.Println("NCPU_OK", v) }
-                if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
-                if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("PROCARGS_ERR:", err) } else { fmt.Println("PROCARGS_OK", len(v)) }
+            mode := os.Args[1]
+            if mode == "resolve" {
+                for _, n := range []string{"kern.procargs2", "kern.boottime", "hw.pagesize_compat", "kern.ostype"} {
+                    fmt.Println("MIB", n, resolveMib(n))
+                }
                 return
             }
-            println("HELLO_GO_OK")
+            if mode == "raw" {
+                pid := int32(os.Getpid())
+                for _, m := range [][]int32{{1, 66, pid}, {1, 38, pid}, {1, 21}, {6, 7}} {
+                    n, errno := rawRead(m)
+                    fmt.Println("RAW", m, "len:", n, "errno:", errno)
+                }
+                return
+            }
+            if v, err := unix.SysctlRaw("kern.procargs2", os.Getpid()); err != nil { fmt.Println("BYNAME_PROCARGS_ERR:", err) } else { fmt.Println("BYNAME_PROCARGS_OK", len(v)) }
+            if v, err := unix.Sysctl("kern.boottime"); err != nil { fmt.Println("BOOTTIME_ERR:", err) } else { fmt.Println("BOOTTIME_OK", v) }
         }
         GO
         go build -o /tmp/probe ./.diagtmp && echo "probe built"
-        echo "=== V1 hello under R_full + hw.pagesize_compat ==="
-        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /tmp/probe 2>&1 | head -1
-        echo "=== V2 full probe under R_full + fix ==="
-        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /tmp/probe probe 2>&1 | head -5
-        echo "=== V3 cli under R_full + fix ==="
-        /usr/bin/sandbox-exec -p "$PROD (allow sysctl-read $N2O $NAMES $NUM) $FIX" /bin/sh -c 'sysctl -n kern.ostype; sysctl -n kern.boottime' 2>&1 | head -4
+        echo "=== resolve mibs unsandboxed ==="
+        /tmp/probe resolve
+        echo "=== W1 resolve under minimal profile ==="
+        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe resolve 2>&1 | head -5
+        echo "=== W2 raw reads under minimal profile ==="
+        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe raw 2>&1 | head -6
+        echo "=== W3 byname under minimal profile ==="
+        /usr/bin/sandbox-exec -p "$PROD $MIN" /tmp/probe byname 2>&1 | head -4
+        echo "=== W4 raw reads unsandboxed (control) ==="
+        /tmp/probe raw
         rm -rf .diagtmp /tmp/probe
 
     - name: Run macOS sandbox tests
