@@ -12,20 +12,29 @@ type Resolver interface {
 	LookupIPAddr(ctx context.Context, host string) ([]net.IPAddr, error)
 }
 
+// @anchor:hostcheck:policy Block loopback, private, and reserved IPv4/IPv6 ranges; allowlist matching is exact hostname, case-insensitive.
 var privateRanges []*net.IPNet
 
 func init() {
 	cidrs := []string{
-		"0.0.0.0/8",      // "this" network
-		"10.0.0.0/8",     // RFC 1918
-		"100.64.0.0/10",  // CGNAT
-		"127.0.0.0/8",    // loopback
-		"169.254.0.0/16", // link-local
-		"172.16.0.0/12",  // RFC 1918
-		"192.168.0.0/16", // RFC 1918
-		"::1/128",        // IPv6 loopback
-		"fc00::/7",       // IPv6 unique local
-		"fe80::/10",      // IPv6 link-local
+		"0.0.0.0/8",          // "this" network
+		"10.0.0.0/8",         // RFC 1918
+		"100.64.0.0/10",      // CGNAT
+		"127.0.0.0/8",        // loopback
+		"169.254.0.0/16",     // link-local
+		"172.16.0.0/12",      // RFC 1918
+		"192.0.0.0/24",       // IETF protocol assignments
+		"192.168.0.0/16",     // RFC 1918
+		"198.18.0.0/15",      // benchmarking
+		"224.0.0.0/4",        // multicast
+		"240.0.0.0/4",        // reserved
+		"255.255.255.255/32", // limited broadcast
+		"::/128",             // IPv6 unspecified
+		"::1/128",            // IPv6 loopback
+		"64:ff9b::/96",       // NAT64
+		"fc00::/7",           // IPv6 unique local
+		"fe80::/10",          // IPv6 link-local
+		"ff00::/8",           // IPv6 multicast
 	}
 	for _, cidr := range cidrs {
 		_, network, err := net.ParseCIDR(cidr)
@@ -64,6 +73,7 @@ func IsPrivateIP(ip net.IP) bool {
 	return false
 }
 
+// @anchor:hostcheck:boundary CheckHost validates the allowlist, then rejects raw IP literals or any DNS answer in a private/reserved range.
 // CheckHost validates hostname against allowlist and ensures it resolves only
 // to public IP addresses. It returns the first resolved IP on success.
 func CheckHost(ctx context.Context, hostname string, allowlist []string, resolver Resolver) (net.IP, error) {

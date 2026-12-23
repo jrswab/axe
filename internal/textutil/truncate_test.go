@@ -43,3 +43,41 @@ func TestTruncateBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateModelOutput(t *testing.T) {
+	const marker = "\n... [output truncated, exceeded 100KB]"
+
+	t.Run("under cap is capped and marked anyway (callers check length first)", func(t *testing.T) {
+		in := strings.Repeat("a", 1000)
+		got := TruncateModelOutput(in)
+		if got != in+marker {
+			t.Errorf("TruncateModelOutput = %q, want input plus marker", got)
+		}
+	})
+
+	t.Run("over cap capped to exactly MaxModelVisibleBytes", func(t *testing.T) {
+		got := TruncateModelOutput(strings.Repeat("a", MaxModelVisibleBytes+1000))
+		if len(got) != MaxModelVisibleBytes {
+			t.Errorf("len = %d, want exactly %d", len(got), MaxModelVisibleBytes)
+		}
+		if !strings.HasSuffix(got, marker) {
+			t.Error("missing truncation marker")
+		}
+		if !strings.HasPrefix(got, strings.Repeat("a", 100)) {
+			t.Error("prefix not preserved")
+		}
+	})
+
+	t.Run("cut lands on a rune boundary", func(t *testing.T) {
+		// MaxModelVisibleBytes-len(marker) is not a multiple of 4, so a naive
+		// cut of 4-byte emoji is mid-rune; the result must still be valid.
+		in := strings.Repeat("🙂", MaxModelVisibleBytes/2)
+		if !utf8.ValidString(in[:MaxModelVisibleBytes-len(marker)]) {
+			// sanity: the naive cut would indeed split a rune
+			got := TruncateModelOutput(in)
+			if !utf8.ValidString(got) {
+				t.Error("truncated multibyte output is not valid UTF-8")
+			}
+		}
+	})
+}

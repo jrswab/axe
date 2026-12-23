@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidateCommand_AbsolutePathOutsideWorkdir(t *testing.T) {
@@ -567,5 +569,343 @@ func TestValidateCommand_SymlinkEscape(t *testing.T) {
 	}
 	if err := validateCommand(workdir, `cat 'build(v1)-linux/output.txt'`); err != nil {
 		t.Errorf("expected nil error for real quoted-name directory, got: %v", err)
+	}
+}
+
+// TestValidateCommand_RejectsSecurityBypasses covers the default-on fixes for
+// F1 (quoted nested shell/eval), F2 (absolute path containing ".."), and F5
+// (bare relative symlink) from the security-hardening plan.
+func TestValidateCommand_RejectsSecurityBypasses(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "passwd")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(workdir, "link")); err != nil {
+		t.Fatalf("failed to create bare symlink: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		command     string
+		wantMessage string
+		wantToken   string
+	}{
+		{"nested shell single quoted", `sh -c 'cat /etc/passwd'`, "absolute path", "/etc/passwd"},
+		{"nested shell double quoted", `sh -c "cat /etc/passwd"`, "absolute path", "/etc/passwd"},
+		{"eval single quoted", `eval 'cat /etc/passwd'`, "absolute path", "/etc/passwd"},
+		{"nested shell traversal", `sh -c 'cat ../../etc/passwd'`, "parent traversal", "../../etc/passwd"},
+		{"nested eval bare symlink", `eval 'cat link'`, "symlink", "link"},
+		{"absolute path containing parent traversal", `cat /dev/../etc/hostname`, "absolute path", "/dev/../etc/hostname"},
+		{"bare relative symlink", `cat link`, "symlink", "link"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Errorf("error for %q should contain %q, got: %v", tt.command, tt.wantMessage, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should be actionable and name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_NestedShellVariants(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name      string
+		command   string
+		wantToken string
+	}{
+		{"bash -c", `bash -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"ash -c", `ash -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"mksh -c", `mksh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"fish -c", `fish -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"csh -c", `csh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"tcsh -c", `tcsh -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined -ec flags", `sh -ec 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined -lc flags", `sh -lc 'cat /etc/passwd'`, "/etc/passwd"},
+		{"single-quoted outer mixed quotes", `sh -c 'cat "/etc/passwd"'`, "/etc/passwd"},
+		{"double-quoted outer mixed quotes", `sh -c "cat '/etc/passwd'"`, "/etc/passwd"},
+		{"command string after double dash", `sh -c -- 'cat /etc/passwd'`, "/etc/passwd"},
+		{"combined flags with double dash", `sh -ec -- 'cat /etc/passwd'`, "/etc/passwd"},
+		{"command string starting with dash", `sh -c '-x; cat /etc/passwd'`, "/etc/passwd"},
+		{"cluster flags with dash-leading command string", `sh -ec '-x; cat /etc/passwd'`, "/etc/passwd"},
+		{"dash-leading command string after double dash", `sh -c -- '-x; cat /etc/passwd'`, "/etc/passwd"},
+		{"command string starting with double dash", `sh -c '--; cat /etc/passwd'`, "/etc/passwd"},
+		{"command string starting with triple dash", `sh -c '---x; cat /etc/passwd'`, "/etc/passwd"},
+		{"option argument before -c", `bash -o pipefail -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"plus-prefixed option before -c", `sh +e -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"plus-prefixed -o with argument before -c", `sh +o errexit -c 'cat /etc/passwd'`, "/etc/passwd"},
+		{"attached -o option name before -c", `zsh -oerrexit -c 'cat /etc/passwd'`, "/etc/passwd"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), "absolute path") {
+				t.Errorf("error for %q should contain 'absolute path', got: %v", tt.command, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_DoubleDashBeforeCommandFlag(t *testing.T) {
+	workdir := t.TempDir()
+
+	// After "--", -c is a script-name operand rather than an option, so the
+	// trailing text is not executed as a nested command string.
+	if err := validateCommand(workdir, `sh -- -c 'cat /etc/passwd'`); err != nil {
+		t.Errorf("expected nil error when -- ends shell options before -c, got: %v", err)
+	}
+}
+
+func TestValidateCommand_NestedValidationDepthLimit(t *testing.T) {
+	workdir := t.TempDir()
+
+	tests := []struct {
+		name        string
+		command     string
+		wantErr     bool
+		wantMessage string
+		wantToken   string
+	}{
+		{
+			name:        "chained eval rejected",
+			command:     `eval 'eval "cat /etc/passwd"'`,
+			wantErr:     true,
+			wantMessage: "absolute path",
+			wantToken:   "/etc/passwd",
+		},
+		{
+			name:    "nesting at limit allowed",
+			command: strings.Repeat("eval ", maxNestedValidationDepth) + "echo hi",
+		},
+		{
+			name:        "nesting beyond limit rejected",
+			command:     strings.Repeat("eval ", maxNestedValidationDepth+1) + "echo hi",
+			wantErr:     true,
+			wantMessage: "nested too deeply",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if !tt.wantErr {
+				if err != nil {
+					t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), tt.wantMessage) {
+				t.Errorf("error for %q should contain %q, got: %v", tt.command, tt.wantMessage, err)
+			}
+			if tt.wantToken != "" && !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_AbsolutePathTraversalShapes(t *testing.T) {
+	workdir := t.TempDir()
+	workdirTraversal := workdir + "/../etc/hostname"
+
+	tests := []struct {
+		name      string
+		command   string
+		wantToken string
+	}{
+		{"workdir with parent traversal", "cat " + workdirTraversal, workdirTraversal},
+		{"tmp with parent traversal", "cat /tmp/../etc/hostname", "/tmp/../etc/hostname"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+			if !strings.Contains(err.Error(), "absolute path") {
+				t.Errorf("error for %q should contain 'absolute path', got: %v", tt.command, err)
+			}
+			if !strings.Contains(err.Error(), tt.wantToken) {
+				t.Errorf("error for %q should mention offending token %q, got: %v", tt.command, tt.wantToken, err)
+			}
+			if !strings.Contains(err.Error(), "working directory") {
+				t.Errorf("error for %q should name the working directory, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+func TestValidateCommand_SymlinkChainBareOperand(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.Symlink("/etc/passwd", filepath.Join(workdir, "link2")); err != nil {
+		t.Fatalf("failed to create link2: %v", err)
+	}
+	if err := os.Symlink("link2", filepath.Join(workdir, "link1")); err != nil {
+		t.Fatalf("failed to create link1: %v", err)
+	}
+
+	err := validateCommand(workdir, "cat link1")
+	if err == nil {
+		t.Fatal("expected error for bare relative operand through symlink chain, got nil")
+	}
+	if !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("error should contain 'symlink', got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "link1") {
+		t.Errorf("error should mention offending token 'link1', got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "working directory") {
+		t.Errorf("error should name the working directory, got: %v", err)
+	}
+}
+
+// TestValidateCommand_AllowsLegitimateRelativeForms guards the no-regression
+// list from milestone 001, including inside nested shell/eval commands.
+func TestValidateCommand_AllowsLegitimateRelativeForms(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0755); err != nil {
+		t.Fatalf("failed to create src dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "src", "main.go"), []byte("package main\n"), 0644); err != nil {
+		t.Fatalf("failed to write main.go: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		command string
+	}{
+		{"git branch with slash", "git checkout -b agent/run_1"},
+		{"gh api path", "gh api repos/owner/repo/pulls"},
+		{"cat relative source file", "cat src/main.go"},
+		{"nested shell relative command", `sh -c 'cat src/main.go'`},
+		{"nested eval relative command", `eval 'cat src/main.go'`},
+		{"nested shell with option flags", `sh -e -c 'cat src/main.go'`},
+		{"nested shell with attached option", `zsh -oerrexit -c 'cat src/main.go'`},
+		{"nested shell long option before -c", `bash --norc -c 'cat src/main.go'`},
+		{"nested shell dash-leading command string", `sh -c '-x; cat src/main.go'`},
+		{"nested shell cluster flags dash-leading command string", `sh -ec '-x; cat src/main.go'`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateCommand(workdir, tt.command); err != nil {
+				t.Errorf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
+// TestNestedCommands_OptionFlagScanning checks how nestedCommands scans shell
+// option tokens: '+' turns a set-option back off and is an option prefix just
+// like '-'; a trailing '-o'/'+o' takes the next operand as its option name; an
+// attached option name after '-o' ("-oerrexit") does not hide a following -c
+// and its own text is not mistaken for the -c flag.
+func TestNestedCommands_OptionFlagScanning(t *testing.T) {
+	tests := []struct {
+		name     string
+		operands []string
+		want     []string
+	}{
+		{"plus-prefixed option", []string{"sh", "+e", "-c", "cat file"}, []string{"cat file"}},
+		{"plus-prefixed -o with argument", []string{"sh", "+o", "errexit", "-c", "cat file"}, []string{"cat file"}},
+		{"attached -o option name", []string{"zsh", "-oerrexit", "-c", "cat file"}, []string{"cat file"}},
+		{"-o with argument operand", []string{"bash", "-o", "pipefail", "-c", "cat file"}, []string{"cat file"}},
+		{"combined -ec flags", []string{"sh", "-ec", "cat file"}, []string{"cat file"}},
+		{"combined -lc flags", []string{"sh", "-lc", "cat file"}, []string{"cat file"}},
+		{"-c flag inside option name is not the command flag", []string{"zsh", "-onoclobber", "script.sh", "arg1"}, nil},
+		{"script name without -c is not a nested command", []string{"sh", "script.sh"}, nil},
+		{"double dash ends options", []string{"sh", "--", "-c", "cat file"}, nil},
+		{"dash-leading command string after -c", []string{"sh", "-c", "-x; cat /etc/passwd"}, []string{"-x; cat /etc/passwd"}},
+		{"dash-leading command string after cluster -ec", []string{"sh", "-ec", "-x; cat file"}, []string{"-x; cat file"}},
+		{"option token after -c is also a nested candidate", []string{"sh", "-c", "-x", "cat file"}, []string{"-x", "cat file"}},
+		{"trailing -o option name after -c is not a nested candidate", []string{"sh", "-c", "-o", "errexit", "cat file"}, []string{"-o", "cat file"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := nestedCommands(tt.operands, &nestedValidationBudget{})
+			if err != nil {
+				t.Fatalf("nestedCommands(%q) error = %v", tt.operands, err)
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("nestedCommands(%q) = %q, want %q", tt.operands, got, tt.want)
+			}
+			for k := range got {
+				if got[k] != tt.want[k] {
+					t.Errorf("nestedCommands(%q) = %q, want %q", tt.operands, got, tt.want)
+					break
+				}
+			}
+		})
+	}
+}
+
+func TestValidateCommand_AbsoluteTraversalInsideWorkdirAllowed(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "sub"), 0755); err != nil {
+		t.Fatalf("failed to create sub dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "file.txt"), []byte("ok"), 0644); err != nil {
+		t.Fatalf("failed to write file: %v", err)
+	}
+	command := fmt.Sprintf("cat %s/sub/../file.txt", workdir)
+	if err := validateCommand(workdir, command); err != nil {
+		t.Errorf("expected nil error for absolute path staying inside workdir, got: %v", err)
+	}
+}
+
+func TestValidateCommand_NestedCandidateScanBudget(t *testing.T) {
+	workdir := t.TempDir()
+	command := "echo " + strings.Repeat("-c/sh ", 10000) + "true"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	err := validateCommand(workdir, command)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("expected validation error for nested candidate scan budget payload")
+	}
+	for _, want := range []string{"validation work limit", "working directory"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want actionable message containing %q", err.Error(), want)
+		}
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("validateCommand took %v, want bounded fast rejection", elapsed)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 256<<20 {
+		t.Errorf("validateCommand allocated %d bytes, want bounded allocation", allocated)
 	}
 }

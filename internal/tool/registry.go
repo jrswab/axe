@@ -17,6 +17,7 @@ type ExecContext struct {
 	// CommandEnv holds KEY=VALUE pairs appended after sandboxEnv for tools that
 	// start processes. Values may be credentials; command output can contain them.
 	CommandEnv           []string
+	CommandSandbox       bool
 	Stderr               io.Writer
 	Verbose              bool
 	AllowedHosts         []string

@@ -201,22 +201,158 @@ var dotDotRe = regexp.MustCompile(`(?:^|/)\.\.(?:/|$)`)
 // in expansion position and is left alone.
 var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
 
+// @anchor:command-validation:boundary Validate the top-level command and any quoted commands passed to nested shells or eval, and refuse absolute paths containing "..", traversal, and symlink escapes including bare relative operands.
 // validateCommand performs heuristic validation of a shell command string to detect
 // attempts to access files outside the given workdir. It scans the raw command string
-// for: (1) absolute paths not within workdir, (2) ".." path components that resolve
-// outside workdir, (3) tilde "~" in shell expansion position, and (4) relative operands
-// that resolve through symlinks outside workdir.
+// for: (1) absolute paths not within workdir, including absolute paths containing "..",
+// (2) ".." path components that resolve outside workdir, (3) tilde "~" in shell
+// expansion position, and (4) relative operands (with or without "/") that resolve
+// through symlinks outside workdir. Quoted commands passed to nested shells (sh -c,
+// bash -c, and similar) or eval are validated recursively with the same rules.
 //
-// This is a heuristic guard — not airtight. Shell is Turing-complete, and sufficiently
-// creative constructs (variable expansion, command substitution, encoding tricks, eval,
-// aliases) can bypass this check. In particular, the scan does not track directory
-// changes within one command: "cd sub; cat x" validates x against the workdir, not
-// against sub, because the working directory at execution time cannot be derived from
-// command text alone. For full sandboxing, use Docker/container isolation.
+// This is a heuristic guard — not airtight. Shell is Turing-complete, and static
+// command text cannot close script/interpreted indirection (sh run.sh, python3 x.py,
+// make, . ./x), encoded or constructed paths (base64, printf-built slashes), or
+// parent-environment /proc reads. It also does not track directory changes within one
+// command: "cd sub; cat x" validates x against the workdir, not against sub. For real
+// containment, use the command_sandbox setting (when available) or Docker/container
+// isolation.
 //
 // Returns nil if the command passes validation, or an error with an actionable message
 // including the pattern type, offending token, and workdir restriction note.
 func validateCommand(workdir, command string) error {
+	return validateCommandDepth(workdir, command, 0, &nestedValidationBudget{})
+}
+
+const (
+	maxNestedValidationDepth = 32
+	maxNestedValidationWork  = 10_000
+)
+
+// nestedValidationBudget shares a bounded work counter across nestedCommands
+// scans and recursive nested validation, so a command with many shell-looking
+// operands cannot trigger quadratic candidate scanning.
+type nestedValidationBudget struct {
+	work int
+}
+
+func (b *nestedValidationBudget) spend() error {
+	b.work++
+	if b.work > maxNestedValidationWork {
+		return fmt.Errorf("command rejected: nested shell or eval command scan exceeds the validation work limit; simplify the command and keep nested shell or eval arguments within the working directory")
+	}
+	return nil
+}
+
+func isShellCommand(word string) bool {
+	switch filepath.Base(word) {
+	case "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh", "fish", "csh", "tcsh":
+		return true
+	default:
+		return false
+	}
+}
+
+// nestedCommands returns the command strings passed to eval or a shell's -c flag
+// from the lexed operands, so quoted nested commands can be validated recursively.
+func nestedCommands(operands []string, budget *nestedValidationBudget) ([]string, error) {
+	if budget == nil {
+		budget = &nestedValidationBudget{}
+	}
+	var nested []string
+	appendNested := func(candidate string) error {
+		if err := budget.spend(); err != nil {
+			return err
+		}
+		nested = append(nested, candidate)
+		return nil
+	}
+	for i, op := range operands {
+		if err := budget.spend(); err != nil {
+			return nil, err
+		}
+		if op == "eval" {
+			if i+1 < len(operands) {
+				if err := appendNested(strings.Join(operands[i+1:], " ")); err != nil {
+					return nil, err
+				}
+			}
+			// eval consumes the rest of its command line; validating the joined
+			// string recursively covers later eval tokens without re-validating
+			// every token as a separate nested command.
+			break
+		}
+		if !isShellCommand(op) {
+			continue
+		}
+		hasC := false
+		for j := i + 1; j < len(operands); j++ {
+			if err := budget.spend(); err != nil {
+				return nil, err
+			}
+			arg := operands[j]
+			if arg == "--" {
+				// Options end here; when -c was seen, the next operand is the
+				// command string, not another option.
+				if hasC && j+1 < len(operands) {
+					if err := appendNested(operands[j+1]); err != nil {
+						return nil, err
+					}
+				}
+				break
+			}
+			// Capture before the "--"-prefix skip below: after -c, a command
+			// string may itself start with "--" ('sh -c '--; cat /etc/passwd'').
+			// Keeping the exact "--" separator branch first and this capture
+			// ahead of the prefix skip is deliberate; swapping them lets
+			// --prefixed command strings escape nested validation.
+			if hasC {
+				if err := appendNested(arg); err != nil {
+					return nil, err
+				}
+			}
+			if strings.HasPrefix(arg, "--") {
+				continue
+			}
+			// Shell options are '-' or '+' prefixed: '+' turns a set-option back
+			// off ('sh +e -c ...'), so it is an option token too. A bare '-'
+			// (stdin) or '+' is an operand.
+			if (!strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "+")) || arg == "-" || arg == "+" {
+				// The first non-option operand is the command string when -c
+				// was requested; otherwise it is a script name.
+				break
+			}
+			// Once -c was seen, a '-'/'+'-prefixed token may be the command
+			// string itself rather than an option: 'sh -c '-x; cmd'' hands the
+			// shell a command string that starts with '-', and a required-option
+			// argument convention consumes the token after -c regardless of a
+			// leading '-'. It was captured above; keep scanning: when the shell
+			// instead parses the token as an option ('sh -c -x 'cmd''), the first
+			// non-option operand below is still the command string, and a token
+			// consumed as a trailing -o option name is skipped before it is ever
+			// seen here.
+			// Scan the flag cluster before any attached option name. -o/-O (and
+			// +o/+O) consume the rest of the token as an attached option name
+			// ('zsh -oerrexit'), so a 'c' there is option-name text, not the -c
+			// command flag. A trailing o/O takes the next operand as its option
+			// name ('bash -o pipefail', 'sh +o errexit').
+			flags := arg[1:]
+			if k := strings.IndexAny(flags, "oO"); k >= 0 {
+				if strings.ContainsRune(flags[:k], 'c') {
+					hasC = true
+				}
+				if k == len(flags)-1 && j+1 < len(operands) {
+					j++
+				}
+			} else if strings.ContainsRune(flags, 'c') {
+				hasC = true
+			}
+		}
+	}
+	return nested, nil
+}
+
+func validateCommandDepth(workdir, command string, depth int, budget *nestedValidationBudget) error {
 	cleanWorkdir := filepath.Clean(workdir)
 
 	// Special case: if workdir is root, allow all absolute paths
@@ -267,18 +403,16 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
-	// Resolve relative operands containing '/' through symlinks, component by
-	// component in filesystem order, and refuse those that leave the workdir:
-	// a symlink named "public" pointing outside makes both "cat public/passwd"
-	// and "cat public/../secret" read outside even though both look relative.
-	// The blanket '/' refusal in earlier versions blocked these forms; the
-	// relative-path allowance requires the check. Mirrors the EvalSymlinks
-	// containment approach in path_validation.go. Absolute operands are
-	// handled by the absolute-path scan below; operands without '/' were
-	// always allowed.
+	// Resolve relative operands through symlinks, component by component in
+	// filesystem order, and refuse those that leave the workdir: a symlink named
+	// "public" pointing outside makes "cat public/passwd" and "cat public/../secret"
+	// read outside even though both look relative, and a bare relative symlink
+	// ("cat link" where link points outside) must be resolved too. Mirrors the
+	// EvalSymlinks containment approach in path_validation.go. Absolute operands
+	// are handled by the absolute-path scan below.
 	if evalWorkdir, err := filepath.EvalSymlinks(cleanWorkdir); err == nil {
 		for _, token := range operands {
-			if !strings.Contains(token, "/") || filepath.IsAbs(token) {
+			if filepath.IsAbs(token) {
 				continue
 			}
 			if resolved := resolveOperand(evalWorkdir, token); !isWithinDir(resolved, evalWorkdir) {
@@ -287,21 +421,30 @@ func validateCommand(workdir, command string) error {
 		}
 	}
 
-	// Check for absolute paths outside workdir
-	// Skip candidates that contain ".." as they were already handled above
-	// Allow /dev/ paths (device files are system resources, not file system traversal)
+	// Check for absolute paths outside workdir. Clean first so a path containing
+	// ".." (such as "/dev/../etc/hostname") is checked at its real location and
+	// cannot hide behind the /dev/ allowance. Allow cleaned /dev/ device paths.
 	for _, match := range candidates {
-		// Skip if this match is part of a parent traversal
-		if strings.Contains(match, "..") {
-			continue
-		}
-		// Allow /dev/ device paths
-		if strings.HasPrefix(match, "/dev/") {
-			continue
-		}
 		cleanPath := filepath.Clean(match)
+		if strings.HasPrefix(cleanPath, "/dev/") {
+			continue
+		}
 		if !isWithinDir(cleanPath, cleanWorkdir) {
 			return fmt.Errorf("command rejected: absolute path %q is outside the working directory %q; use relative paths instead", match, workdir)
+		}
+	}
+
+	// Validate quoted commands passed to nested shells or eval with the same rules.
+	nested, err := nestedCommands(operands, budget)
+	if err != nil {
+		return err
+	}
+	for _, nestedCommand := range nested {
+		if depth >= maxNestedValidationDepth {
+			return fmt.Errorf("command rejected: nested shell or eval command is nested too deeply to validate; use a single shell command with relative paths inside the working directory %q", workdir)
+		}
+		if err := validateCommandDepth(workdir, nestedCommand, depth+1, budget); err != nil {
+			return err
 		}
 	}
 

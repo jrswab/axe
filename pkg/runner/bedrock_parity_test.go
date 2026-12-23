@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
@@ -140,7 +139,6 @@ func parityNested(t *testing.T, ctx context.Context, task, taskContext string) p
 			Arguments: map[string]string{"agent": "parity-nested", "task": task, "context": taskContext},
 		},
 		allowedAgents: []string{"parity-nested"},
-		searchDirs:    agent.BuildSearchDirs("", ""),
 		globalConfig:  cfg,
 		stderr:        io.Discard,
 		newProvider:   provider.Connect,

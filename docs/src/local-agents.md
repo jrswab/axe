@@ -31,6 +31,21 @@ This flag is available on all commands: `run`, `agents list`, `agents show`, `ag
 
 The first directory containing a matching `<name>.toml` wins.
 
+## Trust Model
+
+Configs auto-discovered from `<cwd>/axe/agents/` and `<workdir>/axe/agents/` (including sub-agents loaded from the parent workdir) are **untrusted by default**. Global configs (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
+For an untrusted config:
+
+- `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
+- MCP server header values may not use `${ENV}` expansion.
+- MCP server hosts must be public; `hostcheck` blocks loopback, private, and reserved IP ranges at connect and dial time.
+- Listing `run_command` in the effective built-in tools list (the TOML `tools` field, or `Options.Tools` when set) forces the command sandbox on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux kernels below 5.13 or without Landlock, or macOS where `/usr/bin/sandbox-exec` is missing or fails to start), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply.
+
+Every rejection names the offending field and `--trust-project-agents`. Use `axe run --trust-project-agents` or `axe gc --trust-project-agents` (or `Options.TrustProjectAgents` in `pkg/runner`) to trust auto-discovered project configs for the whole run, including nested sub-agents, restoring the previous behavior: absolute paths, env-expanded MCP headers, loopback/private MCP servers, and heuristic-only `run_command` unless the config opts into `command_sandbox`. The flag is off by default.
+
 ## Smart Scaffolding
 
 `axe agents init <name>` writes to `<cwd>/axe/agents/` if that directory already exists, otherwise falls back to the global config directory.
+
+The agent name must not be empty and must not contain path separators, `..`, quotes, or control characters. Such names are rejected with an error before the name is joined into the config path or interpolated into the scaffolded TOML, so a name like `../evil` cannot escape the agents directory and a quote cannot break out of the TOML `name` string. `axe agents edit <name>` validates the name the same way, before it is joined into the config path that `$EDITOR` opens.

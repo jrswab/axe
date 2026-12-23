@@ -45,17 +45,19 @@ type ceiling struct {
 
 // nestedRun is the internal request for one Nested Run entered through
 // call_agent. A Nested Run inherits none of the parent Options policy fields;
-// only the values carried here cross the seam.
+// only the values carried here cross the seam, including the run-wide
+// TrustProjectAgents switch.
 type nestedRun struct {
-	call          provider.ToolCall
-	allowedAgents []string
-	searchDirs    []string
-	agentsDir     string
-	allowedHosts  []string
-	globalConfig  *config.GlobalConfig
-	verbose       bool
-	stderr        io.Writer
-	newProvider   newProviderFunc
+	call               provider.ToolCall
+	allowedAgents      []string
+	searchPlan         []agent.SearchDir
+	agentsDir          string
+	allowedHosts       []string
+	trustProjectAgents bool
+	globalConfig       *config.GlobalConfig
+	verbose            bool
+	stderr             io.Writer
+	newProvider        newProviderFunc
 	// parentArtifactTracker receives the persistent artifacts this Nested Run
 	// must report to its parent, attributed to the sub-agent. It is nil when no
 	// ancestor has an artifact tracker.
@@ -71,14 +73,15 @@ type nestedRun struct {
 // request. Its ceiling depth is the current run's depth; the child runs one
 // level deeper.
 type nestedTemplate struct {
-	agentsDir     string
-	agentsBase    string
-	allowedAgents []string
-	allowedHosts  []string
-	globalConfig  *config.GlobalConfig
-	verbose       bool
-	stderr        io.Writer
-	newProvider   newProviderFunc
+	agentsDir          string
+	agentsBase         string
+	allowedAgents      []string
+	allowedHosts       []string
+	trustProjectAgents bool
+	globalConfig       *config.GlobalConfig
+	verbose            bool
+	stderr             io.Writer
+	newProvider        newProviderFunc
 
 	// parentArtifactTracker is the tracker this run's persistent nested
 	// artifacts must reach. A Nested Run always forwards the tracker it
@@ -102,9 +105,10 @@ func (t nestedTemplate) request(ctx context.Context, call provider.ToolCall) nes
 	return nestedRun{
 		call:                  call,
 		allowedAgents:         t.allowedAgents,
-		searchDirs:            agent.BuildSearchDirs(t.agentsDir, t.agentsBase),
+		searchPlan:            agent.BuildSearchDirsWithTrust(t.agentsDir, t.agentsBase),
 		agentsDir:             t.agentsDir,
 		allowedHosts:          t.allowedHosts,
+		trustProjectAgents:    t.trustProjectAgents,
 		globalConfig:          t.globalConfig,
 		verbose:               t.verbose,
 		stderr:                t.stderr,
@@ -160,8 +164,9 @@ func executeCallAgent(nReq nestedRun) provider.ToolResult {
 	// BaseURL, Tools, MCPServers, MaxTurns, EmptyReply*, Stream, or its
 	// parent's [retry] and params.response_format policy.
 	opts := Options{
-		AgentName: args.Agent,
-		Prompt:    userMessage,
+		AgentName:          args.Agent,
+		Prompt:             userMessage,
+		TrustProjectAgents: nReq.trustProjectAgents,
 		// An empty reader keeps the parent's real stdin from being consumed.
 		Stdin:   strings.NewReader(""),
 		Verbose: nReq.verbose,

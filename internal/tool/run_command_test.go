@@ -322,6 +322,51 @@ func TestRunCommand_HomeSetToWorkdir(t *testing.T) {
 	}
 }
 
+func TestRunCommand_RelativeWorkdirSetsHomeAndTmpdirToActualWorkdir(t *testing.T) {
+	parent := t.TempDir()
+	workdirAbs := filepath.Join(parent, "sub")
+	if err := os.MkdirAll(workdirAbs, 0755); err != nil {
+		t.Fatalf("mkdir workdir: %v", err)
+	}
+	t.Chdir(parent)
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-relative-env",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": `sh -c 'cd "$HOME" && pwd && cd "$TMPDIR" && printf TMPFILE > marker.txt && pwd'`},
+	}, ExecContext{Workdir: "sub"})
+
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+
+	wantAbs, err := filepath.EvalSymlinks(workdirAbs)
+	if err != nil {
+		t.Fatalf("resolve workdir %q: %v", workdirAbs, err)
+	}
+	lines := strings.Split(strings.TrimSpace(result.Content), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected two pwd lines, got %q", result.Content)
+	}
+	for i, line := range lines {
+		got, err := filepath.EvalSymlinks(line)
+		if err != nil {
+			t.Fatalf("resolve pwd line %d %q: %v", i, line, err)
+		}
+		if got != wantAbs {
+			t.Errorf("pwd line %d resolved to %q, want %q", i, got, wantAbs)
+		}
+	}
+	marker, err := os.ReadFile(filepath.Join(workdirAbs, "marker.txt"))
+	if err != nil {
+		t.Fatalf("read marker in workdir: %v", err)
+	}
+	if string(marker) != "TMPFILE" {
+		t.Errorf("marker.txt content = %q, want TMPFILE", string(marker))
+	}
+}
+
 func TestRunCommand_StripsEnvVars(t *testing.T) {
 	tmpdir := t.TempDir()
 
@@ -439,5 +484,68 @@ func TestRunCommand_OutputTruncationKeepsUTF8(t *testing.T) {
 	}
 	if !utf8.ValidString(result.Content) {
 		t.Error("truncated output is not valid UTF-8")
+	}
+}
+
+func TestRunCommand_RejectsSecurityBypassForms(t *testing.T) {
+	workdir := t.TempDir()
+	outside := t.TempDir()
+	outsideFile := filepath.Join(outside, "passwd")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0644); err != nil {
+		t.Fatalf("failed to write outside file: %v", err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(workdir, "link")); err != nil {
+		t.Fatalf("failed to create bare symlink: %v", err)
+	}
+
+	commands := []string{
+		`sh -c 'cat /etc/passwd'`,
+		`sh -c "cat /etc/passwd"`,
+		`eval 'cat /etc/passwd'`,
+		`cat /dev/../etc/hostname`,
+		`cat link`,
+	}
+
+	entry := runCommandEntry()
+	for _, command := range commands {
+		t.Run(command, func(t *testing.T) {
+			result := entry.Execute(context.Background(), provider.ToolCall{
+				ID:        "rc-bypass",
+				Name:      "run_command",
+				Arguments: map[string]string{"command": command},
+			}, ExecContext{Workdir: workdir})
+			if !result.IsError {
+				t.Fatalf("expected error for command %q, got success: %s", command, result.Content)
+			}
+			if !strings.Contains(result.Content, "command rejected:") {
+				t.Errorf("Content %q should contain actionable rejection prefix", result.Content)
+			}
+			if !strings.Contains(result.Content, "working directory") {
+				t.Errorf("Content %q should name the working directory", result.Content)
+			}
+		})
+	}
+}
+
+func TestRunCommand_AllowsRelativePathWithSlash(t *testing.T) {
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "src"), 0755); err != nil {
+		t.Fatalf("failed to create src dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "src", "main.go"), []byte("package main\n"), 0644); err != nil {
+		t.Fatalf("failed to write main.go: %v", err)
+	}
+
+	entry := runCommandEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "rc-relative",
+		Name:      "run_command",
+		Arguments: map[string]string{"command": "cat src/main.go"},
+	}, ExecContext{Workdir: workdir})
+	if result.IsError {
+		t.Fatalf("unexpected error: %s", result.Content)
+	}
+	if result.Content != "package main\n" {
+		t.Errorf("Content = %q, want %q", result.Content, "package main\n")
 	}
 }

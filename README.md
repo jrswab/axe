@@ -32,7 +32,7 @@ The compatibility promise for v1 releases is in [COMPATIBILITY.md](COMPATIBILITY
 - **JSON output** — structured output with metadata for scripting
 - **Built-in tools** — file operations (read, write, edit, list) sandboxed to working directory; shell command execution; URL fetching; web search
 - **Artifact directories** — agents can write files outside the working directory; top-level runs keep or clean auto-created directories, and persistent sub-agent artifacts are attributed in the parent result
-- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection)
+- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection), except the operator-set `web_search` base URL (`AXE_TAVILY_BASE_URL`), while its redirect destinations are still checked
 - **Token budgets** — cap cumulative token usage per agent run via `[budget]` config or `--max-tokens` flag
 - **MCP tool support** — connect to external MCP servers for additional tools via SSE or streamable-HTTP transport
 - **Configurable retry** — exponential, linear, or fixed backoff for transient provider errors (429, 5xx, timeouts)
@@ -114,6 +114,8 @@ See [`examples/README.md`](examples/README.md) for full setup instructions.
 ## Docker
 
 Axe provides a Docker image for running agents in an isolated, hardened container.
+
+> **Note:** `run_command`'s default path guard is best-effort, not containment. It only scans command text, so it accepts script and interpreted indirection (`sh run.sh`, `python3 x.py`, `make`, `. ./x`), encoded or constructed paths (base64, `printf`-built slashes), and parent-environment `/proc` reads (`/proc/<axe-pid>/environ`). Values supplied through `runner.Options.CommandEnv` are visible to model-chosen commands by design. For real containment, enable the opt-in `command_sandbox` setting (Linux 5.13+ Landlock or macOS `sandbox-exec`, which Apple has deprecated; network stays allowed) or use this Docker image with an explicit Docker network restriction (such as `--network=none`) or egress policy for full isolation including network.
 
 ### Build the Image
 
@@ -287,6 +289,7 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `--json` | false | Wrap output in a JSON envelope with metadata |
 | `-p` / `--prompt <string>` | (none) | Inline prompt used as the user message; takes precedence over stdin |
 | `--agents-dir <path>` | (auto-discover) | Override agent search directory |
+| `--trust-project-agents` | false | Trust auto-discovered project agent configs (`<cwd>/axe/agents/`, `<workdir>/axe/agents/`); restores full path, MCP header, MCP host, and heuristic-only `run_command` behavior for the whole run including sub-agents |
 
 #### User Message Precedence
 
@@ -327,6 +330,7 @@ files = ["src/**/*.go", "CONTRIBUTING.md"]
 workdir = "/home/user/projects/myapp"
 max_turns = 75                # optional; defaults to 50 when unset
 tools = ["read_file", "list_directory", "run_command"]
+command_sandbox = false       # opt-in OS sandbox for run_command (Linux Landlock or macOS sandbox-exec)
 sub_agents = ["test-runner", "lint-checker"]
 allowed_hosts = ["api.example.com", "docs.example.com"]
 
@@ -344,7 +348,7 @@ max_entries = 100   # warn when exceeded
 name = "my-tools"
 url = "https://my-mcp-server.example.com/sse"
 transport = "sse"
-headers = { Authorization = "Bearer ${MY_TOKEN}" }
+headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs only
 
 [params]
 temperature = 0.3
@@ -421,8 +425,8 @@ allowed_hosts = ["api.example.com", "docs.example.com"]
 |---|---|
 | Empty or absent | All public hostnames allowed |
 | Non-empty list | Only exact hostname matches permitted (case-insensitive, no wildcard subdomains) |
-| Private IPs | Always blocked regardless of allowlist — loopback, link-local, RFC 1918, CGNAT, IPv6 private |
-| Redirects | Each redirect destination is re-validated against the allowlist and private IP check |
+| Private/reserved IPs | `url_fetch` blocks loopback, link-local, RFC 1918, CGNAT, multicast, broadcast, unspecified, and other reserved IPv4/IPv6 ranges regardless of allowlist; `web_search` always checks redirect destinations for reserved IPs while the operator-set base URL (`AXE_TAVILY_BASE_URL`) is exempt |
+| Redirects | Each redirect destination is re-validated against `allowed_hosts` when configured and checked for private/reserved IPs |
 | Sub-agents | Inherit the parent's `allowed_hosts` unless the sub-agent TOML explicitly sets its own |
 
 ### Token Budget
@@ -498,6 +502,12 @@ The `call_agent` tool is not listed in `tools` — it is automatically available
 
 All file tools (`list_directory`, `read_file`, `write_file`, `edit_file`) are sandboxed to the agent's working directory. Absolute paths, `..` traversal, and symlink escapes are rejected.
 
+For trusted configs, agent `files` glob matches reached through intermediate symlinked directories that point outside the workdir are skipped (a `leak -> /outside` directory joined by a glob), so context files cannot read outside the workdir that way. For untrusted configs, static-prefix escapes such as `leak/*` (where `leak` links outside the project root) are rejected at config load, matches inside the project root but outside the workdir are skipped, and matches that leave the project root fail config load. A symlinked directory whose target stays inside the workdir keeps resolving.
+
+`run_command` keeps its best-effort heuristic guard by default and supports an opt-in OS sandbox: set `command_sandbox = true` in agent TOML or `Options.CommandSandbox` in `pkg/runner`. On Linux it runs children under a strict Landlock profile: it confines child reads and writes to the workdir, allows read+execute on the system runtime paths and read+write on `/dev`, makes `/proc` and outside files unreadable, blocks writes outside the workdir (such as `/tmp`), and keeps network access allowed. Because the Linux runtime allowlist omits `/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf` and CA certificate bundles, commands that need DNS resolution or CA trust may fail under the sandbox; raw IP connections work. On macOS it wraps the child as `sandbox-exec -p <profile> /bin/sh -c <cmd>` with a matching strict profile: read/write confined to the workdir, read+execute on the system runtime allowlist (`/usr`, `/System`, `/Library`, `/Applications`, `/bin`, `/sbin`) plus the Homebrew prefixes `/opt/homebrew` and `/usr/local` (read+execute, never writable, so Homebrew-installed developer tools such as `git` run) plus runtime files for certs, resolver configuration, hosts and timezone data, `/dev` read+write, `/Users` and other outside paths blocked, `sysctl-read` denied broadly with a small allowlist — the value keys plus `sysctl.name2oid` name resolution (`sysctlbyname`, used by every Go binary at startup; resolution exposes no values) plus the `sysctl(1)` CLI's per-key format/name descriptors `sysctl.oidfmt.<oid>` / `sysctl.name.<oid>` keyed by numeric OID, without which the CLI's value fetch fails `EPERM`; sensitive process-environment keys (`kern.procargs2`, `kern.procinfo`, `kern.memstat`, `kern.boottime`) and their descriptors stay absent, so both CLI queries and direct reads of them remain denied (macOS has no `/proc`), `hw.pagesize_compat` is allowed because the Go runtime reads it at startup via `sysctlbyname` (every Go binary needs the system page size before `mallocinit`; the key exposes only the page size), and macOS exempts self-reads of `kern.procargs2` — a process may read its OWN procargs (harmless, its args/env are not secret from itself), while reading any OTHER process's procargs, the environment-snooping vector, is blocked by an explicit `(deny process-info*)` rule (on macOS 26 per-PID procargs queries are classified under the `process-info` operation, which `(deny default)` does not cover there; the explicit deny blocks cross-process reads while sandboxed binaries still run), `mach-lookup` allowed without a name filter because `dyld` and libsystem require Mach IPC service lookup at process startup (the Mach IPC surface is not confined), the root directory `/` itself readable because on macOS 26 (Tahoe) `dyld` enumerates volumes there to locate the shared cache — only the top-level directory listing is exposed, and file contents outside the workdir and runtime allowlist remain unreadable (discovered on macOS 26.7, where deny-default profiles otherwise abort at dyld startup), and network allowed. Apple has deprecated `sandbox-exec`, so it may disappear in a future macOS; the availability probe requires `/usr/bin/sandbox-exec` to exist and start, and otherwise fails with a hard, actionable error pointing at Docker (Docker remains the fallback for full isolation; add an explicit Docker network restriction such as `--network=none` or an egress policy for network isolation) rather than silently falling back. On Linux the sandbox requires Linux 5.13+ with Landlock and fails with a hard, actionable error when unavailable. Because `HOME` is the workdir, `git` may warn that it cannot read a `~/.gitconfig` outside the workdir; this is expected. See [`docs/src/tools/built-in.md`](docs/src/tools/built-in.md#os-command-sandbox-opt-in).
+
+Auto-discovered project configs (`<cwd>/axe/agents/` and `<workdir>/axe/agents/`, including sub-agents) are untrusted by default: their `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root, with no absolute paths outside it, `..` escapes, or symlink escapes. `axe gc` applies the same `memory.path` confinement. An untrusted config that lists `run_command` in its effective built-in tools (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on and cannot disable it with `command_sandbox = false` or `Options.CommandSandbox`; where the sandbox is unavailable (Linux below 5.13 or without Landlock, or macOS where `/usr/bin/sandbox-exec` is missing or fails to start), the config is refused at load with an actionable error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so the restriction does not apply. Global configs, `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
 ### Parallel Execution
 
 When an LLM returns multiple tool calls in a single turn, they run concurrently by default. This applies to both built-in tools and sub-agent calls. Disable with `parallel = false` in `[sub_agents_config]`.
@@ -512,7 +522,7 @@ servers. Declare servers in the agent TOML with `[[mcp_servers]]`:
 name = "my-tools"
 url = "https://my-mcp-server.example.com/sse"
 transport = "sse"
-headers = { Authorization = "Bearer ${MY_TOKEN}" }
+headers = { Authorization = "Bearer ${MY_TOKEN}" }  # trusted/global configs only
 ```
 
 At startup, axe connects to each declared server, discovers available tools via
@@ -523,7 +533,21 @@ At startup, axe connects to each declared server, discovers available tools via
 | `name` | Yes | Human-readable identifier for the server |
 | `url` | Yes | MCP server endpoint URL |
 | `transport` | Yes | `"sse"` or `"streamable-http"` |
-| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation |
+| `headers` | No | HTTP headers; values support `${ENV_VAR}` interpolation (trusted configs only) |
+
+For untrusted auto-discovered project configs, `${ENV_VAR}` expansion in MCP
+headers is rejected, and MCP server hosts must be public. `hostcheck` blocks
+loopback, private, and reserved IP ranges (including RFC 1918, link-local,
+CGNAT, multicast, and IPv6 unique-local/link-local) at connect and dial time. Trusted configs keep the previous behavior. Use
+`--trust-project-agents` (or `Options.TrustProjectAgents`) to restore
+env-expanded headers and loopback/private MCP servers for project configs.
+
+For every config, trusted or not, configured MCP headers are never forwarded on
+a cross-host redirect: when a redirect target's host (hostname and effective
+port) differs from the configured server's, the configured headers are stripped
+from the redirected request, so credentials such as `Authorization` values
+cannot leak to another host. A redirect within the configured host still carries
+them.
 
 MCP tools are controlled entirely by `[[mcp_servers]]` — they are not listed in
 the `tools` field. If an MCP tool has the same name as an enabled built-in tool,
@@ -600,9 +624,24 @@ This flag is available on all commands: `run`, `agents list`, `agents show`, `ag
 
 The first directory containing a matching `<name>.toml` wins.
 
+### Trust Model
+
+Configs auto-discovered from `<cwd>/axe/agents/` and `<workdir>/axe/agents/` (including sub-agents loaded from the parent workdir) are **untrusted by default**. Global configs (`$XDG_CONFIG_HOME/axe/agents/`), `--agents-dir`, and `Options.AgentsDirs` are always trusted.
+
+For an untrusted config:
+
+- `workdir`, `skill`, `memory.path`, `artifacts.dir`, and `files` patterns must resolve inside the project root (`<cwd>` for `<cwd>/axe/agents/`, or the parent workdir for `<workdir>/axe/agents/`). Absolute paths outside it, `..` escapes, and symlink escapes are rejected. `axe gc` applies the same `memory.path` confinement.
+- MCP server header values may not use `${ENV}` expansion.
+- MCP server hosts must be public; `hostcheck` blocks loopback, private, and reserved IP ranges at connect and dial time.
+- Listing `run_command` in the effective built-in tools list (TOML `tools`, or `Options.Tools` when set) forces the command sandbox on; `command_sandbox = false` and `Options.CommandSandbox` cannot disable it. Where the sandbox is unavailable (Linux below 5.13 or without Landlock, or macOS where `/usr/bin/sandbox-exec` is missing or fails to start), the config is refused at load with an error naming `run_command` and `--trust-project-agents`. An omitted or empty `tools` field enables no built-in tools, so this restriction does not apply.
+
+Every rejection names the offending field and `--trust-project-agents`. `axe run --trust-project-agents`, `axe gc --trust-project-agents`, or `Options.TrustProjectAgents` trusts auto-discovered project configs for the whole run, including nested sub-agents, restoring absolute paths, env-expanded MCP headers, loopback/private MCP servers, and heuristic-only `run_command` unless the config opts into `command_sandbox`. The flag is off by default.
+
 ### Smart Scaffolding
 
 `axe agents init <name>` writes to `<cwd>/axe/agents/` if that directory already exists, otherwise falls back to the global config directory.
+
+The agent name must not be empty and must not contain path separators, `..`, quotes, or control characters. Such names are rejected with an error before the name is joined into the config path or interpolated into the scaffolded TOML.
 
 ## Providers
 

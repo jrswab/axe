@@ -23,6 +23,7 @@ func resetRunCmd(t *testing.T) {
 	_ = runCmd.Flags().Set("skill", "")
 	_ = runCmd.Flags().Set("workdir", "")
 	_ = runCmd.Flags().Set("agents-dir", "")
+	_ = runCmd.Flags().Set("trust-project-agents", "false")
 	_ = runCmd.Flags().Set("model", "")
 	// Don't preset timeout - let it use default so Changed() detection works
 	_ = runCmd.Flags().Set("dry-run", "false")

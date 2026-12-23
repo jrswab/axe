@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -568,6 +569,43 @@ func TestAgentsEdit_MissingAgent(t *testing.T) {
 	}
 }
 
+// TestAgentsInit_RejectsMaliciousNameBeforeExistsCheck pins that the
+// pre-join ValidateName fires before the Scaffold/exists path: with a
+// pre-existing file at the traversal target, `agents init ../evil` must
+// fail with the name error, not "already exists" or a scaffolded write.
+func TestAgentsInit_RejectsMaliciousNameBeforeExistsCheck(t *testing.T) {
+	agentsDir := setupTestAgentsDir(t)
+	// Pre-create the traversal target: <config>/axe/evil.toml.
+	evilPath := filepath.Join(filepath.Dir(agentsDir), "evil.toml")
+	if err := os.WriteFile(evilPath, []byte("pre-existing"), 0644); err != nil {
+		t.Fatalf("failed to write traversal target: %v", err)
+	}
+
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(new(bytes.Buffer))
+	rootCmd.SetArgs([]string{"agents", "init", "../evil"})
+
+	err := rootCmd.Execute()
+	if err == nil {
+		t.Fatal("expected error for name \"../evil\", got nil")
+	}
+	if !strings.Contains(err.Error(), "invalid agent name") {
+		t.Errorf("error = %q, want to contain 'invalid agent name'", err.Error())
+	}
+	if strings.Contains(err.Error(), "already exists") {
+		t.Errorf("error = %q, the exists check fired before name validation", err.Error())
+	}
+
+	got, readErr := os.ReadFile(evilPath)
+	if readErr != nil {
+		t.Fatalf("failed to read traversal target: %v", readErr)
+	}
+	if string(got) != "pre-existing" {
+		t.Errorf("traversal target was modified: content = %q, want %q", got, "pre-existing")
+	}
+}
+
 func TestAgentsEdit_NoArgs(t *testing.T) {
 	buf := new(bytes.Buffer)
 	errBuf := new(bytes.Buffer)
@@ -581,6 +619,93 @@ func TestAgentsEdit_NoArgs(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "missing required argument: <agent>") {
 		t.Errorf("error = %q, want to contain 'missing required argument: <agent>'", err.Error())
+	}
+}
+
+func TestAgentsEdit_RejectsMaliciousNames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("editor script test unreliable on Windows")
+	}
+	tests := []struct {
+		label       string
+		name        string
+		preExisting bool // create the traversal target before editing
+	}{
+		{label: "traversal to existing file", name: "../evil", preExisting: true},
+		{label: "slash", name: "a/b"},
+		{label: "dotdot", name: ".."},
+		{label: "double quote", name: `a"b`},
+		{label: "newline", name: "evil\nname"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			agentsDir := setupTestAgentsDir(t)
+			evilPath := filepath.Join(filepath.Dir(agentsDir), "evil.toml")
+			if tt.preExisting {
+				if err := os.WriteFile(evilPath, []byte("pre-existing"), 0644); err != nil {
+					t.Fatalf("failed to write traversal target: %v", err)
+				}
+			}
+			// $EDITOR overwrites its argument if it runs; a malicious name
+			// must be rejected before any joined path reaches it.
+			editor := filepath.Join(t.TempDir(), "editor.sh")
+			if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf 'edited' > \"$1\"\n"), 0755); err != nil {
+				t.Fatalf("failed to write editor script: %v", err)
+			}
+			t.Setenv("EDITOR", editor)
+
+			buf := new(bytes.Buffer)
+			rootCmd.SetOut(buf)
+			rootCmd.SetErr(new(bytes.Buffer))
+			rootCmd.SetArgs([]string{"agents", "edit", tt.name})
+
+			err := rootCmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for name %q, got nil", tt.name)
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") {
+				t.Errorf("error = %q, want to contain 'invalid agent name'", err.Error())
+			}
+			if tt.preExisting {
+				got, readErr := os.ReadFile(evilPath)
+				if readErr != nil {
+					t.Fatalf("failed to read traversal target: %v", readErr)
+				}
+				if string(got) != "pre-existing" {
+					t.Errorf("name %q let $EDITOR touch the traversal target: content = %q", tt.name, got)
+				}
+			}
+		})
+	}
+}
+
+func TestAgentsEdit_ValidNameStillEdits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("editor script test unreliable on Windows")
+	}
+	agentsDir := setupTestAgentsDir(t)
+	writeTestAgent(t, agentsDir, "good", "name = \"good\"\nmodel = \"openai/gpt-4o\"\n")
+	editor := filepath.Join(t.TempDir(), "editor.sh")
+	if err := os.WriteFile(editor, []byte("#!/bin/sh\nprintf 'edited' >> \"$1\"\n"), 0755); err != nil {
+		t.Fatalf("failed to write editor script: %v", err)
+	}
+	t.Setenv("EDITOR", editor)
+
+	buf := new(bytes.Buffer)
+	rootCmd.SetOut(buf)
+	rootCmd.SetErr(new(bytes.Buffer))
+	rootCmd.SetArgs([]string{"agents", "edit", "good"})
+
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("unexpected error editing agent \"good\": %v", err)
+	}
+
+	got, err := os.ReadFile(filepath.Join(agentsDir, "good.toml"))
+	if err != nil {
+		t.Fatalf("failed to read edited agent config: %v", err)
+	}
+	if !strings.Contains(string(got), "edited") {
+		t.Errorf("legitimate name was not opened in $EDITOR: content = %q", got)
 	}
 }
 
@@ -808,5 +933,55 @@ sub_agents = ["helper"]
 	}
 	if toolsIdx >= subAgentsIdx {
 		t.Errorf("Tools: (pos %d) should appear before Sub-Agents: (pos %d)", toolsIdx, subAgentsIdx)
+	}
+}
+
+func TestAgentsInit_RejectsMaliciousNames(t *testing.T) {
+	tests := []struct {
+		label string
+		name  func(tmpDir string) string
+	}{
+		{label: "traversal", name: func(string) string { return "../evil" }},
+		{label: "slash", name: func(string) string { return "a/b" }},
+		{label: "dotdot", name: func(string) string { return ".." }},
+		{label: "double quote", name: func(string) string { return `a"b` }},
+		{label: "nul byte", name: func(string) string { return "evil\x00name" }},
+		{label: "newline", name: func(string) string { return "evil\nname" }},
+		{label: "absolute path", name: func(tmpDir string) string { return filepath.Join(tmpDir, "abs-evil") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", tmpDir)
+			agentsDir := filepath.Join(tmpDir, "axe", "agents")
+			if err := os.MkdirAll(agentsDir, 0755); err != nil {
+				t.Fatalf("failed to create agents dir: %v", err)
+			}
+			name := tt.name(tmpDir)
+
+			buf := new(bytes.Buffer)
+			rootCmd.SetOut(buf)
+			rootCmd.SetErr(new(bytes.Buffer))
+			rootCmd.SetArgs([]string{"agents", "init", name})
+
+			err := rootCmd.Execute()
+			if err == nil {
+				t.Fatalf("expected error for name %q, got nil (output %q)", name, buf.String())
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") {
+				t.Errorf("error = %q, want to contain 'invalid agent name'", err.Error())
+			}
+
+			var created []string
+			_ = filepath.WalkDir(tmpDir, func(path string, d os.DirEntry, walkErr error) error {
+				if walkErr == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".toml") {
+					created = append(created, path)
+				}
+				return nil
+			})
+			if len(created) != 0 {
+				t.Errorf("name %q created config files: %v", name, created)
+			}
+		})
 	}
 }

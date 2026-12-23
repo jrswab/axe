@@ -911,7 +911,7 @@ func TestNested_LocalDirPropagated(t *testing.T) {
 				Arguments: map[string]string{"agent": agentName, "task": "do something"},
 			},
 			allowedAgents: []string{agentName},
-			searchDirs:    agent.BuildSearchDirs("", baseDir),
+			searchPlan:    agent.BuildSearchDirsWithTrust("", baseDir),
 			globalConfig:  &config.GlobalConfig{},
 			stderr:        io.Discard,
 			newProvider:   nestedSeam(t, prov),
@@ -948,8 +948,8 @@ func TestNestedTemplateRequestRaisesDepth(t *testing.T) {
 	if req.ceiling.budget != tpl.ceiling.budget || req.ceiling.timeout != time.Second {
 		t.Errorf("child ceiling lost the shared budget or deadline: %+v", req.ceiling)
 	}
-	if want := agent.BuildSearchDirs("/tmp/agents", "/tmp/base"); !reflect.DeepEqual(req.searchDirs, want) {
-		t.Errorf("searchDirs = %v, want %v", req.searchDirs, want)
+	if want := agent.BuildSearchDirsWithTrust("/tmp/agents", "/tmp/base"); !reflect.DeepEqual(req.searchPlan, want) {
+		t.Errorf("searchPlan = %v, want %v", req.searchPlan, want)
 	}
 }
 

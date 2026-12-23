@@ -20,6 +20,8 @@ func resetGCCmd(t *testing.T) {
 	_ = gcCmd.Flags().Set("dry-run", "false")
 	_ = gcCmd.Flags().Set("all", "false")
 	_ = gcCmd.Flags().Set("model", "")
+	_ = gcCmd.Flags().Set("agents-dir", "")
+	_ = gcCmd.Flags().Set("trust-project-agents", "false")
 }
 
 // --- Phase 2a: Argument Validation ---

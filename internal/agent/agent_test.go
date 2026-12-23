@@ -2601,3 +2601,79 @@ func TestLoad_EmptyReplyKeys(t *testing.T) {
 		t.Fatalf("params = %+v", cfg.Params)
 	}
 }
+
+func TestValidateName(t *testing.T) {
+	tests := []struct {
+		label   string
+		name    string
+		wantErr string
+	}{
+		{label: "simple hyphenated", name: "my-agent"},
+		{label: "dot and underscore", name: "my_agent.v2"},
+		{label: "alphanumeric underscore", name: "agent_2024"},
+		{label: "empty", name: "", wantErr: "must not be empty"},
+		{label: "dotdot traversal", name: "../evil", wantErr: "path separator"},
+		{label: "slash separator", name: "a/b", wantErr: "path separator"},
+		{label: "backslash separator", name: `a\b`, wantErr: "path separator"},
+		{label: "absolute path", name: "/absolute/evil", wantErr: "path separator"},
+		{label: "dotdot", name: "..", wantErr: `must not contain ".."`},
+		{label: "nested dotdot traversal", name: "sub/../evil", wantErr: "path separator"},
+		{label: "double quote", name: `a"b`, wantErr: "quote"},
+		{label: "single quote", name: "a'b", wantErr: "quote"},
+		{label: "nul byte", name: "evil\x00name", wantErr: "control"},
+		{label: "newline", name: "evil\nname", wantErr: "control"},
+		{label: "delete char", name: "evil\x7fname", wantErr: "control"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			err := ValidateName(tt.name)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateName(%q) error = %v, want nil", tt.name, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("ValidateName(%q) = nil, want error", tt.name)
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ValidateName(%q) error = %q, want 'invalid agent name' containing %q", tt.name, err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestScaffold_RejectsInvalidNames(t *testing.T) {
+	tests := []struct {
+		label string
+		name  string
+	}{
+		{label: "traversal", name: "../evil"},
+		{label: "slash", name: "a/b"},
+		{label: "dotdot", name: ".."},
+		{label: "double quote", name: `a"b`},
+		{label: "nul byte", name: "evil\x00name"},
+		{label: "newline", name: "evil\nname"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			out, err := Scaffold(tt.name)
+			if err == nil {
+				t.Fatalf("Scaffold(%q) succeeded, want rejection; output:\n%s", tt.name, out)
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") {
+				t.Errorf("Scaffold(%q) error = %q, want 'invalid agent name'", tt.name, err.Error())
+			}
+		})
+	}
+}
+
+func TestScaffold_AcceptsValidName(t *testing.T) {
+	out, err := Scaffold("my-agent")
+	if err != nil {
+		t.Fatalf("Scaffold(valid) error = %v", err)
+	}
+	if !strings.Contains(out, `name = "my-agent"`) {
+		t.Errorf("Scaffold output missing name:\n%s", out)
+	}
+}

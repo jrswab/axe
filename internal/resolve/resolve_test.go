@@ -2,12 +2,16 @@ package resolve
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/jrswab/axe/internal/pathguard"
 )
 
 // --- ExpandPath Tests ---
@@ -569,6 +573,123 @@ func TestSkill_EnvVarInPath(t *testing.T) {
 	}
 }
 
+func TestSkillWithin_SymlinkDotDotEscapeRejected(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	outsideDir := filepath.Join(parent, "outside")
+	for _, dir := range []string{projectDir, outsideDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// link -> outsideDir makes link/.. resolve to parent, so the OS resolves
+	// link/../outside/secret.txt to outsideDir/secret.txt even though the
+	// cleaned path stays inside projectDir.
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	attack := filepath.Join(projectDir, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "outside" + string(filepath.Separator) + "secret.txt"
+	got, err := SkillWithin(attack, projectDir, projectDir)
+	if err == nil {
+		t.Fatalf("SkillWithin(%q) = %q, want rejection", attack, got)
+	}
+	if !errors.Is(err, pathguard.ErrEscapesRoot) {
+		t.Fatalf("SkillWithin(%q) error = %v, want ErrEscapesRoot", attack, err)
+	}
+	if strings.Contains(got, "OUTSIDE_SECRET") {
+		t.Fatalf("SkillWithin(%q) leaked outside secret %q", attack, got)
+	}
+}
+
+func TestSkillWithin_LegitimateRelativeStillWorks(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("relative skill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SkillWithin("skills/review", root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin relative skill error = %v", err)
+	}
+	if got != "relative skill" {
+		t.Errorf("SkillWithin relative skill = %q, want %q", got, "relative skill")
+	}
+}
+
+// TestSkillWithin_RelativeConfigDirOutsideRootRejected pins that a relative
+// candidate is anchored to its actual I/O base (the process working
+// directory) before validation. Previously the confinement check resolved a
+// relative configDir against projectRoot while the read resolved it against
+// the process cwd, so a cwd-relative file outside the project root could
+// become the untrusted child's skill even though a different, in-root path
+// passed validation.
+func TestSkillWithin_RelativeConfigDirOutsideRootRejected(t *testing.T) {
+	parent := t.TempDir()
+	projectDir := filepath.Join(parent, "project")
+	launchDir := filepath.Join(parent, "launch")
+	for _, dir := range []string{
+		projectDir,
+		// The path validation used to check: <projectRoot>/cfg/axe/skill.md.
+		filepath.Join(projectDir, "cfg", "axe"),
+		// The path the read actually used: <cwd>/cfg/axe/skill.md, outside root.
+		filepath.Join(launchDir, "cfg", "axe"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projectDir, "cfg", "axe", "skill.md"), []byte("IN_ROOT_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(launchDir, "cfg", "axe", "skill.md"), []byte("OUTSIDE_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(launchDir)
+
+	got, err := SkillWithin("skill.md", filepath.Join("cfg", "axe"), projectDir)
+	if err == nil {
+		t.Fatalf("SkillWithin relative configDir outside root = %q, want rejection", got)
+	}
+	if !errors.Is(err, pathguard.ErrEscapesRoot) {
+		t.Fatalf("SkillWithin relative configDir error = %v, want ErrEscapesRoot", err)
+	}
+	if strings.Contains(got, "OUTSIDE_SKILL") {
+		t.Fatalf("SkillWithin leaked outside skill %q", got)
+	}
+}
+
+// TestSkillWithin_RelativeConfigDirInsideRootReadsCwdBaseFile pins the
+// legitimate case: when the process cwd makes the relative candidate land
+// inside the project root, the validated file is the file that is read.
+func TestSkillWithin_RelativeConfigDirInsideRootReadsCwdBaseFile(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, "cfg", "axe")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfgDir, "skill.md"), []byte("IN_ROOT_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	got, err := SkillWithin("skill.md", filepath.Join("cfg", "axe"), root)
+	if err != nil {
+		t.Fatalf("SkillWithin relative configDir inside root error = %v", err)
+	}
+	if got != "IN_ROOT_SKILL" {
+		t.Errorf("SkillWithin relative configDir = %q, want %q", got, "IN_ROOT_SKILL")
+	}
+}
+
 // --- Stdin Tests ---
 
 func TestStdin_NotPiped(t *testing.T) {
@@ -649,5 +770,360 @@ func TestBuildSystemPrompt_FilesOnly(t *testing.T) {
 	}
 	if !strings.Contains(result, "### readme.md\n```md\n# Hello\n```") {
 		t.Errorf("expected readme.md formatted with fenced code block, got %q", result)
+	}
+}
+
+func TestFiles_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The audit repro: a symlinked directory inside the workdir pointing
+	// outside it, reached by a glob.
+	if err := os.Symlink(outside, filepath.Join(workdir, "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		patterns  []string
+		wantPaths []string
+	}{
+		{"glob through symlinked directory", []string{"leak/*.txt"}, nil},
+		{"direct name through symlinked directory", []string{"leak/secret.txt"}, nil},
+		{"leak pattern plus workdir file", []string{"leak/*.txt", "*.txt"}, []string{"local.txt"}},
+		{"double star does not cross symlinked directory", []string{"**/*.txt"}, []string{"local.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Files(tt.patterns, workdir)
+			if err != nil {
+				t.Fatalf("Files(%q) unexpected error: %v", tt.patterns, err)
+			}
+			var got []string
+			for _, f := range result {
+				if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+					t.Fatalf("Files(%q) leaked outside content via match %q", tt.patterns, f.Path)
+				}
+				got = append(got, f.Path)
+			}
+			if !slices.Equal(got, tt.wantPaths) {
+				t.Errorf("Files(%q) paths = %v, want %v", tt.patterns, got, tt.wantPaths)
+			}
+		})
+	}
+}
+
+func TestFiles_MultiHopAndNestedSymlinkDirectoryLeaksSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Multi-hop chain: link1 -> link2 -> outside. Neither symlink escapes
+	// the workdir on its own cleaned path; only resolving the full chain
+	// reveals the escape.
+	if err := os.Symlink(outside, filepath.Join(workdir, "link2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("link2", filepath.Join(workdir, "link1")); err != nil {
+		t.Fatal(err)
+	}
+	// Nested form: a real subdirectory containing a symlinked directory
+	// that points outside, reached by a glob through the real directory.
+	if err := os.MkdirAll(filepath.Join(workdir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "sub", "inside.txt"), []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workdir, "sub", "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name      string
+		patterns  []string
+		wantPaths []string
+	}{
+		{"multi-hop symlink chain", []string{"link1/*.txt"}, nil},
+		{"multi-hop direct name", []string{"link1/secret.txt"}, nil},
+		{"nested symlinked directory glob", []string{"sub/leak/*.txt"}, nil},
+		{"nested direct name", []string{"sub/leak/secret.txt"}, nil},
+		{"real nested directory still matches", []string{"sub/*.txt"}, []string{"sub/inside.txt"}},
+		{"double star skips both forms", []string{"**/*.txt"}, []string{"local.txt", "sub/inside.txt"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := Files(tt.patterns, workdir)
+			if err != nil {
+				t.Fatalf("Files(%q) unexpected error: %v", tt.patterns, err)
+			}
+			var got []string
+			for _, f := range result {
+				if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+					t.Fatalf("Files(%q) leaked outside content via match %q", tt.patterns, f.Path)
+				}
+				got = append(got, f.Path)
+			}
+			if !slices.Equal(got, tt.wantPaths) {
+				t.Errorf("Files(%q) paths = %v, want %v", tt.patterns, got, tt.wantPaths)
+			}
+		})
+	}
+}
+
+func TestFilesWithin_IntermediateSymlinkDirectoryLeakSkipped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	workdir := filepath.Join(parent, "work")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{workdir, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("OUTSIDE_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "local.txt"), []byte("local"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(workdir, "leak")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even when the project root (parent) contains the outside directory, a
+	// match that escapes the workdir through the symlinked directory is
+	// skipped, keeping Files and FilesWithin consistent.
+	result, err := FilesWithin([]string{"leak/*.txt", "*.txt"}, workdir, parent)
+	if err != nil {
+		t.Fatalf("FilesWithin unexpected error: %v", err)
+	}
+	var got []string
+	for _, f := range result {
+		if strings.Contains(f.Content, "OUTSIDE_SECRET") {
+			t.Fatalf("FilesWithin leaked outside content via match %q", f.Path)
+		}
+		got = append(got, f.Path)
+	}
+	if !slices.Equal(got, []string{"local.txt"}) {
+		t.Errorf("FilesWithin paths = %v, want [local.txt]", got)
+	}
+}
+
+func TestFiles_IntermediateSymlinkInsideWorkdirStillResolved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	workdir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workdir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workdir, "real", "inner.txt"), []byte("inner"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A symlinked directory whose target stays inside the workdir is a
+	// legitimate alias; matches through it must keep resolving.
+	if err := os.Symlink(filepath.Join(workdir, "real"), filepath.Join(workdir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := Files([]string{"alias/*.txt"}, workdir)
+	if err != nil {
+		t.Fatalf("Files unexpected error: %v", err)
+	}
+	if len(result) != 1 || result[0].Path != "alias/inner.txt" || result[0].Content != "inner" {
+		t.Errorf("Files through intra-workdir symlinked directory = %+v, want alias/inner.txt", result)
+	}
+}
+
+func TestSkillWithin_SymlinkDotDotReadsOSResolvedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	root := t.TempDir()
+	linkTarget := filepath.Join(root, "a", "b")
+	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	correct := filepath.Join(root, "a", "skill.md")
+	wrong := filepath.Join(root, "skill.md")
+	if err := os.WriteFile(correct, []byte("CORRECT_OS_RESOLVED_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrong, []byte("WRONG_LEXICAL_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	attack := filepath.Join(root, "link") + string(filepath.Separator) + ".." + string(filepath.Separator) + "skill.md"
+	got, err := SkillWithin(attack, root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", attack, err)
+	}
+	if got != "CORRECT_OS_RESOLVED_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", attack, got, "CORRECT_OS_RESOLVED_SKILL")
+	}
+}
+
+// TestSkillWithin_RelativeSymlinkDotDotReadsOSResolvedFile exercises the
+// relative-path joinRaw branch: a relative skill resolves against configDir
+// (outside projectRoot), traverses back into projectRoot, and its link/..
+// components must resolve through the OS rather than lexical cleaning.
+func TestSkillWithin_RelativeSymlinkDotDotReadsOSResolvedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	configDir := filepath.Join(parent, "config", "axe")
+	projectRoot := filepath.Join(parent, "project")
+	linkTarget := filepath.Join(projectRoot, "a", "b")
+	for _, dir := range []string{configDir, linkTarget} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, "a", "skill.md"), []byte("CORRECT_OS_RESOLVED_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projectRoot, "skill.md"), []byte("WRONG_LEXICAL_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(projectRoot, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(configDir, projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	relativeSkill := rel + sep + "link" + sep + ".." + sep + "skill.md"
+
+	got, err := SkillWithin(relativeSkill, configDir, projectRoot)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", relativeSkill, err)
+	}
+	if got != "CORRECT_OS_RESOLVED_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", relativeSkill, got, "CORRECT_OS_RESOLVED_SKILL")
+	}
+}
+
+// TestSkillWithin_RelativeDirectorySymlinkDotDotReadsOSResolvedSkill exercises
+// the relative-directory Step 2 joinRaw branch when the relative directory
+// path contains link/.. components.
+func TestSkillWithin_RelativeDirectorySymlinkDotDotReadsOSResolvedSkill(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	configDir := filepath.Join(parent, "config", "axe")
+	projectRoot := filepath.Join(parent, "project")
+	linkTarget := filepath.Join(projectRoot, "a", "b")
+	correctDir := filepath.Join(projectRoot, "a", "skilldir")
+	wrongDir := filepath.Join(projectRoot, "skilldir")
+	for _, dir := range []string{configDir, linkTarget, correctDir, wrongDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(correctDir, "SKILL.md"), []byte("CORRECT_DIR_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wrongDir, "SKILL.md"), []byte("WRONG_DIR_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linkTarget, filepath.Join(projectRoot, "link")); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(configDir, projectRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := string(filepath.Separator)
+	relativeSkill := rel + sep + "link" + sep + ".." + sep + "skilldir"
+
+	got, err := SkillWithin(relativeSkill, configDir, projectRoot)
+	if err != nil {
+		t.Fatalf("SkillWithin(%q) error = %v", relativeSkill, err)
+	}
+	if got != "CORRECT_DIR_SKILL" {
+		t.Errorf("SkillWithin(%q) = %q, want OS-resolved %q", relativeSkill, got, "CORRECT_DIR_SKILL")
+	}
+}
+
+// TestSkillWithin_BareNameReadsSkillsDirUnderRoot exercises the Step 3 joinRaw
+// branch for a bare skill name when configDir is inside projectRoot.
+func TestSkillWithin_BareNameReadsSkillsDirUnderRoot(t *testing.T) {
+	root := t.TempDir()
+	skillDir := filepath.Join(root, "skills", "review")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("BARE_SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := SkillWithin("review", root, root)
+	if err != nil {
+		t.Fatalf("SkillWithin bare name error = %v", err)
+	}
+	if got != "BARE_SKILL" {
+		t.Errorf("SkillWithin bare name = %q, want %q", got, "BARE_SKILL")
+	}
+}
+
+func TestFilesWithin_ProjectRootSymlinkAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink tests unreliable on Windows")
+	}
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real-project")
+	alias := filepath.Join(parent, "project-alias")
+	if err := os.MkdirAll(realRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "notes.md"), []byte("inside alias root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := FilesWithin([]string{"*.md"}, alias, alias)
+	if err != nil {
+		t.Fatalf("FilesWithin through symlink alias root error = %v", err)
+	}
+	if len(result) != 1 || result[0].Path != "notes.md" || result[0].Content != "inside alias root" {
+		t.Errorf("FilesWithin through symlink alias root = %+v, want notes.md", result)
 	}
 }
