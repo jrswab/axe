@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist plus the Homebrew prefixes (/opt/homebrew, /usr/local), /dev read+write, sysctl-read denied broadly with a small value allowlist where each allowed key also allows its sysctl.oidfmt.<key> format descriptor, unfiltered mach-lookup allowed for dyld/libsystem IPC, and network allowed.
+// @anchor:command-sandbox:profile Strict macOS sandbox-exec profile template: read/write confined to the workdir, read+exec on the system runtime allowlist plus the Homebrew prefixes (/opt/homebrew, /usr/local), /dev read+write, sysctl-read denied broadly with a small value-key allowlist plus sysctl.name2oid name resolution and per-key numeric format/name descriptors (sysctl.oidfmt.<oid>, sysctl.name.<oid>), unfiltered mach-lookup allowed for dyld/libsystem IPC, and network allowed.
 //
 // The workdir is interpolated as a single quoted SBPL string literal via
 // sbplQuote, so parentheses or quotes in the path cannot inject profile rules.
@@ -18,14 +18,19 @@ import (
 // data, and the Xcode developer-dir link that the /usr/bin/git shim reads.
 // sysctl-read is denied by default and allows only the small subset commands
 // need; sensitive process-environment keys (kern.procargs2, kern.procinfo,
-// kern.memstat, kern.boottime) are intentionally absent because macOS has no
-// /proc. Seatbelt matches sysctl queries by their fully-qualified name, so
-// each allowed value key also allows its sysctl.oidfmt.<key> format
-// descriptor, which the sysctl CLI fetches before reading a value (XNU
-// kern_newsysctl.c registers top-level node "sysctl" with child 4 "oidfmt";
-// the CLI's "sysctl fmt ..." error text is not the node name). The bare
-// sysctl.oidfmt node stays allowed for the same reason; it exposes formats,
-// not values, while value reads remain limited to the small allowlist.
+// kern.memstat, kern.boottime) and their descriptors are intentionally
+// absent, so both the sysctl CLI and direct reads of them stay denied because
+// macOS has no /proc. Seatbelt matches sysctl queries by their
+// fully-qualified name: value reads match by plain key name ("kern.ostype"),
+// name resolution matches "sysctl.name2oid", and the sysctl(1) CLI fetches
+// the per-OID format descriptor "sysctl.oidfmt.<oid>" and name descriptor
+// "sysctl.name.<oid>" for the target OID before reading a value. The name2oid
+// node is allowed because sysctlbyname (used by every Go binary, e.g. for
+// hw.pagesize) resolves names at startup and resolution maps names only, so
+// no values are exposed; each allowed key therefore also emits its numeric
+// descriptors. Allowing the descriptors for one key does not unblock other
+// keys: boottime/procargs2 CLI queries still fail EPERM without their own
+// descriptors.
 // mach-lookup is allowed without a name filter because dyld and libsystem
 // require Mach IPC service lookup at process startup; the profile confines
 // files and sysctl, not the Mach IPC surface.
@@ -36,43 +41,51 @@ import (
 // __abort_with_payload). Reading / only exposes the top-level directory
 // listing, so file contents outside the workdir and the runtime allowlist
 // remain unreadable and the confidentiality posture is otherwise intact.
+// sysctlKey is an allowed sysctl value key with its stable numeric OID.
+// The OIDs were dumped via libc sysctlnametomib on a macOS 26.7 runner and
+// are stable sys/sysctl.h constants.
+type sysctlKey struct{ name, oid string }
+
 // sysctlAllowKeys lists the sysctl value keys the macOS sandbox allows, in a
 // stable order. Sensitive process-environment keys (kern.procargs2,
 // kern.procinfo, kern.memstat, kern.boottime) are intentionally absent.
-var sysctlAllowKeys = []string{
-	"hw.cputype",
-	"hw.cpusubtype",
-	"hw.machine",
-	"hw.model",
-	"hw.ncpu",
-	"hw.physicalcpu",
-	"hw.logicalcpu",
-	"hw.memsize",
-	"hw.pagesize",
-	"kern.argmax",
-	"kern.hostname",
-	"kern.osproductversion",
-	"kern.osrelease",
-	"kern.ostype",
-	"kern.osvariant_status",
-	"kern.osversion",
-	"kern.securelevel",
-	"kern.version",
+var sysctlAllowKeys = []sysctlKey{
+	{"hw.cputype", "6.108"},
+	{"hw.cpusubtype", "6.109"},
+	{"hw.machine", "6.1"},
+	{"hw.model", "6.2"},
+	{"hw.ncpu", "6.3"},
+	{"hw.physicalcpu", "6.104"},
+	{"hw.logicalcpu", "6.106"},
+	{"hw.memsize", "6.24"},
+	{"hw.pagesize", "6.115"},
+	{"kern.argmax", "1.8"},
+	{"kern.hostname", "1.10"},
+	{"kern.osproductversion", "1.141"},
+	{"kern.osrelease", "1.2"},
+	{"kern.ostype", "1.1"},
+	{"kern.osvariant_status", "1.144"},
+	{"kern.osversion", "1.65"},
+	{"kern.securelevel", "1.9"},
+	{"kern.version", "1.4"},
 }
 
 // sysctlReadRule builds the (allow sysctl-read ...) rule from sysctlAllowKeys.
-// Seatbelt matches sysctl queries by fully-qualified name, so each allowed
-// value key K also allows "sysctl.oidfmt.K": the sysctl CLI fetches that
-// format descriptor before reading K's value (formats expose no values).
-// The bare "sysctl.oidfmt" node is allowed as well. The names are internal
-// constants, so no SBPL escaping is needed.
+// Seatbelt matches sysctl queries by fully-qualified name: per allowed key K
+// the rule allows K's plain name (the value read), plus "sysctl.oidfmt.K's
+// OID" and "sysctl.name.K's OID" so the sysctl(1) CLI can fetch the format
+// descriptor and name for the target OID before reading the value (proven:
+// with them `sysctl -n kern.ostype` prints Darwin; without them it fails
+// EPERM). A single "sysctl.name2oid" entry is allowed because sysctlbyname
+// (used by every Go binary) resolves names at startup and resolution maps
+// names only, exposing no values. The names are internal constants, so no
+// SBPL escaping is needed.
 func sysctlReadRule() string {
 	var b strings.Builder
-	b.WriteString("(allow sysctl-read")
+	b.WriteString(`(allow sysctl-read (sysctl-name "sysctl.name2oid")`)
 	for _, key := range sysctlAllowKeys {
-		fmt.Fprintf(&b, " (sysctl-name %q) (sysctl-name %q)", key, "sysctl.oidfmt."+key)
+		fmt.Fprintf(&b, " (sysctl-name %q) (sysctl-name %q) (sysctl-name %q)", key.name, "sysctl.oidfmt."+key.oid, "sysctl.name."+key.oid)
 	}
-	b.WriteString(` (sysctl-name "sysctl.oidfmt")`)
 	b.WriteString(")")
 	return b.String()
 }
