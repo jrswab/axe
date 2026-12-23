@@ -62,6 +62,45 @@ jobs:
         test -x /usr/bin/sandbox-exec
         /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
 
+    - name: Diagnostics (temporary)
+      run: |
+        set +e
+        SYSCTL_RULE=$(grep -o '(allow sysctl-read [^)]*)[^)]*)' internal/tool/command_sandbox_profile.go || true)
+        echo "profile sysctl rule line present: $(grep -c sysctlReadRule internal/tool/command_sandbox_profile.go)"
+        # Build the prod profile directly from the test-visible template by invoking the test helper via go:
+        # simpler: reconstruct an equivalent profile here.
+        WD="$PWD/wdtest"; mkdir -p "$WD"
+        PROD="(version 1)
+        (deny default)
+        (allow process-exec*)
+        (allow process-fork)
+        (allow signal (target self))
+        (allow file-read-metadata)
+        (allow file-read* (literal \"/\"))
+        (allow file-read* file-write* (subpath \"$WD\"))
+        (allow file-read* (subpath \"/usr\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/Applications\") (subpath \"/opt/homebrew\") (subpath \"/usr/local\") (subpath \"/bin\") (subpath \"/sbin\") (subpath \"/private/var/db/dyld\"))
+        (allow file-read* (literal \"/etc/resolv.conf\") (literal \"/etc/hosts\") (literal \"/etc/ssl/cert.pem\") (literal \"/etc/localtime\"))
+        (allow file-read* file-write* (subpath \"/dev\"))
+        (allow mach-lookup)
+        (allow network*)"
+        SYSCTL_BASE='(allow sysctl-read (sysctl-name "kern.ostype"))'
+        try() {
+          name="$1"; extra="$2"
+          out=$(/usr/bin/sandbox-exec -p "$PROD $SYSCTL_BASE $extra" /bin/sh -c "sysctl -n kern.ostype" 2>&1); st=$?
+          echo "=== $name status=$st out=[$out] ==="
+        }
+        try P0_control ""
+        try P1_all_sysctl '(allow sysctl-read)'
+        try P2_name2oid '(allow sysctl-read (sysctl-name "sysctl.name2oid"))'
+        try P3_name '(allow sysctl-read (sysctl-name "sysctl.name"))'
+        try P4_next '(allow sysctl-read (sysctl-name "sysctl.next"))'
+        try P5_oiddescr '(allow sysctl-read (sysctl-name "sysctl.oiddescr"))'
+        try P6_oidfmt_11 '(allow sysctl-read (sysctl-name "sysctl.oidfmt.1.1"))'
+        try P7_oidfmt_qualified '(allow sysctl-read (sysctl-name "sysctl.oidfmt.kern.ostype"))'
+        try P8_oidfmt_bare '(allow sysctl-read (sysctl-name "sysctl.oidfmt"))'
+        try P9_names_tree '(allow sysctl-read (sysctl-name "sysctl.name") (sysctl-name "sysctl.name2oid") (sysctl-name "sysctl.next") (sysctl-name "sysctl.oidfmt") (sysctl-name "sysctl.oiddescr"))'
+        try PA_allow_default "(allow default)"
+
     - name: Run macOS sandbox tests
       run: |
         go test ./internal/tool -run 'TestCommandSandbox|TestRunCommand_CommandSandbox' -v
