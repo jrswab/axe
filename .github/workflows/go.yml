@@ -73,18 +73,26 @@ jobs:
         (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/sbin") (subpath "/dev") (subpath "/private/var/db/dyld"))
         (allow mach-lookup)
         (allow network*)'
-        echo "=== sudo check ==="; sudo -n true 2>&1 && echo SUDO_OK
-        echo "=== full dyld trace, base + /usr/bin/true ==="
-        DYLD_PRINT_LIBRARIES=1 /usr/bin/sandbox-exec -p "$BASE" /usr/bin/true 2>&1; echo "status=$?"
-        echo "=== fs_usage capture, base + /usr/bin/true ==="
+        rm -f ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null
         sudo fs_usage -w -f filesys > /tmp/fs.log 2>/dev/null &
         FSPID=$!
         sleep 2
+        echo "=== aborting run ==="
         /usr/bin/sandbox-exec -p "$BASE" /usr/bin/true 2>&1; echo "status=$?"
-        sleep 2
+        sleep 3
         sudo kill $FSPID 2>/dev/null; wait $FSPID 2>/dev/null
-        echo "=== fs_usage relevant lines ==="
-        grep -E "sandbox-exec|/usr/bin/true|dyld|\.dylib|shared_cache" /tmp/fs.log | grep -v "fs_usage" | tail -60
+        echo "=== crash reports ==="
+        ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5
+        latest=$(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -1)
+        if [ -n "$latest" ]; then
+          echo "=== crash report: $latest (head) ==="
+          head -c 3000 "$latest"
+          echo
+          echo "=== crash report abort info ==="
+          grep -iE "abort|exception|termination|reason|sandbox|proc" "$latest" | head -30
+        fi
+        echo "=== fs_usage sandbox-exec lines ==="
+        grep "sandbox-exec" /tmp/fs.log | tail -80
 
     - name: Run macOS sandbox tests
       run: |
