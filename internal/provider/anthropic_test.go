@@ -805,6 +805,41 @@ func TestAnthropic_Send_ToolsStopReason(t *testing.T) {
 
 // --- Phase 2c: Tool-result and assistant tool-call messages ---
 
+func TestAnthropicMessages_ToolCallWithoutArguments(t *testing.T) {
+	msgs := []Message{
+		{Role: "user", Content: "What time is it?"},
+		{Role: "assistant", Content: "Let me check.", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "get_time", Arguments: map[string]string{}}}},
+		{Role: "tool", ToolResults: []ToolResult{{CallID: "toolu_1", Content: "12:00"}}},
+	}
+	want := `[
+		{"role":"user","content":"What time is it?"},
+		{"role":"assistant","content":[{"type":"text","text":"Let me check."},{"type":"tool_use","id":"toolu_1","name":"get_time","input":{}}]},
+		{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"12:00","is_error":false}]}
+	]`
+
+	for name, messages := range map[string]any{
+		"anthropic": convertToAnthropicMessages(msgs),
+		"opencode":  convertToOCAnthropicMessages(msgs),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := json.Marshal(messages)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotJSON, wantJSON any
+			if err := json.Unmarshal(got, &gotJSON); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(want), &wantJSON); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(gotJSON, wantJSON) {
+				t.Errorf("messages = %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestAnthropic_Send_ToolResultMessage(t *testing.T) {
 	var gotBody map[string]json.RawMessage
 
