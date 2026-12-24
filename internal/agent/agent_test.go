@@ -1029,7 +1029,7 @@ func TestScaffold_ContainsValidToolNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(out, "# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search") {
+	if !strings.Contains(out, "# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search, searchapi_search, tinyfish_search") {
 		t.Errorf("scaffold output missing valid tool names comment\nfull output:\n%s", out)
 	}
 }
@@ -2557,5 +2557,123 @@ func TestValidateMCPServers_SharedRules(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestValidate_EmptyReply(t *testing.T) {
+	cases := []struct {
+		name    string
+		params  ParamsConfig
+		wantMsg string
+	}{
+		{name: "zero is off", params: ParamsConfig{}},
+		{name: "positive", params: ParamsConfig{EmptyReplyRetries: 2, EmptyReplyMaxTokens: 16384}},
+		{name: "negative retries", params: ParamsConfig{EmptyReplyRetries: -1}, wantMsg: "params.empty_reply_retries must be non-negative"},
+		{name: "negative max tokens", params: ParamsConfig{EmptyReplyMaxTokens: -1}, wantMsg: "params.empty_reply_max_tokens must be non-negative"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate(&AgentConfig{Name: "test", Model: "openai/gpt-4o", Params: tc.params})
+			if tc.wantMsg == "" {
+				if err != nil {
+					t.Fatalf("expected no error, got %v", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tc.wantMsg {
+				t.Fatalf("got %v, want %q", err, tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestLoad_EmptyReplyKeys(t *testing.T) {
+	dir := t.TempDir()
+	toml := "name = \"t\"\nmodel = \"openai/gpt-4o\"\n[params]\nempty_reply_retries = 2\nempty_reply_max_tokens = 16384\n"
+	if err := os.WriteFile(filepath.Join(dir, "t.toml"), []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load("t", []string{dir})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Params.EmptyReplyRetries != 2 || cfg.Params.EmptyReplyMaxTokens != 16384 {
+		t.Fatalf("params = %+v", cfg.Params)
+	}
+}
+
+func TestValidateName(t *testing.T) {
+	tests := []struct {
+		label   string
+		name    string
+		wantErr string
+	}{
+		{label: "simple hyphenated", name: "my-agent"},
+		{label: "dot and underscore", name: "my_agent.v2"},
+		{label: "alphanumeric underscore", name: "agent_2024"},
+		{label: "empty", name: "", wantErr: "must not be empty"},
+		{label: "dotdot traversal", name: "../evil", wantErr: "path separator"},
+		{label: "slash separator", name: "a/b", wantErr: "path separator"},
+		{label: "backslash separator", name: `a\b`, wantErr: "path separator"},
+		{label: "absolute path", name: "/absolute/evil", wantErr: "path separator"},
+		{label: "dotdot", name: "..", wantErr: `must not contain ".."`},
+		{label: "nested dotdot traversal", name: "sub/../evil", wantErr: "path separator"},
+		{label: "double quote", name: `a"b`, wantErr: "quote"},
+		{label: "single quote", name: "a'b", wantErr: "quote"},
+		{label: "nul byte", name: "evil\x00name", wantErr: "control"},
+		{label: "newline", name: "evil\nname", wantErr: "control"},
+		{label: "delete char", name: "evil\x7fname", wantErr: "control"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			err := ValidateName(tt.name)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ValidateName(%q) error = %v, want nil", tt.name, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("ValidateName(%q) = nil, want error", tt.name)
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ValidateName(%q) error = %q, want 'invalid agent name' containing %q", tt.name, err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestScaffold_RejectsInvalidNames(t *testing.T) {
+	tests := []struct {
+		label string
+		name  string
+	}{
+		{label: "traversal", name: "../evil"},
+		{label: "slash", name: "a/b"},
+		{label: "dotdot", name: ".."},
+		{label: "double quote", name: `a"b`},
+		{label: "nul byte", name: "evil\x00name"},
+		{label: "newline", name: "evil\nname"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			out, err := Scaffold(tt.name)
+			if err == nil {
+				t.Fatalf("Scaffold(%q) succeeded, want rejection; output:\n%s", tt.name, out)
+			}
+			if !strings.Contains(err.Error(), "invalid agent name") {
+				t.Errorf("Scaffold(%q) error = %q, want 'invalid agent name'", tt.name, err.Error())
+			}
+		})
+	}
+}
+
+func TestScaffold_AcceptsValidName(t *testing.T) {
+	out, err := Scaffold("my-agent")
+	if err != nil {
+		t.Fatalf("Scaffold(valid) error = %v", err)
+	}
+	if !strings.Contains(out, `name = "my-agent"`) {
+		t.Errorf("Scaffold output missing name:\n%s", out)
 	}
 }

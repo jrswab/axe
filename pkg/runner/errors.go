@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/jrswab/axe/internal/provider"
@@ -65,10 +66,13 @@ func IsRuntimeError(err error) bool {
 	return ok
 }
 
-// IsBudgetExceededError returns true if err is a *BudgetExceededError.
+// IsBudgetExceededError returns true if err is or wraps a *BudgetExceededError.
+// It uses errors.As (matching AsProviderError) so a budget stop carried on a
+// wrapper — for example a *runCtxError recording a spent run context — is
+// still recognized, and the caller keeps the prior turn's partial reply.
 func IsBudgetExceededError(err error) bool {
-	_, ok := err.(*BudgetExceededError)
-	return ok
+	var target *BudgetExceededError
+	return errors.As(err, &target)
 }
 
 // ProviderCategory returns the provider error category if err wraps a
@@ -82,26 +86,12 @@ func ProviderCategory(err error) (provider.ErrorCategory, bool) {
 	return "", false
 }
 
-// AsProviderError unwraps errors to find a *provider.ProviderError.
+// AsProviderError unwraps errors to find a *provider.ProviderError. It uses
+// errors.As so multi-error wrappers (Unwrap() []error) never lose the
+// provider error hidden behind them.
 func AsProviderError(err error, target **provider.ProviderError) bool {
 	if target == nil || err == nil {
 		return false
 	}
-	// Walk the chain
-	for err != nil {
-		if pe, ok := err.(*provider.ProviderError); ok {
-			*target = pe
-			return true
-		}
-		// Try unwrapping
-		type unwrapper interface {
-			Unwrap() error
-		}
-		if u, ok := err.(unwrapper); ok {
-			err = u.Unwrap()
-		} else {
-			break
-		}
-	}
-	return false
+	return errors.As(err, target)
 }

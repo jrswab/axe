@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jrswab/axe/internal/resolve"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/xdg"
 )
 
@@ -64,7 +65,7 @@ func AppendEntry(path, task, result string) error {
 		result = "(none)"
 	} else if len(result) > 1000 {
 		// Truncate result to 1000 characters and append "..."
-		result = result[:1000] + "..."
+		result = textutil.TruncateBytes(result, 1000) + "..."
 	}
 
 	// Write entry

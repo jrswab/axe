@@ -15,6 +15,7 @@ import (
 
 	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 	"github.com/jrswab/axe/internal/toolname"
 )
 
@@ -38,7 +39,7 @@ func truncateURL(urlStr string, maxLen int) string {
 	if len(urlStr) <= maxLen {
 		return urlStr
 	}
-	return urlStr[:maxLen] + "..."
+	return textutil.TruncateBytes(urlStr, maxLen) + "..."
 }
 
 func sanitizeURL(urlStr string) string {
@@ -207,7 +208,7 @@ func (f *urlFetcher) execute(ctx context.Context, call provider.ToolCall, ec Exe
 	}
 
 	if len(bodyStr) > maxReadBytes {
-		bodyStr = bodyStr[:maxReadBytes] + "\n... [response truncated, exceeded 10000 characters]"
+		bodyStr = textutil.TruncateBytes(bodyStr, maxReadBytes) + "\n... [response truncated, exceeded 10000 characters]"
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

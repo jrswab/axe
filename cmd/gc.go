@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/jrswab/axe/internal/agent"
 	"github.com/jrswab/axe/internal/config"
 	"github.com/jrswab/axe/internal/memory"
+	"github.com/jrswab/axe/internal/projecttrust"
 	"github.com/jrswab/axe/internal/provider"
 	"github.com/spf13/cobra"
 )
@@ -41,6 +43,7 @@ func init() {
 	gcCmd.Flags().Bool("all", false, "Run GC on all agents that have memory.enabled = true")
 	gcCmd.Flags().String("model", "", "Override the model used for pattern detection (provider/model-name format)")
 	gcCmd.Flags().String("agents-dir", "", "Additional agents directory to search before global config")
+	gcCmd.Flags().Bool("trust-project-agents", false, "Trust auto-discovered project agent configs (<cwd>/axe/agents); restores full behavior")
 	rootCmd.AddCommand(gcCmd)
 }
 
@@ -57,26 +60,48 @@ func runGC(cmd *cobra.Command, args []string) error {
 
 	// Build search directories for agent lookup
 	flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
+	trustProjectAgents, _ := cmd.Flags().GetBool("trust-project-agents")
 	cwd, err := os.Getwd()
 	if err != nil {
 		return &ExitError{Code: 2, Err: fmt.Errorf("failed to get working directory: %w", err)}
 	}
-	searchDirs := agent.BuildSearchDirs(flagAgentsDir, cwd)
+	searchPlan := agent.BuildSearchDirsWithTrust(flagAgentsDir, cwd)
 
 	if allFlag {
-		return runAllAgentsGC(cmd, searchDirs)
+		return runAllAgentsGC(cmd, searchPlan, trustProjectAgents)
 	}
 
 	// Single-agent GC flow
 	agentName := args[0]
-	return runSingleAgentGC(cmd, agentName, searchDirs)
+	return runSingleAgentGC(cmd, agentName, searchPlan, trustProjectAgents)
 }
 
-func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string) error {
+func searchDirPaths(plan []agent.SearchDir) []string {
+	dirs := make([]string, len(plan))
+	for i, dir := range plan {
+		dirs[i] = dir.Path
+	}
+	return dirs
+}
+
+func runSingleAgentGC(cmd *cobra.Command, agentName string, searchPlan []agent.SearchDir, trustProjectAgents bool) error {
 	// Step 1: Load agent config (Req 3.1)
-	cfg, err := agent.Load(agentName, searchDirs)
+	cfg, source, err := agent.LoadWithSource(agentName, searchPlan)
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
+	}
+
+	// @anchor:config-trust:policy axe gc confines an untrusted project
+	// config's memory.path to the project root unless project agents are trusted.
+	memoryCustomPath := cfg.Memory.Path
+	var confinedMemoryPath string
+	memoryPathConfined := false
+	if source.Untrusted && !trustProjectAgents && memoryCustomPath != "" {
+		confinedMemoryPath, err = projecttrust.ResolvePath("memory.path", source.ProjectRoot, source.ProjectRoot, memoryCustomPath)
+		if err != nil {
+			return &ExitError{Code: 2, Err: err}
+		}
+		memoryPathConfined = true
 	}
 
 	// Step 2: Check if memory is enabled (Req 3.2)
@@ -85,8 +110,18 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		return nil
 	}
 
-	// Step 3: Resolve memory file path (Req 3.4)
-	memPath, err := memory.FilePath(agentName, cfg.Memory.Path)
+	// Step 3: Resolve memory file path (Req 3.4). A confined path is already
+	// resolved and must not be expanded a second time; if confinement
+	// resolved to empty (for example an unset $VAR), use the default path.
+	var memPath string
+	switch {
+	case memoryPathConfined && confinedMemoryPath != "":
+		memPath = confinedMemoryPath
+	case memoryPathConfined:
+		memPath, err = memory.FilePath(agentName, "")
+	default:
+		memPath, err = memory.FilePath(agentName, memoryCustomPath)
+	}
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
 	}
@@ -116,7 +151,7 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		modelStr = modelFlag
 	}
 
-	provName, modelName, err := parseModel(modelStr)
+	provName, modelName, err := provider.ParseModel(modelStr)
 	if err != nil {
 		return &ExitError{Code: 1, Err: err}
 	}
@@ -127,29 +162,25 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		return &ExitError{Code: 2, Err: err}
 	}
 
-	apiKey := globalCfg.ResolveAPIKey(provName)
-	baseURL := globalCfg.ResolveBaseURL(provName)
-	region := globalCfg.ResolveRegion(provName)
-
-	// For bedrock, use region as apiKey parameter and clear baseURL
-	if provName == "bedrock" {
-		if region == "" {
-			return &ExitError{Code: 2, Err: fmt.Errorf("region for provider %q is not configured (set AWS_REGION or add to config.toml)", provName)}
-		}
-		apiKey = region
-		baseURL = "" // Don't pass baseURL to bedrock
-	}
-
-	if provider.Supported(provName) && provName != "ollama" && provName != "bedrock" && apiKey == "" {
-		envVar := config.APIKeyEnvVar(provName)
-		return &ExitError{Code: 2, Err: fmt.Errorf("API key for provider %q is not configured (set %s or add to config.toml)", provName, envVar)}
+	settings, err := provider.Resolve(modelStr, globalCfg.Providers[provName], os.Getenv, provider.Overrides{})
+	if err != nil {
+		return gcConnectionError(err)
 	}
 
 	// Step 8: Create provider (Req 3.7)
-	prov, err := provider.New(provName, apiKey, baseURL)
+	prov, err := provider.Connect(settings)
 	if err != nil {
-		return &ExitError{Code: 1, Err: err}
+		return gcConnectionError(err)
 	}
+	// @anchor:provider:policy Apply the agent's [retry] and timeout around gc's Provider connection.
+	// Like the Agent Run, retries stay off unless [retry] is set.
+	prov = provider.NewRetry(prov, provider.RetryConfig{
+		MaxRetries:     cfg.Retry.MaxRetries,
+		Backoff:        cfg.Retry.Backoff,
+		InitialDelayMs: cfg.Retry.InitialDelayMs,
+		MaxDelayMs:     cfg.Retry.MaxDelayMs,
+		Stderr:         cmd.ErrOrStderr(),
+	})
 
 	// Step 9: Build and send LLM request (Req 3.7)
 	req := &provider.Request{
@@ -160,12 +191,12 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 		MaxTokens:   4096,
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), gcTimeout(cfg))
 	defer cancel()
 
 	resp, err := prov.Send(ctx, req)
 	if err != nil {
-		return mapProviderError(err)
+		return gcSendError(err)
 	}
 
 	// Step 10: Print analysis (Req 3.9)
@@ -205,9 +236,9 @@ func runSingleAgentGC(cmd *cobra.Command, agentName string, searchDirs []string)
 	return nil
 }
 
-func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
+func runAllAgentsGC(cmd *cobra.Command, searchPlan []agent.SearchDir, trustProjectAgents bool) error {
 	// Step 1: List all agents (Req 5.1)
-	agents, err := agent.List(searchDirs)
+	agents, err := agent.List(searchDirPaths(searchPlan))
 	if err != nil {
 		return &ExitError{Code: 2, Err: err}
 	}
@@ -230,7 +261,7 @@ func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
 	for _, cfg := range memoryAgents {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "=== GC: %s ===\n", cfg.Name)
 
-		if err := runSingleAgentGC(cmd, cfg.Name, searchDirs); err != nil {
+		if err := runSingleAgentGC(cmd, cfg.Name, searchPlan, trustProjectAgents); err != nil {
 			// Per-agent failure: print error, continue (Req 5.5)
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Error: gc failed for agent %q: %v\n", cfg.Name, err)
 			failCount++
@@ -246,4 +277,33 @@ func runAllAgentsGC(cmd *cobra.Command, searchDirs []string) error {
 	}
 
 	return nil
+}
+
+// gcConnectionError maps a Provider connection error to gc's exit codes: 2
+// for a missing setting, 1 otherwise. The message is the underlying error's.
+func gcConnectionError(err error) error {
+	kind, err := provider.ClassifyConnectionError(err)
+	if kind == provider.KindConfig {
+		return &ExitError{Code: 2, Err: err}
+	}
+	return &ExitError{Code: 1, Err: err}
+}
+
+// gcSendError maps a failed analysis request to gc's exit codes; see
+// providerErrorExitCode.
+func gcSendError(err error) error {
+	var provErr *provider.ProviderError
+	if errors.As(err, &provErr) {
+		return &ExitError{Code: providerErrorExitCode(provErr.Category), Err: provErr}
+	}
+	return &ExitError{Code: 1, Err: err}
+}
+
+// gcTimeout returns the analysis request timeout: the agent TOML timeout in
+// seconds, or 120 seconds when it is unset, matching the Agent Run default.
+func gcTimeout(cfg *agent.AgentConfig) time.Duration {
+	if cfg.Timeout > 0 {
+		return time.Duration(cfg.Timeout) * time.Second
+	}
+	return 120 * time.Second
 }

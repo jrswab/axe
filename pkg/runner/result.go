@@ -65,11 +65,15 @@ type Result struct {
 	DurationMs       int64            `json:"duration_ms"`
 	Refused          bool             `json:"refused"`
 	RetryAttempts    int              `json:"retry_attempts"`
-	Budget           BudgetState      `json:"budget"`
-	Artifacts        []ArtifactInfo   `json:"artifacts"`
-	DryRun           bool             `json:"dry_run"`
-	DryRunInfo       *DryRunInfo      `json:"-"`
-	Messages         []Message        `json:"messages"`
+	// EmptyReplyRetries counts the retries of empty replies this run made
+	// (params.empty_reply_retries, Options.EmptyReplyRetries). In --json it
+	// appears only when non-zero.
+	EmptyReplyRetries int            `json:"empty_reply_retries"`
+	Budget            BudgetState    `json:"budget"`
+	Artifacts         []ArtifactInfo `json:"artifacts"`
+	DryRun            bool           `json:"dry_run"`
+	DryRunInfo        *DryRunInfo    `json:"-"`
+	Messages          []Message      `json:"messages"`
 }
 
 // MarshalJSON produces JSON output that matches the legacy CLI format:
@@ -136,6 +140,9 @@ func (r Result) MarshalJSON() ([]byte, error) {
 	m["output_tokens"] = r.OutputTokens
 	m["refused"] = r.Refused
 	m["retry_attempts"] = r.RetryAttempts
+	if r.EmptyReplyRetries != 0 {
+		m["empty_reply_retries"] = r.EmptyReplyRetries
+	}
 	m["stop_reason"] = r.StopReason
 	if r.ToolCallDetails == nil {
 		m["tool_call_details"] = make([]ToolCallDetail, 0)

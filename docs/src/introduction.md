@@ -23,7 +23,7 @@ Axe is the executor, not the scheduler. It is designed to be composed with stand
 - **Dry-run mode** — inspect resolved context without calling the LLM
 - **JSON output** — structured output with metadata for scripting
 - **Built-in tools** — file operations (read, write, edit, list) sandboxed to working directory; shell command execution; URL fetching; web search
-- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection)
+- **Output allowlist** — restrict `url_fetch` and `web_search` to specific hostnames; private/reserved IPs are always blocked (SSRF protection), except the operator-set `web_search` base URL (`AXE_TAVILY_BASE_URL`)
 - **Token budgets** — cap cumulative token usage per agent run via `[budget]` config or `--max-tokens` flag
 - **MCP tool support** — connect to external MCP servers for additional tools via SSE or streamable-HTTP transport
 - **Configurable retry** — exponential, linear, or fixed backoff for transient provider errors (429, 5xx, timeouts)

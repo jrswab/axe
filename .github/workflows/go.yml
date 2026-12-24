@@ -42,6 +42,31 @@ jobs:
     - name: Test
       run: .agents/scripts/ci-check test
 
+  macos-sandbox:
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: go.mod
+
+    - name: Build
+      run: go build ./...
+
+    - name: Require sandbox-exec
+      run: |
+        test -x /usr/bin/sandbox-exec
+        /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true
+
+    - name: Run macOS sandbox tests
+      run: |
+        go test ./internal/tool -run 'TestCommandSandbox|TestRunCommand_CommandSandbox' -v
+        go test ./pkg/runner -run 'TestCommandSandbox|TestUntrustedProjectConfig' -v
+
   build:
     runs-on: ubuntu-latest
     steps:

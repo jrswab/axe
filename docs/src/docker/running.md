@@ -82,6 +82,7 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `AXE_OPENAI_BASE_URL` | No | Override OpenAI API endpoint |
 | `AXE_OPENCODE_BASE_URL` | No | Override OpenCode API endpoint |
 | `TAVILY_API_KEY` | If using Tavily web search (the default backend) | Tavily web search API key |
+| `SEARCHAPI_API_KEY` | If using searchapi_search | SearchApi API key |
 | `AXE_WEB_SEARCH_BASE_URL` | No | Override web search endpoint |
 | `AXE_WEB_SEARCH_PROVIDER` | No | `web_search` backend: `tavily` (default) or `keenable` |
 | `KEENABLE_API_KEY` | No | Keenable API key for `AXE_WEB_SEARCH_PROVIDER=keenable`; without it, the keyless endpoint is used (rate limited per IP) |

@@ -23,6 +23,7 @@ func resetRunCmd(t *testing.T) {
 	_ = runCmd.Flags().Set("skill", "")
 	_ = runCmd.Flags().Set("workdir", "")
 	_ = runCmd.Flags().Set("agents-dir", "")
+	_ = runCmd.Flags().Set("trust-project-agents", "false")
 	_ = runCmd.Flags().Set("model", "")
 	// Don't preset timeout - let it use default so Changed() detection works
 	_ = runCmd.Flags().Set("dry-run", "false")
@@ -142,7 +143,7 @@ model = "fakeprovider/some-model"
 	if !strings.Contains(err.Error(), `unsupported provider "fakeprovider"`) {
 		t.Errorf("expected 'unsupported provider' error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute") {
+	if !strings.Contains(err.Error(), "anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse") {
 		t.Errorf("expected supported providers list, got: %v", err)
 	}
 }

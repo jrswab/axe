@@ -22,7 +22,7 @@ The agent (an execution, not a definition) performing a Nested Run on behalf of 
 _Avoid_: child agent, delegated agent
 
 **Nested Outcome**:
-The information that crosses from a Nested Run to its parent Agent Run: the final text plus a closed cause — one of `ok`, `ceiling`, `config`, `runtime`, `cancelled`. The Nested Run's internal turns, tool activity, files, token counts, and artifacts do not cross this seam. The `call_agent` adapter projects the Nested Outcome onto a tool result for the parent's conversation; it is a projection at the adapter, not a Go type or a final interface — nothing in `pkg` encodes the outcome as a concrete type.
+The information that crosses from a Nested Run to its parent Agent Run: the final text plus a closed cause — one of `ok`, `ceiling`, `config`, `runtime`, `cancelled`. The Nested Run's internal turns, tool activity, ephemeral files, token counts, and auto-created artifacts do not cross this seam. A persistent artifact directory the sub-agent's own configuration explicitly sets is the exception: its artifacts remain on disk and are attributed to the sub-agent in the parent Result. The `call_agent` adapter projects the Nested Outcome onto a tool result for the parent's conversation; it is a projection at the adapter, not a Go type or a final interface — nothing in `pkg` encodes the outcome as a concrete type.
 _Avoid_: sub-agent result (ambiguous about the cause), return value
 
 **Ceiling**:
@@ -32,3 +32,7 @@ _Avoid_: budget (for the imposed portion), quota, limit
 **Agent definition**:
 The declarative configuration of an agent — its TOML file (name, model, system prompt, skill, files, tools, sub-agents). A definition is static; an Agent Run is one execution of it. Never use "agent" alone when the distinction between definition and execution matters.
 _Avoid_: agent spec, agent config (when referring to the executed instance)
+
+**Provider connection**:
+Turning a `provider/model-name` string into a ready-to-use provider for one Agent Run or one `axe gc` call. It resolves each setting in a fixed order — an explicit override where one exists, then environment variables, then `config.toml` — and then constructs the provider, using the provider's default base URL when none was resolved. Both the Agent Run and `axe gc` connect through it. Execution policy that belongs to the Agent Run, such as the token budget and retry, is applied around the connected provider, not inside the connection.
+_Avoid_: provider setup, provider factory, provider registry (for the whole concept)

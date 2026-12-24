@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
+	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
 )
 
@@ -58,12 +60,27 @@ func webSearchProvider() (string, error) {
 // keenableSearch runs the query against Keenable. With KEENABLE_API_KEY set it
 // calls POST /v1/search with the X-API-Key header; without it, the keyless
 // POST /v1/search/public endpoint, which is rate limited per IP address.
-func keenableSearch(ctx context.Context, call provider.ToolCall, query string) provider.ToolResult {
+func keenableSearch(ctx context.Context, call provider.ToolCall, ec ExecContext, query string) provider.ToolResult {
 	apiKey := strings.TrimSpace(os.Getenv("KEENABLE_API_KEY"))
 
 	baseURL := os.Getenv("AXE_KEENABLE_BASE_URL")
 	if baseURL == "" {
 		baseURL = keenableDefaultURL
+	}
+	parsedBaseURL, err := url.Parse(baseURL)
+	if err != nil {
+		return provider.ToolResult{CallID: call.ID, Content: err.Error(), IsError: true}
+	}
+	if parsedBaseURL.Scheme == "" || parsedBaseURL.Hostname() == "" {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("AXE_KEENABLE_BASE_URL %q must be an absolute URL with a host", baseURL),
+			IsError: true,
+		}
+	}
+	// @anchor:web-search:keenable-policy Enforce allowed_hosts on the effective Keenable base URL host, as the Tavily path does. Redirects are not followed, so the API key never leaves that host.
+	if len(ec.AllowedHosts) > 0 && !hostcheck.IsAllowed(parsedBaseURL.Hostname(), ec.AllowedHosts) {
+		return provider.ToolResult{CallID: call.ID, Content: fmt.Sprintf("%s is not in allowed_hosts.", parsedBaseURL.Hostname()), IsError: true}
 	}
 	path := "/v1/search/public"
 	if apiKey != "" {
@@ -85,7 +102,13 @@ func keenableSearch(ctx context.Context, call provider.ToolCall, query string) p
 		req.Header.Set("X-API-Key", apiKey)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{
+		Transport: webSearchTransport(parsedBaseURL.Hostname()),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return provider.ToolResult{CallID: call.ID, Content: err.Error(), IsError: true}
 	}

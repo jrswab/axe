@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/jrswab/axe/internal/envinterp"
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -568,13 +569,14 @@ tools = []
 
 func TestMCPServers_SubAgentNotInherited(t *testing.T) {
 	server, _ := newMCPServersTestServer(t, "mcp_parent_only")
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Call child agent", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{"agent": "child-agent", "task": "say hello"}},
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Call child agent", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
-		testutil.AnthropicResponse("hello from child"),
-		testutil.AnthropicResponse("Child said hello from child"),
-	})
+		textReply("hello from child"),
+		textReply("Child said hello from child"),
+	}}
 	tmpDir := setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "parent-agent", `name = "parent-agent"
 model = "anthropic/claude-sonnet-4-20250514"
 tools = []
@@ -587,9 +589,8 @@ tools = []
 	if err := os.WriteFile(filepath.Join(tmpDir, "axe", "agents", "child-agent.toml"), []byte(childTOML), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
+	_, err := run(context.Background(), Options{
 		AgentName: "parent-agent",
 		Workdir:   t.TempDir(),
 		Stdin:     strings.NewReader(""),
@@ -598,17 +599,18 @@ tools = []
 		MCPServers: []MCPServer{
 			{Name: "code-mcp", URL: server.URL, Transport: "streamable-http"},
 		},
-	})
+	}, nestedSeam(t, prov))
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("run() error = %v", err)
 	}
-	if mock.RequestCount() != 3 {
-		t.Fatalf("LLM request count = %d, want parent, child, parent", mock.RequestCount())
+	requests := prov.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("provider requests = %d, want parent, child, parent", len(requests))
 	}
-	if !strings.Contains(mock.Requests[0].Body, "mcp_parent_only") {
+	if !containsTool(requests[0], "mcp_parent_only") {
 		t.Error("parent request lacks option server tool mcp_parent_only")
 	}
-	if strings.Contains(mock.Requests[1].Body, "mcp_parent_only") {
+	if containsTool(requests[1], "mcp_parent_only") {
 		t.Error("child request inherited the parent's option server tool mcp_parent_only")
 	}
 }

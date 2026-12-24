@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -93,8 +94,8 @@ func TestRun_ReasoningEffort(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(name, _, _ string) (provider.Provider, error) {
-						if name != "openai" {
+					newProvider := func(s provider.Settings) (provider.Provider, error) {
+						if name := s.Provider; name != "openai" {
 							t.Fatalf("provider = %q, want openai", name)
 						}
 						return prov, nil
@@ -154,7 +155,7 @@ func TestRun_ParamsOutput(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
+					newProvider := func(provider.Settings) (provider.Provider, error) {
 						if mode.dryRun {
 							t.Fatal("dry-run should not create a provider")
 						}
@@ -218,7 +219,7 @@ func TestRun_TemperaturePresence(t *testing.T) {
 						"name = \"test-agent\"\nmodel = \"openai/gpt-4o\"\n"+tt.params,
 					)
 					prov := &capturingProvider{}
-					newProvider := func(_, _, _ string) (provider.Provider, error) {
+					newProvider := func(provider.Settings) (provider.Provider, error) {
 						return prov, nil
 					}
 					stdout, stderr := newMockStdoutStderr()
@@ -244,6 +245,217 @@ func TestRun_TemperaturePresence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRun_CacheUsageBoundaries(t *testing.T) {
+	// R3/R5 and T4 preserve provider-reported own-run usage, not cache hits or
+	// savings. Literal Messages fixtures follow the usage fields documented at
+	// https://platform.claude.com/docs/en/api/messages and
+	// https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+	// (contract research retrieved 2026-11-18). Final stream usage is authoritative;
+	// message_start alone does not establish a completed turn's usage.
+	normal := func(body string) testutil.MockLLMResponse {
+		return testutil.MockLLMResponse{StatusCode: 200, Body: body}
+	}
+	sse := func(body string) testutil.MockLLMResponse {
+		return testutil.MockLLMResponse{StatusCode: 200, ContentType: "text/event-stream", Body: body}
+	}
+	const normalTool = `{"id":"msg_tool","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"list-usage","name":"list_directory","input":{"path":"."}}],"stop_reason":"tool_use","usage":{"input_tokens":20,"output_tokens":10,"cache_read_input_tokens":150,"cache_creation_input_tokens":50}}`
+	const normalFinal = `{"id":"msg_final","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn","usage":{"input_tokens":8,"output_tokens":4,"cache_read_input_tokens":30,"cache_creation_input_tokens":10}}`
+	const streamTool = `event: message_start
+ data: {"type":"message_start","message":{"id":"msg_tool","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[],"usage":{"input_tokens":20,"output_tokens":0,"cache_read_input_tokens":150,"cache_creation_input_tokens":50}}}
+
+ event: content_block_start
+ data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"list-usage","name":"list_directory","input":{}}}
+
+ event: content_block_delta
+ data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":\".\"}"}}
+
+ event: content_block_stop
+ data: {"type":"content_block_stop","index":0}
+
+ event: message_delta
+ data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":10}}
+
+ event: message_stop
+ data: {"type":"message_stop"}
+
+`
+	const streamStart = `event: message_start
+ data: {"type":"message_start","message":{"id":"msg_final","type":"message","role":"assistant","model":"claude-sonnet-4-20250514","content":[],"usage":{"input_tokens":8,"output_tokens":0,"cache_read_input_tokens":30,"cache_creation_input_tokens":10}}}
+
+`
+	const streamText = `event: content_block_start
+ data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+ event: content_block_delta
+ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done"}}
+
+ event: content_block_stop
+ data: {"type":"content_block_stop","index":0}
+
+`
+	const streamDone = `event: message_delta
+ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":4}}
+
+`
+	const streamStop = `event: message_stop
+ data: {"type":"message_stop"}
+
+`
+	// Strip indentation from literal SSE lines, without synthesizing usage.
+	streamWire := func(parts ...string) testutil.MockLLMResponse {
+		return sse(strings.ReplaceAll(strings.Join(parts, ""), "\n ", "\n"))
+	}
+	tests := []struct {
+		name                       string
+		stream, tools              bool
+		responses                  []testutil.MockLLMResponse
+		input, output, read, write int
+		stop                       string
+		wantError                  bool
+	}{
+		{
+			name: "normal_multiturn_own_usage_and_budget", tools: true,
+			responses: []testutil.MockLLMResponse{normal(normalTool), normal(normalFinal)},
+			input:     28, output: 14, read: 180, write: 60, stop: "end_turn",
+		},
+		{
+			name: "stream_multiturn_own_usage_and_budget", stream: true, tools: true,
+			responses: []testutil.MockLLMResponse{streamWire(streamTool), streamWire(streamStart, streamText, streamDone, streamStop)},
+			input:     28, output: 14, read: 180, write: 60, stop: "end_turn",
+		},
+		{
+			name:      "normal_usage_absent",
+			responses: []testutil.MockLLMResponse{normal(`{"content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn"}`)},
+			stop:      "end_turn",
+		},
+		{
+			name:      "normal_usage_zero",
+			responses: []testutil.MockLLMResponse{normal(`{"content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}`)},
+			stop:      "end_turn",
+		},
+		{
+			name:      "normal_read_only_omits_write_key",
+			responses: []testutil.MockLLMResponse{normal(`{"content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn","usage":{"input_tokens":8,"output_tokens":4,"cache_read_input_tokens":30,"cache_creation_input_tokens":0}}`)},
+			input:     8, output: 4, read: 30, stop: "end_turn",
+		},
+		{
+			name:      "normal_write_only_omits_read_key",
+			responses: []testutil.MockLLMResponse{normal(`{"content":[{"type":"text","text":"Done"}],"stop_reason":"end_turn","usage":{"input_tokens":8,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":10}}`)},
+			input:     8, output: 4, write: 10, stop: "end_turn",
+		},
+		{
+			name: "stream_usage_absent", stream: true,
+			responses: []testutil.MockLLMResponse{streamWire(streamText, `event: message_delta
+ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+`, streamStop)}, stop: "end_turn",
+		},
+		{
+			name: "stream_usage_zero", stream: true,
+			responses: []testutil.MockLLMResponse{streamWire(`event: message_start
+ data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+
+`, streamText, `event: message_delta
+ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0}}
+
+`, streamStop)}, stop: "end_turn",
+		},
+		{
+			name: "stream_eof_before_final_usage_does_not_invent_counts", stream: true,
+			responses: []testutil.MockLLMResponse{streamWire(streamStart, streamText)},
+		},
+		{
+			name: "stream_eof_after_final_usage_preserves_observed_counts", stream: true,
+			responses: []testutil.MockLLMResponse{streamWire(streamStart, streamText, streamDone)},
+			input:     8, output: 4, read: 30, write: 10, stop: "end_turn",
+		},
+		{
+			name: "stream_partial_error_returns_no_success_usage", stream: true,
+			responses: []testutil.MockLLMResponse{streamWire(streamStart, streamText, `event: error
+ data: {"type":"error","error":{"type":"api_error","message":"usage fixture interrupted"}}
+
+`)}, wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange: no live credentials, filesystem context, or provider traffic.
+			toolConfig := ""
+			if tt.tools {
+				toolConfig = "tools = [\"list_directory\"]\n"
+			}
+			setupTestEnv(t, "[providers.anthropic]\napi_key = \"local-test-key\"\n", "cache-usage",
+				"name = \"cache-usage\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n"+toolConfig+"[budget]\nmax_tokens = 43\n")
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			t.Setenv("ANTHROPIC_API_KEY", "local-test-key")
+			server := testutil.NewMockLLMServer(t, tt.responses)
+			t.Setenv("AXE_ANTHROPIC_BASE_URL", server.URL())
+			stdout, stderr := newMockStdoutStderr()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			// Act: the real public runner consumes literal HTTP/SSE responses.
+			result, err := Run(ctx, Options{
+				AgentName: "cache-usage", Workdir: t.TempDir(), Prompt: "Inspect then finish.",
+				Stdin: strings.NewReader(""), Stdout: stdout, Stderr: stderr, JSON: true, Stream: tt.stream,
+			})
+
+			// Assert: EOF is not universally an error, while an explicit stream
+			// error must not become a successful result with fabricated usage.
+			if got := server.RequestCount(); got != len(tt.responses) {
+				t.Errorf("requests = %d, want %d (no replay)", got, len(tt.responses))
+			}
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "usage fixture interrupted") {
+					t.Fatalf("Run() error = %v, want original stream error", err)
+				}
+				if result != nil || stdout.Len() != 0 {
+					t.Errorf("interrupted JSON run published success: result=%+v stdout=%q", result, stdout)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Run() error = %v; stderr = %s", err, stderr)
+			}
+			if result.Content != "Done" || result.StopReason != tt.stop {
+				t.Errorf("content/stop = %q/%q, want Done/%q", result.Content, result.StopReason, tt.stop)
+			}
+			if result.InputTokens != tt.input || result.OutputTokens != tt.output || result.CacheReadTokens != tt.read || result.CacheWriteTokens != tt.write {
+				t.Errorf("usage input/output/read/write = %d/%d/%d/%d, want %d/%d/%d/%d", result.InputTokens, result.OutputTokens, result.CacheReadTokens, result.CacheWriteTokens, tt.input, tt.output, tt.read, tt.write)
+			}
+			// The two-turn fixture reports 240 cache tokens but only 42 budget
+			// tokens: a 43-token budget must still allow both turns to finish.
+			if result.Budget != (BudgetState{Max: 43, Used: tt.input + tt.output}) {
+				t.Errorf("budget = %+v, want only reported input+output, max 43, not exceeded", result.Budget)
+			}
+			wantTools := 0
+			if tt.tools {
+				wantTools = 1
+			}
+			if result.ToolCalls != wantTools {
+				t.Errorf("ToolCalls = %d, want %d", result.ToolCalls, wantTools)
+			}
+			var output map[string]json.RawMessage
+			if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+				t.Fatalf("JSON stdout = %q: %v", stdout, err)
+			}
+			for key, want := range map[string]int{"cache_read_tokens": tt.read, "cache_write_tokens": tt.write} {
+				raw, present := output[key]
+				if want == 0 {
+					if present {
+						t.Errorf("zero %s must be omitted independently, got %s", key, raw)
+					}
+				} else if !present || string(raw) != fmt.Sprint(want) {
+					t.Errorf("JSON %s = %s (present %t), want %d", key, raw, present, want)
+				}
+			}
+		})
+	}
+	// Nested own-run counters/Outcome privacy and independent choices are
+	// preserved separately by unchanged TestRun_IndependentCacheChoices.
 }
 
 func TestRun_SingleShot_NoTools(t *testing.T) {
@@ -764,20 +976,19 @@ enabled = true
 }
 
 func TestRun_SubAgent(t *testing.T) {
-	// Parent calls child; child returns text; parent returns final text.
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+	// Parent calls child; child returns text; parent returns final text. Both
+	// runs resolve the injected provider, so no HTTP server is involved.
+	prov := &seamProvider{replies: []seamReply{
 		// Request 1: parent sees call_agent tool, returns tool_use
-		testutil.AnthropicToolUseResponse("Delegating to child", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{
-				"agent": "child-agent",
-				"task":  "say hello",
-			}},
+		toolReply("Delegating to child", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
 		// Request 2: child has no tools, returns text
-		testutil.AnthropicResponse("hello from child"),
+		textReply("hello from child"),
 		// Request 3: parent receives tool result, returns final text
-		testutil.AnthropicResponse("Child said hello from child"),
-	})
+		textReply("Child said hello from child"),
+	}}
 
 	tmpDir := setupTestEnv(t,
 		`[providers.anthropic]
@@ -799,19 +1010,18 @@ model = "anthropic/claude-sonnet-4-20250514"
 		t.Fatalf("failed to write child agent: %v", err)
 	}
 
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
-
 	stdout, stderr := newMockStdoutStderr()
 
 	opts := Options{
 		AgentName: "parent-agent",
+		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
 	}
 
-	result, err := Run(context.Background(), opts)
+	result, err := run(context.Background(), opts, nestedSeam(t, prov))
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("run() error = %v", err)
 	}
 
 	if result.Content != "Child said hello from child" {
@@ -820,8 +1030,132 @@ model = "anthropic/claude-sonnet-4-20250514"
 	if result.ToolCalls != 1 {
 		t.Errorf("ToolCalls = %d, want 1", result.ToolCalls)
 	}
-	if mock.RequestCount() != 3 {
-		t.Errorf("RequestCount = %d, want 3", mock.RequestCount())
+	if got := len(prov.Requests()); got != 3 {
+		t.Errorf("provider requests = %d, want 3", got)
+	}
+}
+
+func TestRun_IndependentCacheChoices(t *testing.T) {
+	// Each Run resolves its own cache choice; the Nested Outcome stays opaque.
+	// Both runs resolve the injected provider, so no HTTP server is involved.
+	choices := []struct {
+		name       string
+		params     string
+		wantCached bool
+	}{
+		{"omitted", "", true},
+		{"true", "[params]\ncache_enabled = true\n", true},
+		{"false", "[params]\ncache_enabled = false\n", false},
+	}
+	for _, main := range choices {
+		for _, nested := range choices {
+			t.Run("main_"+main.name+"/nested_"+nested.name, func(t *testing.T) {
+				// Arrange: all agent definitions, I/O and builtin access are isolated.
+				configDir, _ := testutil.SetupXDGDirs(t)
+				t.Setenv("XDG_CACHE_HOME", t.TempDir())
+				workdir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(workdir, "nested-private.txt"), []byte("fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				writeAgent := func(name, definition string) {
+					t.Helper()
+					if err := os.WriteFile(filepath.Join(configDir, "agents", name+".toml"), []byte(definition), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeAgent("cache-main", fmt.Sprintf(`name = "cache-main"
+model = "anthropic/claude-sonnet-4-20250514"
+system_prompt = "Main static instructions."
+workdir = %q
+sub_agents = ["cache-nested"]
+max_turns = 2
+%s`, workdir, main.params))
+				writeAgent("cache-nested", fmt.Sprintf(`name = "cache-nested"
+model = "anthropic/claude-sonnet-4-20250514"
+system_prompt = "Nested static instructions."
+workdir = %q
+tools = ["list_directory"]
+max_turns = 2
+%s`, workdir, nested.params))
+				prov := &seamProvider{replies: []seamReply{
+					{resp: &provider.Response{Content: "Delegating.", StopReason: "tool_use", InputTokens: 10, OutputTokens: 5,
+						ToolCalls: []provider.ToolCall{{ID: "delegate-1", Name: "call_agent", Arguments: map[string]string{
+							"agent": "cache-nested", "task": "Inspect the isolated directory and summarize without modifying files.",
+							"context": "Nested dynamic context: inspect only the supplied fixture, not the Main conversation.",
+						}}}}},
+					{resp: &provider.Response{Content: "Nested private inspection.", StopReason: "tool_use", InputTokens: 7, OutputTokens: 8, CacheReadTokens: 90, CacheWriteTokens: 100,
+						ToolCalls: []provider.ToolCall{{ID: "nested-list-1", Name: "list_directory", Arguments: map[string]string{"path": "."}}}}},
+					{resp: &provider.Response{Content: "Nested summary.", StopReason: "end_turn", InputTokens: 11, OutputTokens: 12, CacheReadTokens: 130, CacheWriteTokens: 140}},
+					{resp: &provider.Response{Content: "Main finished.", StopReason: "end_turn", InputTokens: 20, OutputTokens: 25}},
+				}}
+				t.Setenv("ANTHROPIC_API_KEY", "local-test-key")
+				stdout, stderr := newMockStdoutStderr()
+
+				// Act through the public Main entry; call_agent enters Nested normally.
+				result, err := run(context.Background(), Options{
+					AgentName: "cache-main", Workdir: workdir,
+					Prompt: "Main task: delegate the inspection.\nMain dynamic context: return only the final summary.",
+					Stdin:  strings.NewReader(""), Stdout: stdout, Stderr: stderr, JSON: true,
+				}, nestedSeam(t, prov))
+				if err != nil {
+					t.Fatalf("run() error = %v; stderr = %s", err, stderr)
+				}
+
+				requests := prov.Requests()
+				if got := len(requests); got != 4 {
+					t.Fatalf("request count = %d, want Main/Nested/Nested/Main (4)", got)
+				}
+				// Each request carries its own Run's cache choice, static prompt and tools.
+				for i, req := range requests {
+					wantCached, wantSystem, wantTool := main.wantCached, "Main static instructions.", "call_agent"
+					if i == 1 || i == 2 {
+						wantCached, wantSystem, wantTool = nested.wantCached, "Nested static instructions.", "list_directory"
+					}
+					if req.CacheConfig != wantCached {
+						t.Errorf("request %d: CacheConfig = %t, want %t", i+1, req.CacheConfig, wantCached)
+					}
+					if req.System != wantSystem {
+						t.Errorf("request %d: System = %q, want %q", i+1, req.System, wantSystem)
+					}
+					if len(req.Tools) != 1 || req.Tools[0].Name != wantTool {
+						t.Errorf("request %d: Tools = %+v, want only %s", i+1, req.Tools, wantTool)
+					}
+				}
+				// The Nested conversation stays internal: Main only sees the final text.
+				mainUser := "Main task: delegate the inspection.\nMain dynamic context: return only the final summary."
+				nestedUser := "Task: Inspect the isolated directory and summarize without modifying files.\n\nContext:\nNested dynamic context: inspect only the supplied fixture, not the Main conversation."
+				if got := requests[0].Messages; len(got) != 1 || got[0].Content != mainUser {
+					t.Errorf("Main initial messages = %+v, want the Main task", got)
+				}
+				if got := requests[1].Messages; len(got) != 1 || got[0].Content != nestedUser {
+					t.Errorf("Nested initial messages = %+v, want the Nested task/context", got)
+				}
+				// Each follow-up carries the whole conversation: the original
+				// user message, the assistant's tool call, and the successful
+				// tool result answering that call's ID.
+				assertFollowUp(t, "Nested second turn", requests[2].Messages, nestedUser, "nested-list-1", "list_directory", "nested-private.txt")
+				assertFollowUp(t, "Main second turn", requests[3].Messages, mainUser, "delegate-1", "call_agent", "Nested summary.")
+
+				// Only the Nested final text crosses into Main, not its tool, file,
+				// private assistant turn, counters or artifacts.
+				if result.Content != "Main finished." || result.ToolCalls != 1 || len(result.ToolCallDetails) != 1 || len(result.Artifacts) != 0 {
+					t.Errorf("Main result / Nested opacity = %+v", result)
+				} else if detail := result.ToolCallDetails[0]; detail.Name != "call_agent" || detail.Output != "Nested summary." || detail.IsError {
+					t.Errorf("Nested Outcome = %+v, want successful final text only", detail)
+				}
+				if result.InputTokens != 30 || result.OutputTokens != 30 || result.CacheReadTokens != 0 || result.CacheWriteTokens != 0 {
+					t.Errorf("Main own-run counters include Nested internals: %+v", result)
+				}
+				for _, private := range []string{"Nested private inspection.", "nested-list-1", "nested-private.txt", "list_directory", "Nested static instructions."} {
+					if strings.Contains(stdout.String(), private) {
+						t.Errorf("Nested internal %q exposed in Main JSON: %s", private, stdout)
+					}
+				}
+				if !t.Failed() {
+					t.Log("both Main and Nested turns honor independent choices; Nested Outcome stays opaque")
+				}
+			})
+		}
 	}
 }
 
@@ -2571,13 +2905,14 @@ func TestToolObserverDispatchError(t *testing.T) {
 }
 
 func TestToolObserverSubAgentNoHook(t *testing.T) {
-	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Delegating to child", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{"agent": "child-agent", "task": "say hello"}},
+	prov := &seamProvider{replies: []seamReply{
+		toolReply("Delegating to child", provider.ToolCall{
+			ID: "tool_1", Name: "call_agent",
+			Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
 		}),
-		testutil.AnthropicResponse("hello from child"),
-		testutil.AnthropicResponse("Child said hello from child"),
-	})
+		textReply("hello from child"),
+		textReply("Child said hello from child"),
+	}}
 	tmpDir := setupTestEnv(t,
 		"[providers.anthropic]\napi_key = \"fake-key\"\n",
 		"parent-agent",
@@ -2587,10 +2922,9 @@ func TestToolObserverSubAgentNoHook(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte("name = \"child-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n"), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 	var events []ToolEvent
 	stdout, stderr := newMockStdoutStderr()
-	result, err := Run(context.Background(), Options{
+	result, err := run(context.Background(), Options{
 		AgentName: "parent-agent",
 		Workdir:   t.TempDir(),
 		Stdin:     strings.NewReader(""),
@@ -2599,15 +2933,15 @@ func TestToolObserverSubAgentNoHook(t *testing.T) {
 		ToolObserver: func(_ context.Context, ev ToolEvent) {
 			events = append(events, ev)
 		},
-	})
+	}, nestedSeam(t, prov))
 	if err != nil || result == nil {
-		t.Fatalf("Run() result = %v, error = %v, want non-nil Result and nil error", result, err)
+		t.Fatalf("run() result = %v, error = %v, want non-nil Result and nil error", result, err)
 	}
 	if result.Content != "Child said hello from child" || result.ToolCalls != 1 {
 		t.Errorf("Result Content = %q, ToolCalls = %d, want child result and 1", result.Content, result.ToolCalls)
 	}
-	if got := mock.RequestCount(); got != 3 {
-		t.Errorf("RequestCount = %d, want parent, child, parent requests", got)
+	if got := len(prov.Requests()); got != 3 {
+		t.Errorf("provider requests = %d, want parent, child, parent requests", got)
 	}
 	if len(events) != 1 {
 		t.Fatalf("observer events = %d, want 1 for call_agent", len(events))
@@ -2672,5 +3006,143 @@ func TestToolHookCancelDuringDecision(t *testing.T) {
 	}
 	if result != nil {
 		t.Errorf("Run() returned a Result after cancellation, want nil")
+	}
+}
+
+// TestRunCommandRelativePathWithSlash verifies end to end that an agent can
+// run a command containing a relative path with '/'. In axe v1.13.0 the
+// heuristic absolute-path scan refused "git checkout -b agent/run_1" because
+// it treated "/run_1" as an absolute path.
+func TestRunCommandRelativePathWithSlash(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not available")
+	}
+
+	workdir := t.TempDir()
+	if out, err := exec.Command("git", "-C", workdir, "init").CombinedOutput(); err != nil {
+		t.Fatalf("git init failed: %v\n%s", err, out)
+	}
+
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.AnthropicToolUseResponse("creating a branch", []testutil.MockToolCall{
+			{ID: "tool_1", Name: "run_command", Input: map[string]string{"command": "git checkout -b agent/run_1"}},
+		}),
+		testutil.AnthropicResponse("Done"),
+	})
+	setupTestEnv(t,
+		"[providers.anthropic]\napi_key = \"fake-key\"\n",
+		"test-agent",
+		"name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\ntools = [\"run_command\"]\n",
+	)
+	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
+	stdout, stderr := newMockStdoutStderr()
+
+	result, err := Run(context.Background(), Options{
+		AgentName: "test-agent",
+		Workdir:   workdir,
+		Stdin:     strings.NewReader(""),
+		Stdout:    stdout,
+		Stderr:    stderr,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if result.ToolCalls != 1 {
+		t.Fatalf("ToolCalls = %d, want 1", result.ToolCalls)
+	}
+	if mock.RequestCount() != 2 {
+		t.Fatalf("RequestCount = %d, want 2", mock.RequestCount())
+	}
+
+	// The tool result carried back to the model must not be a rejection.
+	if body := mock.Requests[1].Body; strings.Contains(body, "command rejected") {
+		t.Errorf("run_command result reported a rejection: %s", body)
+	}
+
+	// The branch must actually exist: the command ran.
+	if out, err := exec.Command("git", "-C", workdir, "branch", "--show-current").CombinedOutput(); err != nil {
+		t.Fatalf("git branch --show-current failed: %v\n%s", err, out)
+	} else if got := strings.TrimSpace(string(out)); got != "agent/run_1" {
+		t.Errorf("current branch = %q, want %q", got, "agent/run_1")
+	}
+}
+
+// failingWriter rejects every write, standing in for a closed stdout pipe.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
+
+// TestRun_StdoutWriteFailureSkipsMemory pins that a reply the caller never
+// received is not committed to memory, for each stdout projection path. Run's
+// return value is unchanged by the write failure.
+func TestRun_StdoutWriteFailureSkipsMemory(t *testing.T) {
+	tests := []struct {
+		name   string
+		stream bool
+		json   bool
+	}{
+		{name: "final text"},
+		{name: "json", json: true},
+		{name: "stream", stream: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", dataDir)
+			agentTOML := "name = \"test-agent\"\nmodel = \"anthropic/claude-sonnet-4-20250514\"\n"
+			if tc.stream {
+				agentTOML += "stream = true\n"
+			}
+			agentTOML += "\n[memory]\nenabled = true\n"
+			setupTestEnv(t, "[providers.anthropic]\napi_key = \"fake-key\"\n", "test-agent", agentTOML)
+
+			prov := &seamProvider{replies: []seamReply{textReply("unseen reply")}}
+			_, stderr := newMockStdoutStderr()
+			result, err := run(context.Background(), Options{
+				AgentName: "test-agent",
+				Prompt:    "do something",
+				Stdin:     strings.NewReader(""),
+				Stdout:    failingWriter{},
+				Stderr:    stderr,
+				JSON:      tc.json,
+			}, nestedSeam(t, prov))
+			if err != nil {
+				t.Fatalf("run() error = %v, want the stdout failure to leave the return unchanged", err)
+			}
+			if result == nil || result.Content != "unseen reply" {
+				t.Fatalf("result = %+v, want the reply", result)
+			}
+			if tc.stream && prov.StreamCalls() != 1 {
+				t.Fatalf("stream calls = %d, want 1", prov.StreamCalls())
+			}
+			memPath := filepath.Join(dataDir, "axe", "memory", "test-agent.md")
+			if _, statErr := os.Stat(memPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("memory was committed although stdout rejected the reply: Stat error = %v", statErr)
+			}
+		})
+	}
+}
+
+// assertFollowUp checks a follow-up request's complete conversation: the
+// original user message, one assistant tool call with callID and toolName, and
+// one successful tool result for that callID with wantResult.
+func assertFollowUp(t *testing.T, label string, msgs []provider.Message, wantUser, callID, toolName, wantResult string) {
+	t.Helper()
+	if len(msgs) != 3 {
+		t.Errorf("%s: %d messages, want user/assistant/tool: %+v", label, len(msgs), msgs)
+		return
+	}
+	if msgs[0].Role != "user" || msgs[0].Content != wantUser {
+		t.Errorf("%s: first message = %+v, want the original user message %q", label, msgs[0], wantUser)
+	}
+	if msgs[1].Role != "assistant" || len(msgs[1].ToolCalls) != 1 || msgs[1].ToolCalls[0].ID != callID || msgs[1].ToolCalls[0].Name != toolName {
+		t.Errorf("%s: assistant message = %+v, want one %s call with ID %q", label, msgs[1], toolName, callID)
+	}
+	if msgs[2].Role != "tool" || len(msgs[2].ToolResults) != 1 {
+		t.Errorf("%s: tool message = %+v, want one tool result", label, msgs[2])
+		return
+	}
+	if r := msgs[2].ToolResults[0]; r.CallID != callID || r.IsError || r.Content != wantResult {
+		t.Errorf("%s: tool result = %+v, want a successful result for %q with %q", label, r, callID, wantResult)
 	}
 }

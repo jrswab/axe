@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,6 +34,7 @@ func init() {
 	runCmd.Flags().String("skill", "", "Override the agent's default skill path")
 	runCmd.Flags().String("workdir", "", "Override the working directory")
 	runCmd.Flags().String("agents-dir", "", "Additional agents directory to search before global config")
+	runCmd.Flags().Bool("trust-project-agents", false, "Trust auto-discovered project agent configs (<cwd>/axe/agents, <workdir>/axe/agents); restores full behavior")
 	runCmd.Flags().String("model", "", "Override the model (provider/model-name format)")
 	runCmd.Flags().Int("timeout", 120, "Request timeout in seconds")
 	runCmd.Flags().Bool("dry-run", false, "Show resolved context without calling the LLM")
@@ -52,6 +52,7 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	agentName := args[0]
 
 	flagAgentsDir, _ := cmd.Flags().GetString("agents-dir")
+	trustProjectAgents, _ := cmd.Flags().GetBool("trust-project-agents")
 	var agentsDirs []string
 	if flagAgentsDir != "" {
 		agentsDirs = append(agentsDirs, flagAgentsDir)
@@ -78,19 +79,20 @@ func runAgent(cmd *cobra.Command, args []string) error {
 	maxTokensChanged := cmd.Flags().Changed("max-tokens")
 
 	opts := runner.Options{
-		AgentName:     agentName,
-		AgentsDirs:    agentsDirs,
-		Model:         flagModel,
-		Skill:         flagSkill,
-		Workdir:       flagWorkdir,
-		Prompt:        flagPrompt,
-		ArtifactDir:   artifactDir,
-		KeepArtifacts: keepArtifacts,
-		DryRun:        dryRun,
-		Verbose:       verbose,
-		JSON:          jsonOutput,
-		Stdout:        cmd.OutOrStdout(),
-		Stderr:        cmd.ErrOrStderr(),
+		AgentName:          agentName,
+		AgentsDirs:         agentsDirs,
+		TrustProjectAgents: trustProjectAgents,
+		Model:              flagModel,
+		Skill:              flagSkill,
+		Workdir:            flagWorkdir,
+		Prompt:             flagPrompt,
+		ArtifactDir:        artifactDir,
+		KeepArtifacts:      keepArtifacts,
+		DryRun:             dryRun,
+		Verbose:            verbose,
+		JSON:               jsonOutput,
+		Stdout:             cmd.OutOrStdout(),
+		Stderr:             cmd.ErrOrStderr(),
 	}
 
 	if timeoutChanged {
@@ -229,48 +231,19 @@ func mapRunnerError(err error) error {
 		return &ExitError{Code: 4, Err: err}
 	}
 	if cat, ok := runner.ProviderCategory(err); ok {
-		switch cat {
-		case provider.ErrCategoryAuth, provider.ErrCategoryRateLimit,
-			provider.ErrCategoryTimeout, provider.ErrCategoryOverloaded,
-			provider.ErrCategoryServer:
-			return &ExitError{Code: 3, Err: err}
-		}
+		return &ExitError{Code: providerErrorExitCode(cat), Err: err}
 	}
 	return &ExitError{Code: 1, Err: err}
 }
 
-// parseModel splits a "provider/model-name" string into provider and model parts.
-func parseModel(model string) (providerName, modelName string, err error) {
-	idx := strings.Index(model, "/")
-	if idx < 0 {
-		return "", "", fmt.Errorf("invalid model format %q: expected provider/model-name", model)
+// providerErrorExitCode maps a provider error category to an exit code: 3
+// for auth, rate-limit, timeout, overloaded and server errors, 1 otherwise.
+func providerErrorExitCode(cat provider.ErrorCategory) int {
+	switch cat {
+	case provider.ErrCategoryAuth, provider.ErrCategoryRateLimit,
+		provider.ErrCategoryTimeout, provider.ErrCategoryOverloaded,
+		provider.ErrCategoryServer:
+		return 3
 	}
-
-	providerName = model[:idx]
-	modelName = model[idx+1:]
-
-	if providerName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty provider", model)
-	}
-	if modelName == "" {
-		return "", "", fmt.Errorf("invalid model format %q: empty model name", model)
-	}
-
-	return providerName, modelName, nil
-}
-
-// mapProviderError converts a provider error to an ExitError with the correct exit code.
-func mapProviderError(err error) error {
-	var provErr *provider.ProviderError
-	if errors.As(err, &provErr) {
-		switch provErr.Category {
-		case provider.ErrCategoryAuth, provider.ErrCategoryRateLimit,
-			provider.ErrCategoryTimeout, provider.ErrCategoryOverloaded,
-			provider.ErrCategoryServer:
-			return &ExitError{Code: 3, Err: provErr}
-		case provider.ErrCategoryBadRequest:
-			return &ExitError{Code: 1, Err: provErr}
-		}
-	}
-	return &ExitError{Code: 1, Err: err}
+	return 1
 }

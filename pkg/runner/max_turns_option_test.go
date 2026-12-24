@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jrswab/axe/internal/provider"
 	"github.com/jrswab/axe/internal/testutil"
 )
 
@@ -139,17 +140,20 @@ tools = ["list_directory"]
 }
 
 func TestMaxTurnsOption_SubAgentNotInherited(t *testing.T) {
-	responses := []testutil.MockLLMResponse{
-		testutil.AnthropicToolUseResponse("Delegating", []testutil.MockToolCall{
-			{ID: "tool_1", Name: "call_agent", Input: map[string]string{"agent": "child-agent", "task": "say hello"}},
-		}),
+	replies := []seamReply{toolReply("Delegating", provider.ToolCall{
+		ID: "tool_1", Name: "call_agent",
+		Arguments: map[string]string{"agent": "child-agent", "task": "say hello"},
+	})}
+	for i := 0; i < 3; i++ {
+		replies = append(replies, toolReply("Tool call", provider.ToolCall{
+			ID: fmt.Sprintf("tool_%d", i), Name: "list_directory", Arguments: map[string]string{"path": "."},
+		}))
 	}
-	responses = append(responses, maxTurnsToolResponses(3)...)
-	responses = append(responses,
-		testutil.AnthropicResponse("child done"),
-		testutil.AnthropicResponse("parent done"),
+	replies = append(replies,
+		textReply("child done"),
+		textReply("parent done"),
 	)
-	mock := testutil.NewMockLLMServer(t, responses)
+	prov := &seamProvider{replies: replies}
 
 	tmpDir := setupTestEnv(t,
 		`[providers.anthropic]
@@ -170,29 +174,30 @@ tools = ["list_directory"]
 	if err := os.WriteFile(childPath, []byte(childTOML), 0644); err != nil {
 		t.Fatalf("failed to write child agent: %v", err)
 	}
-	t.Setenv("AXE_ANTHROPIC_BASE_URL", mock.URL())
 
 	stdout, stderr := newMockStdoutStderr()
-	_, err := Run(context.Background(), Options{
+	_, err := run(context.Background(), Options{
 		AgentName: "parent-agent",
+		Stdin:     strings.NewReader(""),
 		Stdout:    stdout,
 		Stderr:    stderr,
 		MaxTurns:  2,
-	})
+	}, nestedSeam(t, prov))
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("run() error = %v", err)
 	}
-	if got := mock.RequestCount(); got != 6 {
-		t.Fatalf("RequestCount = %d, want 6", got)
+	requests := prov.Requests()
+	if got := len(requests); got != 6 {
+		t.Fatalf("provider requests = %d, want 6", got)
 	}
-	if !strings.Contains(mock.Requests[5].Body, "child done") {
-		t.Errorf("parent request missing child result: %s", mock.Requests[5].Body)
+	if !strings.Contains(toolResultText(requests[5]), "child done") {
+		t.Errorf("parent request missing child result: %+v", requests[5].Messages)
 	}
-	if strings.Contains(mock.Requests[5].Body, "sub-agent exceeded maximum conversation turns") {
-		t.Errorf("parent request contains child turn-limit error: %s", mock.Requests[5].Body)
+	if strings.Contains(requestText(requests[5]), "exceeded maximum conversation turns") {
+		t.Errorf("parent request contains child turn-limit error: %+v", requests[5].Messages)
 	}
-	if !strings.Contains(mock.Requests[0].Body, "call_agent") {
-		t.Errorf("parent request missing call_agent tool: %s", mock.Requests[0].Body)
+	if !containsTool(requests[0], "call_agent") {
+		t.Errorf("parent request missing call_agent tool: %+v", requests[0].Tools)
 	}
 }
 

@@ -3,6 +3,7 @@ package tool
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -72,7 +73,8 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		}
 	}
 
-	// Directory rejection.
+	// Directory rejection before the O_RDWR open (an O_RDWR open of a
+	// directory fails with the raw EISDIR error instead of this message).
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return provider.ToolResult{
@@ -85,6 +87,49 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: "path is a directory, not a file",
+			IsError: true,
+		}
+	}
+
+	// @anchor:tool-io:file-open Open the validated path once with O_NOFOLLOW
+	// on the final component, re-verify the opened file's real path (see
+	// openValidatedNoFollow), and read and write through that descriptor, so
+	// an external process cannot race the validate-then-open gap between the
+	// read and the write.
+	file, err := openValidatedNoFollow(ec.Workdir, resolved, os.O_RDWR|nonBlockFlag(), 0)
+	if err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && !result.IsError {
+			result.IsError = true
+			result.Content = fmt.Sprintf("failed to close file: %v", closeErr)
+		}
+	}()
+
+	info, err = file.Stat()
+	if err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	if info.IsDir() {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: "path is a directory, not a file",
+			IsError: true,
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: fmt.Sprintf("path is not a regular file (mode %s); only regular files can be edited", info.Mode()),
 			IsError: true,
 		}
 	}
@@ -103,7 +148,7 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 	newString := call.Arguments["new_string"]
 
 	// Read file contents.
-	data, err := os.ReadFile(resolved)
+	data, err := io.ReadAll(file)
 	if err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
@@ -156,8 +201,17 @@ func editFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContext
 		replaced = 1
 	}
 
-	// Write file back.
-	if err := os.WriteFile(resolved, []byte(newContent), 0o644); err != nil {
+	// Write the replacement back through the already-verified descriptor:
+	// truncate only after the real-path re-verification passed, so a caught
+	// race can never truncate a file outside the working directory.
+	if err := file.Truncate(0); err != nil {
+		return provider.ToolResult{
+			CallID:  call.ID,
+			Content: err.Error(),
+			IsError: true,
+		}
+	}
+	if _, err := file.WriteAt([]byte(newContent), 0); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: err.Error(),

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/provider"
@@ -14,7 +15,11 @@ import (
 )
 
 // resolveWritePath validates and resolves a write path relative to baseDir.
-// It creates parent directories and checks for symlink escapes.
+// It creates parent directories and checks for symlink escapes. The returned
+// path is the one to open: when the final component is a symlink that stays
+// inside the root, the symlink's fully resolved write target is returned, so
+// the caller's O_NOFOLLOW open applies to the final non-symlink component;
+// otherwise the resolved path itself is returned.
 func resolveWritePath(baseDir, path string) (resolved string, err error) {
 	if path == "" {
 		return "", errors.New("path is required")
@@ -24,14 +29,64 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", errors.New("absolute paths are not allowed")
 	}
 
-	cleanBase := filepath.Clean(baseDir)
+	// Anchor the base to an absolute path so every containment check below
+	// compares absolute, symlink-resolved paths: EvalSymlinks returns absolute
+	// targets for absolute symlinks, which never match a relative base.
+	cleanBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", err
+	}
 	resolved = filepath.Clean(filepath.Join(cleanBase, path))
 
 	if !isWithinDir(resolved, cleanBase) {
 		return "", errors.New("path escapes workdir")
 	}
 
+	evalBase, err := filepath.EvalSymlinks(cleanBase)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		// The configured workdir does not exist yet: create it (with any
+		// missing parents) so the containment checks below can resolve it.
+		// The relative target already passed the escape check above.
+		if mkErr := os.MkdirAll(cleanBase, 0o755); mkErr != nil {
+			return "", mkErr
+		}
+		if evalBase, err = filepath.EvalSymlinks(cleanBase); err != nil {
+			return "", err
+		}
+	}
+
 	parent := filepath.Dir(resolved)
+
+	// Verify existing ancestor components are not symlinks escaping the
+	// root BEFORE creating any directories, so a symlinked directory
+	// cannot cause nested directories to be created outside the root.
+	if rel := strings.TrimPrefix(strings.TrimPrefix(parent, cleanBase), string(filepath.Separator)); rel != "" {
+		dir := cleanBase
+		for _, comp := range strings.Split(rel, string(filepath.Separator)) {
+			dir = filepath.Join(dir, comp)
+			info, err := os.Lstat(dir)
+			if err != nil {
+				// First nonexistent component; nothing deeper exists yet.
+				break
+			}
+			if info.Mode()&os.ModeSymlink != 0 {
+				target, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					return "", err
+				}
+				if !isWithinDir(target, evalBase) {
+					return "", errors.New("path escapes workdir")
+				}
+			}
+			if dir == parent {
+				break
+			}
+		}
+	}
+
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return "", err
 	}
@@ -41,16 +96,131 @@ func resolveWritePath(baseDir, path string) (resolved string, err error) {
 		return "", err
 	}
 
-	evalBase, err := filepath.EvalSymlinks(cleanBase)
-	if err != nil {
-		return "", err
-	}
-
 	if !isWithinDir(evalParent, evalBase) {
 		return "", errors.New("path escapes workdir")
 	}
 
+	// A pre-existing symlink at the final path component is written through
+	// only when its target stays inside the root; its target may not exist
+	// yet, in which case the write creates it. Return the resolved target as
+	// the open path so the O_NOFOLLOW open below never follows a symlink.
+	info, err := os.Lstat(resolved)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		target, err := writeTarget(resolved)
+		if err != nil {
+			return "", err
+		}
+		if !isWithinDir(target, evalBase) {
+			return "", errors.New("path escapes workdir")
+		}
+		return target, nil
+	}
+
 	return resolved, nil
+}
+
+// maxSymlinkHops bounds the symlinks writeTarget follows.
+const maxSymlinkHops = 40
+
+// writeTarget returns the absolute, symlink-resolved path that os.WriteFile
+// writes when given path. It walks the path the way the OS does: starting from
+// the physically resolved parent directory, it takes one component at a time,
+// applies ".." to the directory actually reached so far, and splices each
+// symlink's target into the remaining components. Lexically cleaning a link
+// target first would be wrong: "pivot/../victim" names pivot's real parent,
+// not the link's directory. Unlike filepath.EvalSymlinks, a missing final
+// component is allowed, because os.WriteFile creates it.
+func writeTarget(path string) (string, error) {
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	pending := []string{filepath.Base(path)}
+	hops := 0
+	for len(pending) > 0 {
+		comp := pending[0]
+		pending = pending[1:]
+		switch comp {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+
+		next := filepath.Join(dir, comp)
+		info, err := os.Lstat(next)
+		if errors.Is(err, os.ErrNotExist) && len(pending) == 0 {
+			return next, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			if len(pending) > 0 && !info.IsDir() {
+				return "", fmt.Errorf("%s: not a directory", next)
+			}
+			dir = next
+			continue
+		}
+
+		hops++
+		if hops > maxSymlinkHops {
+			return "", errors.New("too many levels of symbolic links")
+		}
+		link, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(link) {
+			vol := filepath.VolumeName(link)
+			dir = vol + string(filepath.Separator)
+			link = link[len(vol):]
+		}
+		pending = append(strings.FieldsFunc(link, func(r rune) bool { return r < utf8.RuneSelf && os.IsPathSeparator(uint8(r)) }), pending...)
+	}
+	return dir, nil
+}
+
+// @anchor:tool-io:file-open Write through an O_NOFOLLOW open of the
+// validated target (see openValidatedNoFollow): create the file without
+// truncating, re-verify the opened file's real path stays inside the root,
+// and only then truncate and write, so a race caught by verification can
+// never write content outside the working directory.
+func writeThroughVerifiedOpen(baseDir, target string, data []byte) (err error) {
+	f, err := openValidatedNoFollow(baseDir, target, os.O_WRONLY|os.O_CREATE|nonBlockFlag(), 0o644)
+	if err != nil {
+		// A write-only O_NONBLOCK open of a FIFO with no reader fails with
+		// ENXIO before there is an fd to Stat; map it to the same actionable
+		// non-regular-file error as the f.Stat check below.
+		if isNoReaderError(err) {
+			if info, statErr := os.Lstat(target); statErr == nil && !info.Mode().IsRegular() {
+				return fmt.Errorf("path is not a regular file (mode %s); only regular files can be written", info.Mode())
+			}
+		}
+		return err
+	}
+	defer func() {
+		if closeErr := f.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("failed to close file: %w", closeErr)
+		}
+	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("path is not a regular file (mode %s); only regular files can be written", info.Mode())
+	}
+
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.WriteAt(data, 0); err != nil {
+		return err
+	}
+	return nil
 }
 
 // writeFileEntry returns the ToolEntry for the write_file tool.
@@ -122,7 +292,7 @@ func writeFileExecute(ctx context.Context, call provider.ToolCall, ec ExecContex
 
 	// Write file.
 	data := []byte(content)
-	if err := os.WriteFile(resolved, data, 0o644); err != nil {
+	if err := writeThroughVerifiedOpen(ec.Workdir, resolved, data); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
 			Content: err.Error(),
@@ -162,10 +332,10 @@ func writeFileArtifact(ctx context.Context, call provider.ToolCall, ec ExecConte
 	data := []byte(content)
 
 	// Write file.
-	if err := os.WriteFile(resolved, data, 0o644); err != nil {
+	if err := writeThroughVerifiedOpen(ec.ArtifactDir, resolved, data); err != nil {
 		return provider.ToolResult{
 			CallID:  call.ID,
-			Content: err.Error(),
+			Content: rewriteArtifactError(err.Error()),
 			IsError: true,
 		}
 	}

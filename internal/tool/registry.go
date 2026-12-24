@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/jrswab/axe/internal/artifact"
 	"github.com/jrswab/axe/internal/provider"
@@ -12,7 +13,11 @@ import (
 
 // ExecContext holds the minimal context needed by generic tool executors.
 type ExecContext struct {
-	Workdir              string
+	Workdir string
+	// CommandEnv holds KEY=VALUE pairs appended after sandboxEnv for tools that
+	// start processes. Values may be credentials; command output can contain them.
+	CommandEnv           []string
+	CommandSandbox       bool
 	Stderr               io.Writer
 	Verbose              bool
 	AllowedHosts         []string
@@ -45,6 +50,16 @@ func NewRegistry() *Registry {
 // If a tool with the same name already exists, it is silently replaced.
 func (r *Registry) Register(name string, entry ToolEntry) {
 	r.entries[name] = entry
+}
+
+// Keep removes every tool not listed in names, so that Dispatch can only run
+// tools the agent declares.
+func (r *Registry) Keep(names []string) {
+	for name := range r.entries {
+		if !slices.Contains(names, name) {
+			delete(r.entries, name)
+		}
+	}
 }
 
 // Has returns true if a tool with the given name exists in the registry.
@@ -91,7 +106,7 @@ func (r *Registry) Dispatch(ctx context.Context, call provider.ToolCall, ec Exec
 }
 
 // RegisterAll registers all implemented tool entries into the given registry.
-// Both cmd/run.go and ExecuteCallAgent call this after NewRegistry().
+// The runner calls this after NewRegistry() for every Agent Run.
 // Future milestones add lines here — no call-site changes needed.
 // Safe to call multiple times (Register silently replaces duplicates).
 func RegisterAll(r *Registry) {
@@ -102,4 +117,10 @@ func RegisterAll(r *Registry) {
 	r.Register(toolname.RunCommand, runCommandEntry())
 	r.Register(toolname.URLFetch, urlFetchEntry())
 	r.Register(toolname.WebSearch, webSearchEntry())
+	// @anchor:context-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.ContextSearch, contextSearchEntry())
+	// @anchor:searchapi-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.SearchAPISearch, searchAPISearchEntry())
+	// @anchor:tinyfish-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.TinyFishSearch, tinyfishSearchEntry())
 }

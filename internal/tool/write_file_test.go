@@ -3,6 +3,7 @@ package tool
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -725,5 +726,436 @@ func TestWriteFile_Artifact(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWriteFile_Artifact_FinalSymlinkEscapeRejected pins that a pre-existing
+// symlink at the final file path is rejected when it points outside the
+// artifact dir, and the external target is left untouched.
+func TestWriteFile_Artifact_FinalSymlinkEscapeRejected(t *testing.T) {
+	tmpdir := t.TempDir()
+	artifactDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	outsideFile := filepath.Join(outsideDir, "target.txt")
+	if err := os.WriteFile(outsideFile, []byte("external"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-existing symlink at the final component: artifactDir/link.txt -> outsideDir/target.txt
+	if err := os.Symlink(outsideFile, filepath.Join(artifactDir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := artifact.NewTracker()
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-symlink-final",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "link.txt", "content": "new content", "artifact": "true"},
+	}, ExecContext{
+		Workdir:         tmpdir,
+		ArtifactDir:     artifactDir,
+		ArtifactTracker: tracker,
+	})
+
+	if !result.IsError {
+		t.Fatalf("expected error for final symlink escaping the artifact dir, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "path escapes artifact directory") {
+		t.Errorf("Content %q should contain 'path escapes artifact directory'", result.Content)
+	}
+
+	// The external target must be untouched.
+	data, err := os.ReadFile(outsideFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "external" {
+		t.Errorf("external target content: got %q, want %q (symlink at final component must not be written through)", string(data), "external")
+	}
+	if len(tracker.Entries()) != 0 {
+		t.Errorf("expected 0 tracker entries, got %d", len(tracker.Entries()))
+	}
+}
+
+// TestWriteFile_Artifact_SymlinkedDirEscapeRejected pins that a pre-existing
+// symlinked subdirectory pointing outside the artifact dir is rejected without
+// creating nested directories outside the root: containment is checked before
+// any directory creation.
+func TestWriteFile_Artifact_SymlinkedDirEscapeRejected(t *testing.T) {
+	tmpdir := t.TempDir()
+	artifactDir := t.TempDir()
+	outsideDir := t.TempDir()
+
+	// Pre-existing symlinked subdirectory: artifactDir/linkdir -> outsideDir
+	if err := os.Symlink(outsideDir, filepath.Join(artifactDir, "linkdir")); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := artifact.NewTracker()
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-symlink-dir",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "linkdir/nested/deep.txt", "content": "bad", "artifact": "true"},
+	}, ExecContext{
+		Workdir:         tmpdir,
+		ArtifactDir:     artifactDir,
+		ArtifactTracker: tracker,
+	})
+
+	if !result.IsError {
+		t.Fatalf("expected error for symlinked dir escaping the artifact dir, got success: %s", result.Content)
+	}
+	if !strings.Contains(result.Content, "path escapes artifact directory") {
+		t.Errorf("Content %q should contain 'path escapes artifact directory'", result.Content)
+	}
+
+	// No nested directories may have been created outside the root.
+	if _, err := os.Stat(filepath.Join(outsideDir, "nested")); err == nil {
+		t.Error("nested directory was created outside the artifact dir via the symlink before containment was checked")
+	}
+	if _, err := os.Stat(filepath.Join(artifactDir, "linkdir", "nested")); err == nil {
+		t.Error("nested directory should not exist")
+	}
+	if len(tracker.Entries()) != 0 {
+		t.Errorf("expected 0 tracker entries, got %d", len(tracker.Entries()))
+	}
+}
+
+// TestWriteFile_CreatesMissingWorkdir pins that a write into a configured
+// workdir that does not exist yet creates the workdir (with any missing
+// parents) and writes the file, instead of failing the symlink-resolution
+// step on the missing base.
+func TestWriteFile_CreatesMissingWorkdir(t *testing.T) {
+	tmpdir := t.TempDir()
+	workdir := filepath.Join(tmpdir, "missing", "workdir")
+
+	entry := writeFileEntry()
+	result := entry.Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-missing-wd",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "note.txt", "content": "created"},
+	}, ExecContext{Workdir: workdir})
+
+	if result.IsError {
+		t.Fatalf("unexpected error writing into a missing workdir: %s", result.Content)
+	}
+	data, err := os.ReadFile(filepath.Join(workdir, "note.txt"))
+	if err != nil {
+		t.Fatalf("failed to read written file: %v", err)
+	}
+	if string(data) != "created" {
+		t.Errorf("file content: got %q, want %q", string(data), "created")
+	}
+}
+
+// TestWriteFile_RelativeWorkdirSymlinks checks that a relative workdir compares
+// symlink targets in absolute form: absolute symlinks into the workdir are
+// allowed, and absolute symlinks out of it are still rejected.
+func TestWriteFile_RelativeWorkdirSymlinks(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, absWork, outside string)
+		path    string
+		wantErr bool
+		check   string // file (relative to absWork or outside) that must hold "data"
+		outside bool
+	}{
+		{
+			name: "final symlink to absolute target inside workdir",
+			setup: func(t *testing.T, absWork, _ string) {
+				target := filepath.Join(absWork, "target.txt")
+				if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(absWork, "link.txt")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:  "link.txt",
+			check: "target.txt",
+		},
+		{
+			name: "ancestor symlink to absolute directory inside workdir",
+			setup: func(t *testing.T, absWork, _ string) {
+				real := filepath.Join(absWork, "real")
+				if err := os.Mkdir(real, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(real, filepath.Join(absWork, "alias")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:  "alias/out.txt",
+			check: "real/out.txt",
+		},
+		{
+			name: "final symlink to absolute target outside workdir",
+			setup: func(t *testing.T, absWork, outside string) {
+				target := filepath.Join(outside, "escape.txt")
+				if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, filepath.Join(absWork, "link.txt")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			path:    "link.txt",
+			wantErr: true,
+			check:   "escape.txt",
+			outside: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			t.Chdir(root)
+			if err := os.Mkdir("work", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			absWork := filepath.Join(root, "work")
+			tc.setup(t, absWork, outside)
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-rel",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": tc.path, "content": "data"},
+			}, ExecContext{Workdir: "work"})
+
+			checkPath := filepath.Join(absWork, tc.check)
+			if tc.outside {
+				checkPath = filepath.Join(outside, tc.check)
+			}
+			if tc.wantErr {
+				if !result.IsError || !strings.Contains(result.Content, "path escapes workdir") {
+					t.Fatalf("result = %+v, want path escapes workdir error", result)
+				}
+				if got, _ := os.ReadFile(checkPath); string(got) != "old" {
+					t.Fatalf("file outside the workdir was changed: %q", got)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			got, err := os.ReadFile(checkPath)
+			if err != nil {
+				t.Fatalf("read %s: %v", checkPath, err)
+			}
+			if string(got) != "data" {
+				t.Fatalf("content = %q, want %q", got, "data")
+			}
+		})
+	}
+}
+
+// TestWriteFile_SymlinkToMissingTarget pins that a final-component symlink
+// whose target does not exist yet is written through when the target would be
+// created inside the root, and rejected when it would land outside, including
+// through a chain whose middle link dangles out of the root.
+func TestWriteFile_SymlinkToMissingTarget(t *testing.T) {
+	tests := []struct {
+		name     string
+		artifact bool
+		// link returns the symlink's target, given the root and an outside dir.
+		link func(t *testing.T, root, outside string) string
+		// want is the file that must hold "data" (accepted) or must not exist
+		// (rejected), given the root and outside dir.
+		want    func(root, outside string) string
+		wantErr string
+	}{
+		{
+			name: "relative target inside workdir",
+			link: func(*testing.T, string, string) string { return "target.txt" },
+			want: func(root, _ string) string { return filepath.Join(root, "target.txt") },
+		},
+		{
+			name: "absolute target inside workdir",
+			link: func(_ *testing.T, root, _ string) string { return filepath.Join(root, "sub", "target.txt") },
+			want: func(root, _ string) string { return filepath.Join(root, "sub", "target.txt") },
+		},
+		{
+			name:     "relative target inside artifact dir",
+			artifact: true,
+			link:     func(*testing.T, string, string) string { return "target.txt" },
+			want:     func(root, _ string) string { return filepath.Join(root, "target.txt") },
+		},
+		{
+			name:    "missing target outside workdir",
+			link:    func(_ *testing.T, _, outside string) string { return filepath.Join(outside, "escape.txt") },
+			want:    func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr: "path escapes workdir",
+		},
+		{
+			name: "chain through a dangling link outside workdir",
+			link: func(t *testing.T, root, outside string) string {
+				if err := os.Symlink(filepath.Join(outside, "escape.txt"), filepath.Join(root, "hop")); err != nil {
+					t.Fatal(err)
+				}
+				return "hop"
+			},
+			want:    func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr: "path escapes workdir",
+		},
+		{
+			name:     "missing target outside artifact dir",
+			artifact: true,
+			link:     func(_ *testing.T, _, outside string) string { return filepath.Join(outside, "escape.txt") },
+			want:     func(_, outside string) string { return filepath.Join(outside, "escape.txt") },
+			wantErr:  "path escapes artifact directory",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			workdir, artifactDir, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			root := workdir
+			if tc.artifact {
+				root = artifactDir
+			}
+			if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.link(t, root, outside), filepath.Join(root, "link.txt")); err != nil {
+				t.Fatal(err)
+			}
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-dangling",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": "link.txt", "content": "data", "artifact": fmt.Sprint(tc.artifact)},
+			}, ExecContext{Workdir: workdir, ArtifactDir: artifactDir, ArtifactTracker: artifact.NewTracker()})
+
+			want := tc.want(root, outside)
+			if tc.wantErr != "" {
+				if !result.IsError || !strings.Contains(result.Content, tc.wantErr) {
+					t.Fatalf("result = %+v, want %q", result, tc.wantErr)
+				}
+				if _, err := os.Lstat(want); !os.IsNotExist(err) {
+					t.Fatalf("a file was created outside the root at %s (Lstat err %v)", want, err)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			if got, err := os.ReadFile(want); err != nil || string(got) != "data" {
+				t.Fatalf("target %s = %q (err %v), want %q", want, got, err, "data")
+			}
+		})
+	}
+}
+
+// TestWriteFile_SymlinkDotDotResolvesPhysically pins that ".." inside a
+// symlink's target applies to the directory the OS actually reaches, not to
+// the link text: a ".." after a symlinked directory, or a relative link reached
+// through a directory alias, must be judged by where os.WriteFile writes.
+func TestWriteFile_SymlinkDotDotResolvesPhysically(t *testing.T) {
+	tests := []struct {
+		name string
+		// setup builds links under root and returns the write_file path.
+		setup func(t *testing.T, root, outside string)
+		path  string
+		// want is where the OS would write; it must hold "data" when accepted
+		// and must not exist when rejected.
+		want    func(root, outside string) string
+		wantErr bool
+	}{
+		{
+			name: "dot-dot after a symlinked directory pointing outside",
+			setup: func(t *testing.T, root, outside string) {
+				mustMkdir(t, filepath.Join(outside, "sub"))
+				mustSymlink(t, filepath.Join(outside, "sub"), filepath.Join(root, "pivot"))
+				mustSymlink(t, "pivot/../victim", filepath.Join(root, "x"))
+			},
+			path:    "x",
+			want:    func(_, outside string) string { return filepath.Join(outside, "victim") },
+			wantErr: true,
+		},
+		{
+			name: "relative link reached through a directory alias",
+			setup: func(t *testing.T, root, _ string) {
+				mustSymlink(t, root, filepath.Join(root, "alias"))
+				mustSymlink(t, "../outside/victim", filepath.Join(root, "link"))
+			},
+			path:    "alias/link",
+			want:    func(_, outside string) string { return filepath.Join(outside, "victim") },
+			wantErr: true,
+		},
+		{
+			name: "dot-dot after a symlinked directory staying inside",
+			setup: func(t *testing.T, root, _ string) {
+				mustMkdir(t, filepath.Join(root, "real", "sub"))
+				mustSymlink(t, filepath.Join(root, "real", "sub"), filepath.Join(root, "pivot"))
+				mustSymlink(t, "pivot/../victim", filepath.Join(root, "x"))
+			},
+			path: "x",
+			want: func(root, _ string) string { return filepath.Join(root, "real", "victim") },
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root, outside := filepath.Join(base, "root"), filepath.Join(base, "outside")
+			mustMkdir(t, root)
+			mustMkdir(t, outside)
+			tc.setup(t, root, outside)
+
+			result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+				ID:        "wf-dotdot",
+				Name:      "write_file",
+				Arguments: map[string]string{"path": tc.path, "content": "data"},
+			}, ExecContext{Workdir: root})
+
+			want := tc.want(root, outside)
+			if tc.wantErr {
+				if !result.IsError || !strings.Contains(result.Content, "path escapes workdir") {
+					t.Fatalf("result = %+v, want path escapes workdir", result)
+				}
+				if _, err := os.Lstat(want); !os.IsNotExist(err) {
+					t.Fatalf("a file was written outside the workdir at %s (Lstat err %v)", want, err)
+				}
+				return
+			}
+			if result.IsError {
+				t.Fatalf("unexpected error: %s", result.Content)
+			}
+			if got, err := os.ReadFile(want); err != nil || string(got) != "data" {
+				t.Fatalf("target %s = %q (err %v), want %q", want, got, err, "data")
+			}
+		})
+	}
+}
+
+func mustMkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestWriteFile_SymlinkLoopRejected pins that a final-component symlink loop
+// ends in an error instead of walking forever.
+func TestWriteFile_SymlinkLoopRejected(t *testing.T) {
+	root := t.TempDir()
+	mustSymlink(t, "b", filepath.Join(root, "a"))
+	mustSymlink(t, "a", filepath.Join(root, "b"))
+
+	result := writeFileEntry().Execute(context.Background(), provider.ToolCall{
+		ID:        "wf-loop",
+		Name:      "write_file",
+		Arguments: map[string]string{"path": "a", "content": "data"},
+	}, ExecContext{Workdir: root})
+	if !result.IsError || !strings.Contains(result.Content, "too many levels of symbolic links") {
+		t.Fatalf("result = %+v, want a symlink loop error", result)
 	}
 }

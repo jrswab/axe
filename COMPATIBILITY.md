@@ -34,6 +34,12 @@ This file is the compatibility promise for axe v1 releases. It follows Go 1 styl
 - The zero value of every new key or field keeps today's behavior.
 - No GODEBUG-style switch is used in v1.
 
+## Diagnostic output
+
+- Human-readable stderr diagnostics, including `--verbose` output, are not part of the compatibility contract. Their wording, lines, and order may change in any v1 release.
+- Output enabled by `--verbose` (`Options.Verbose`) is already opt-in, so new verbose diagnostics need no new TOML key or `Options` field.
+- Scripts should read `--json` fields, not stderr text.
+
 ## Enforcement
 
 - `make apidiff` compares `pkg/runner` against the `v1.11.0` tag. It runs in `make check` and in the `apidiff` CI job in `.github/workflows/go.yml`.
@@ -48,7 +54,8 @@ This file is the compatibility promise for axe v1 releases. It follows Go 1 styl
 
 ## Recorded exceptions
 
-The temperature change shipped before this policy; the Go minimum increase was introduced alongside it and its floor patched in this repair. Both exceptions are recorded here and are not reverted.
+The temperature change shipped before this policy; the Go minimum increase was introduced alongside it and its floor patched in this repair. These exceptions are recorded here and are not reverted.
 
 1. **1.11.0 `temperature = 0` behavior change.** OpenAI and Atlas Cloud send `"temperature": 0` when agent TOML sets `temperature = 0`. This shipped in a minor release with no opt-out. See the 1.11.0 entry in `CHANGELOG.md`.
 2. **Minimum Go raised to 1.26.11.** Milestone 000 raised the `go` directive to 1.26.0; this repair raises it to 1.26.11. Without an explicit `toolchain` directive, the `go` directive implies a `go1.26.11` toolchain preference. The prior minimum was 1.25.0. Importers using a Go version older than 1.26.11 cannot build `pkg/runner` without switching toolchains.
+3. **Untrusted auto-discovered project agent configs by default.** Configs auto-discovered from `<cwd>/axe/agents/` and `<workdir>/axe/agents/` (including sub-agents) are untrusted by default and confined to their project root; MCP header `${ENV}` expansion is rejected and MCP hosts must be public. The new `--trust-project-agents` CLI flag and `Options.TrustProjectAgents` field restore the prior behavior. This is a safe-direction deviation from "the zero value of every new field keeps today's behavior": the zero value keeps the new untrusted default, and trusted global, `--agents-dir`, and `Options.AgentsDirs` configs are unchanged.

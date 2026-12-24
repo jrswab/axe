@@ -81,6 +81,13 @@ type ParamsConfig struct {
 	ReasoningEffort string               `toml:"reasoning_effort"`
 	CacheEnabled    *bool                `toml:"cache_enabled"`
 	ResponseFormat  ResponseFormatConfig `toml:"response_format"`
+	// EmptyReplyRetries is how many times a run retries a reply with no
+	// content and no tool calls before failing. 0 (the default) keeps the
+	// pre-1.14 behaviour: such a reply ends the run successfully.
+	EmptyReplyRetries int `toml:"empty_reply_retries"`
+	// EmptyReplyMaxTokens is the output cap for a retry after a reply cut off
+	// at its token limit. 0 means double max_tokens, or 16384 when unset.
+	EmptyReplyMaxTokens int `toml:"empty_reply_max_tokens"`
 }
 
 // RetryConfig holds retry sub-configuration for an agent.
@@ -120,26 +127,27 @@ type MCPServerConfig struct {
 
 // AgentConfig represents a parsed agent TOML configuration file.
 type AgentConfig struct {
-	Name          string            `toml:"name"`
-	Description   string            `toml:"description"`
-	Model         string            `toml:"model"`
-	SystemPrompt  string            `toml:"system_prompt"`
-	Skill         string            `toml:"skill"`
-	Files         []string          `toml:"files"`
-	Workdir       string            `toml:"workdir"`
-	Timeout       int               `toml:"timeout"`
-	MaxTurns      int               `toml:"max_turns"`
-	Stream        bool              `toml:"stream"`
-	Tools         []string          `toml:"tools"`
-	AllowedHosts  []string          `toml:"allowed_hosts"`
-	MCPServers    []MCPServerConfig `toml:"mcp_servers"`
-	SubAgents     []string          `toml:"sub_agents"`
-	SubAgentsConf SubAgentsConfig   `toml:"sub_agents_config"`
-	Memory        MemoryConfig      `toml:"memory"`
-	Params        ParamsConfig      `toml:"params"`
-	Retry         RetryConfig       `toml:"retry"`
-	Budget        BudgetConfig      `toml:"budget"`
-	Artifacts     ArtifactsConfig   `toml:"artifacts"`
+	Name           string            `toml:"name"`
+	Description    string            `toml:"description"`
+	Model          string            `toml:"model"`
+	SystemPrompt   string            `toml:"system_prompt"`
+	Skill          string            `toml:"skill"`
+	Files          []string          `toml:"files"`
+	Workdir        string            `toml:"workdir"`
+	Timeout        int               `toml:"timeout"`
+	MaxTurns       int               `toml:"max_turns"`
+	Stream         bool              `toml:"stream"`
+	Tools          []string          `toml:"tools"`
+	CommandSandbox bool              `toml:"command_sandbox"`
+	AllowedHosts   []string          `toml:"allowed_hosts"`
+	MCPServers     []MCPServerConfig `toml:"mcp_servers"`
+	SubAgents      []string          `toml:"sub_agents"`
+	SubAgentsConf  SubAgentsConfig   `toml:"sub_agents_config"`
+	Memory         MemoryConfig      `toml:"memory"`
+	Params         ParamsConfig      `toml:"params"`
+	Retry          RetryConfig       `toml:"retry"`
+	Budget         BudgetConfig      `toml:"budget"`
+	Artifacts      ArtifactsConfig   `toml:"artifacts"`
 }
 
 // Validate checks that required fields are present in the agent configuration.
@@ -202,6 +210,13 @@ func Validate(cfg *AgentConfig) error {
 
 	if cfg.Budget.MaxTokens < 0 {
 		return &ValidationError{msg: "budget.max_tokens must be non-negative"}
+	}
+
+	if cfg.Params.EmptyReplyRetries < 0 {
+		return &ValidationError{msg: "params.empty_reply_retries must be non-negative"}
+	}
+	if cfg.Params.EmptyReplyMaxTokens < 0 {
+		return &ValidationError{msg: "params.empty_reply_max_tokens must be non-negative"}
 	}
 
 	if len(cfg.Params.ResponseFormat.Schema) > 0 && cfg.Params.ResponseFormat.Type == "" {
@@ -282,19 +297,50 @@ func loadFromPath(path string) (*AgentConfig, error) {
 	return &cfg, nil
 }
 
+// SearchDir is one directory in an agent search order. Untrusted marks a
+// project-local auto-discovery directory (<base>/axe/agents): configs found
+// there are untrusted project configs unless the run trusts project agents.
+// ProjectRoot is the directory such configs are confined to.
+type SearchDir struct {
+	Path        string
+	Untrusted   bool
+	ProjectRoot string
+}
+
+// Source describes where LoadWithSource found an agent configuration.
+type Source struct {
+	Path        string
+	Untrusted   bool
+	ProjectRoot string
+}
+
 // Load reads and parses an agent TOML configuration file by name.
 // The name parameter is the agent name without the .toml extension.
 // searchDirs is a list of directories to search first, before falling back to the global XDG config dir.
+// All searchDirs passed to Load are treated as trusted; use LoadWithSource
+// with SearchDir entries to classify auto-discovered project directories.
 func Load(name string, searchDirs []string) (*AgentConfig, error) {
+	dirs := make([]SearchDir, len(searchDirs))
+	for i, dir := range searchDirs {
+		dirs[i] = SearchDir{Path: dir}
+	}
+	cfg, _, err := LoadWithSource(name, dirs)
+	return cfg, err
+}
+
+// LoadWithSource reads and parses an agent TOML configuration file by name,
+// returning the config and its source classification. The global XDG config
+// fallback is always trusted.
+func LoadWithSource(name string, searchDirs []SearchDir) (*AgentConfig, Source, error) {
 	// Validate name: must be non-empty and must not contain path separators or traversal sequences
 	if strings.TrimSpace(name) == "" {
-		return nil, fmt.Errorf("agent name must not be empty")
+		return nil, Source{}, fmt.Errorf("agent name must not be empty")
 	}
 	if strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
-		return nil, fmt.Errorf("agent name %q must not contain path separators or traversal sequences", name)
+		return nil, Source{}, fmt.Errorf("agent name %q must not contain path separators or traversal sequences", name)
 	}
 	for _, dir := range searchDirs {
-		path := filepath.Join(dir, name+".toml")
+		path := filepath.Join(dir.Path, name+".toml")
 		cfg, err := loadFromPath(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -304,32 +350,36 @@ func Load(name string, searchDirs []string) (*AgentConfig, error) {
 			// Check if it's a validation error - pass through unchanged
 			var valErr *ValidationError
 			if errors.As(err, &valErr) {
-				return nil, err
+				return nil, Source{}, err
 			}
 			// Wrap other errors with context
-			return nil, fmt.Errorf("failed to parse agent config %q: %w", name, err)
+			return nil, Source{}, fmt.Errorf("failed to parse agent config %q: %w", name, err)
 		}
-		return cfg, nil
+		root := dir.ProjectRoot
+		if dir.Untrusted && root == "" {
+			root = "."
+		}
+		return cfg, Source{Path: path, Untrusted: dir.Untrusted, ProjectRoot: root}, nil
 	}
 
 	// Fall back to global XDG config dir
 	configDir, err := xdg.GetConfigDir()
 	if err != nil {
-		return nil, err
+		return nil, Source{}, err
 	}
 	path := filepath.Join(configDir, "agents", name+".toml")
 	cfg, err := loadFromPath(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("agent config not found: %s", name)
+			return nil, Source{}, fmt.Errorf("agent config not found: %s", name)
 		}
 		var valErr *ValidationError
 		if errors.As(err, &valErr) {
-			return nil, err
+			return nil, Source{}, err
 		}
-		return nil, fmt.Errorf("failed to parse agent config %q: %w", name, err)
+		return nil, Source{}, fmt.Errorf("failed to parse agent config %q: %w", name, err)
 	}
-	return cfg, nil
+	return cfg, Source{Path: path}, nil
 }
 
 // List returns all valid agent configurations from the agents directory.
@@ -390,9 +440,40 @@ func List(searchDirs []string) ([]AgentConfig, error) {
 	return agents, nil
 }
 
+// @anchor:config-trust:agent-name ValidateName rejects agent names that
+// could escape the agents directory or break out of the scaffolded TOML
+// string before the name is joined into a path or interpolated into TOML:
+// names containing path separators, "..", quotes, or control characters
+// (including an empty name) are refused with an actionable error.
+// Default-on for every caller of `axe agents init`, `axe agents edit`, and
+// Scaffold.
+func ValidateName(name string) error {
+	if name == "" {
+		return errors.New(`invalid agent name "": name must not be empty`)
+	}
+	if strings.ContainsAny(name, `\/`) {
+		return fmt.Errorf("invalid agent name %q: name must not contain path separators", name)
+	}
+	if strings.Contains(name, "..") {
+		return fmt.Errorf(`invalid agent name %q: name must not contain ".."`, name)
+	}
+	if strings.ContainsAny(name, `"'`) {
+		return fmt.Errorf("invalid agent name %q: name must not contain quotes", name)
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("invalid agent name %q: name must not contain control characters", name)
+		}
+	}
+	return nil
+}
+
 // Scaffold returns a TOML template string for a new agent configuration.
 // The name argument is interpolated into the template.
 func Scaffold(name string) (string, error) {
+	if err := ValidateName(name); err != nil {
+		return "", err
+	}
 	tmpl := `name = "` + name + `"
 description = ""
 
@@ -421,10 +502,14 @@ model = "provider/model-name"
 # stream = false
 
 # Tools this agent can use (optional)
-# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search
+# Valid: list_directory, read_file, write_file, edit_file, run_command, url_fetch, web_search, context_search, searchapi_search, tinyfish_search
 # tools = []
 
-# Restrict url_fetch to these hostnames (optional, omit to inherit parent's list)
+# Restrict url_fetch hosts (optional, omit to inherit parent's list)
+# For context_search, include api.context.dev in a nonempty list.
+# For searchapi_search, include www.searchapi.io.
+# For tinyfish_search, include api.search.tinyfish.ai in a nonempty list.
+# This restricts the API destination, not returned citation hosts.
 # allowed_hosts = []
 
 # Sub-agents this agent can invoke (optional)
@@ -452,6 +537,8 @@ model = "provider/model-name"
 # temperature = 0.3
 # max_tokens = 4096
 # reasoning_effort = "low" # Optional, passed through unchanged. Empty means omit.
+# empty_reply_retries = 0 # Retries of a reply with no content and no tool calls. 0 = off.
+# empty_reply_max_tokens = 0 # Output cap for a retry after a cut-off reply. 0 = double max_tokens, or 16384.
 # response_format = "json_object"
 # For json_schema with validation, use the table form instead:
 # [params.response_format]
@@ -486,6 +573,25 @@ func BuildSearchDirs(flagDir string, baseDir string) []string {
 		dirs = append(dirs, flagDir)
 	}
 	dirs = append(dirs, filepath.Join(baseDir, "axe", "agents"))
+	return dirs
+}
+
+// @anchor:config-trust:configuration Classify --agents-dir/Options.AgentsDirs
+// as trusted and auto-discovered <base>/axe/agents as untrusted project configs.
+// BuildSearchDirsWithTrust builds the classified search order for execution:
+// flagDir (--agents-dir / Options.AgentsDirs) is trusted, and the
+// auto-discovered <baseDir>/axe/agents directory is marked untrusted and
+// confined to baseDir as its project root.
+func BuildSearchDirsWithTrust(flagDir string, baseDir string) []SearchDir {
+	var dirs []SearchDir
+	if flagDir != "" {
+		dirs = append(dirs, SearchDir{Path: flagDir})
+	}
+	dirs = append(dirs, SearchDir{
+		Path:        filepath.Join(baseDir, "axe", "agents"),
+		Untrusted:   true,
+		ProjectRoot: baseDir,
+	})
 	return dirs
 }
 

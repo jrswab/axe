@@ -9,12 +9,62 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jrswab/axe/internal/provider"
 )
+
+type webSearchRequestTarget struct {
+	scheme string
+	host   string
+}
+
+type webSearchFixtureTransport struct {
+	base   http.RoundTripper
+	target string
+	record func(*http.Request)
+}
+
+func (f webSearchFixtureTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if f.record != nil {
+		f.record(request)
+	}
+	copy := request.Clone(request.Context())
+	copy.URL.Scheme = "http"
+	copy.URL.Host = strings.TrimPrefix(f.target, "http://")
+	return f.base.RoundTrip(copy)
+}
+
+func redirectWebSearchDefaultTransport(t *testing.T, target string) *[]webSearchRequestTarget {
+	t.Helper()
+	old := http.DefaultTransport
+	var seen []webSearchRequestTarget
+	http.DefaultTransport = webSearchFixtureTransport{
+		base:   old,
+		target: target,
+		record: func(r *http.Request) {
+			seen = append(seen, webSearchRequestTarget{scheme: r.URL.Scheme, host: r.URL.Host})
+		},
+	}
+	t.Cleanup(func() { http.DefaultTransport = old })
+	return &seen
+}
+
+// stubPublicWebSearchLookup makes the redirect preflight resolve any hostname
+// to a public address. Fixture-transport tests redirect to reserved example
+// hostnames that cannot resolve in the test environment, and the preflight
+// fails closed on lookup errors.
+func stubPublicWebSearchLookup(t *testing.T) {
+	t.Helper()
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+}
 
 func TestWebSearch_EmptyQuery(t *testing.T) {
 	t.Setenv("TAVILY_API_KEY", "test-key")
@@ -514,6 +564,222 @@ func TestWebSearch_Definition(t *testing.T) {
 	}
 }
 
+func TestWebSearch_AllowedHosts(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"results":[{"title":"Result","url":"https://example.com","content":"Snippet"}]}`))
+	}))
+	defer server.Close()
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("url.Parse(%q): %v", server.URL, err)
+	}
+	overrideHost := parsed.Hostname()
+
+	tests := []struct {
+		name           string
+		baseURLEnv     string
+		allowedHosts   []string
+		wantErrs       []string
+		wantRequestURL string
+	}{
+		{
+			name:         "default host not in allowlist",
+			baseURLEnv:   "",
+			allowedHosts: []string{"example.com"},
+			wantErrs:     []string{"api.tavily.com is not in allowed_hosts."},
+		},
+		{
+			name:           "default host in allowlist",
+			baseURLEnv:     "",
+			allowedHosts:   []string{"api.tavily.com"},
+			wantRequestURL: "https://api.tavily.com",
+		},
+		{
+			name:           "default host in allowlist case-insensitive",
+			baseURLEnv:     "",
+			allowedHosts:   []string{"API.TAVILY.COM"},
+			wantRequestURL: "https://api.tavily.com",
+		},
+		{
+			name:         "env override host not in allowlist",
+			baseURLEnv:   server.URL,
+			allowedHosts: []string{"api.tavily.com"},
+			wantErrs:     []string{overrideHost + " is not in allowed_hosts."},
+		},
+		{
+			name:         "env override host in allowlist without private-IP block",
+			baseURLEnv:   server.URL,
+			allowedHosts: []string{overrideHost},
+		},
+		{
+			name:         "empty allowlist permits env override host",
+			baseURLEnv:   server.URL,
+			allowedHosts: nil,
+		},
+		{
+			name:         "IPv6 bracketed base URL in allowlist",
+			baseURLEnv:   fmt.Sprintf("http://[::1]:%s", parsed.Port()),
+			allowedHosts: []string{"::1"},
+		},
+		{
+			name:         "malformed base URL without scheme",
+			baseURLEnv:   "api.example.com",
+			allowedHosts: []string{"api.example.com"},
+			wantErrs:     []string{"AXE_TAVILY_BASE_URL", "must be an absolute URL with a host"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requests = 0
+			*seen = nil
+			t.Setenv("TAVILY_API_KEY", "test-key")
+			t.Setenv("AXE_TAVILY_BASE_URL", tc.baseURLEnv)
+
+			entry := webSearchEntry()
+			result := entry.Execute(
+				context.Background(),
+				provider.ToolCall{ID: "ws-allowed-hosts", Arguments: map[string]string{"query": "test"}},
+				ExecContext{AllowedHosts: tc.allowedHosts},
+			)
+
+			if len(tc.wantErrs) > 0 {
+				if !result.IsError {
+					t.Fatalf("expected IsError true, got content %q", result.Content)
+				}
+				for _, wantErr := range tc.wantErrs {
+					if !strings.Contains(result.Content, wantErr) {
+						t.Errorf("Content = %q, want contains %q", result.Content, wantErr)
+					}
+				}
+				if requests != 0 {
+					t.Errorf("made %d requests; want 0", requests)
+				}
+				return
+			}
+
+			if result.IsError {
+				t.Fatalf("expected IsError false, got true with content %q", result.Content)
+			}
+			if requests != 1 {
+				t.Errorf("made %d requests; want 1", requests)
+			}
+			if tc.wantRequestURL != "" {
+				if len(*seen) != 1 {
+					t.Fatalf("recorded %d requests; want 1: %+v", len(*seen), *seen)
+				}
+				got := (*seen)[0].scheme + "://" + (*seen)[0].host
+				if got != tc.wantRequestURL {
+					t.Errorf("request target = %q, want %q", got, tc.wantRequestURL)
+				}
+			}
+			if !strings.Contains(result.Content, "Title: Result") {
+				t.Errorf("Content = %q, want contains %q", result.Content, "Title: Result")
+			}
+		})
+	}
+}
+
+func newRedirectingWebSearchServer(t *testing.T, location string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/search" {
+			http.Redirect(w, r, location, http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"title":"Redirected","url":"https://example.com","content":"Snippet"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestWebSearch_RedirectAllowedHost(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+	stubPublicWebSearchLookup(t)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-allowed", Arguments: map[string]string{"query": "test"}},
+		ExecContext{AllowedHosts: []string{"base.example.com", "redirect.example.com"}},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false, got true with content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "Title: Redirected") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "Title: Redirected")
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+	if got := (*seen)[0].scheme + "://" + (*seen)[0].host; got != "https://base.example.com" {
+		t.Errorf("first request target = %q, want %q", got, "https://base.example.com")
+	}
+	if got := (*seen)[1].scheme + "://" + (*seen)[1].host; got != "https://redirect.example.com" {
+		t.Errorf("redirect request target = %q, want %q", got, "https://redirect.example.com")
+	}
+}
+
+func TestWebSearch_RedirectDisallowedHost(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://evil.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-disallowed", Arguments: map[string]string{"query": "test"}},
+		ExecContext{AllowedHosts: []string{"base.example.com"}},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "redirect host evil.example.com is not in allowed_hosts") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "redirect host evil.example.com is not in allowed_hosts")
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1: %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://redirect.example.com/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+	stubPublicWebSearchLookup(t)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-empty", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false, got true with content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "Title: Redirected") {
+		t.Errorf("Content = %q, want contains %q", result.Content, "Title: Redirected")
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+}
+
 func TestWebSearch_BaseURLDefault(t *testing.T) {
 	t.Setenv("TAVILY_API_KEY", "test-key")
 	t.Setenv("AXE_WEB_SEARCH_PROVIDER", "tavily")
@@ -550,5 +816,353 @@ func TestWebSearch_Non2xxBodyFormatting(t *testing.T) {
 	want := fmt.Sprintf("Tavily API error (HTTP %d): %s", http.StatusBadGateway, "upstream error")
 	if result.Content != want {
 		t.Errorf("Content = %q, want %q", result.Content, want)
+	}
+}
+
+func TestWebSearch_RedirectReservedIPBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://127.0.0.1/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-reserved", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to reserved IP, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "127.0.0.1") || !strings.Contains(result.Content, "private") && !strings.Contains(result.Content, "reserved") {
+		t.Errorf("Content = %q, want private/reserved IP rejection naming 127.0.0.1", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectLocalhostBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://localhost/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-localhost", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to localhost, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "localhost") || !strings.Contains(result.Content, "private/reserved host") {
+		t.Errorf("Content = %q, want private/reserved host rejection naming localhost", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectHostnameResolvingPrivateBlockedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://internal.example.test/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "internal.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-private-dns", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected IsError true for redirect to private-resolving hostname, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "internal.example.test") || !strings.Contains(result.Content, "resolves to private/reserved address 10.0.0.5") {
+		t.Errorf("Content = %q, want private-resolving hostname rejection", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Errorf("recorded %d requests; want 1 (redirect must be blocked): %+v", len(*seen), *seen)
+	}
+}
+
+// TestWebSearch_RedirectDNSLookupFailureBlocked pins that a DNS resolution
+// failure on a redirect destination fails closed instead of falling through to
+// an unchecked connection.
+func TestWebSearch_RedirectDNSLookupFailureBlocked(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://unresolvable.example.test/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("offline DNS for %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-dns-fail-closed", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected DNS lookup failure on redirect to fail closed, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "could not be resolved") {
+		t.Errorf("Content = %q, want unresolvable redirect rejection", result.Content)
+	}
+	if len(*seen) != 1 {
+		t.Fatalf("recorded %d requests; want 1 (redirect must not be followed): %+v", len(*seen), *seen)
+	}
+}
+
+func TestWebSearch_RedirectPublicIPAllowedEmptyAllowlist(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://93.184.216.34/result")
+	seen := redirectWebSearchDefaultTransport(t, server.URL)
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", "https://base.example.com")
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-public", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if result.IsError {
+		t.Fatalf("expected IsError false for public redirect with empty allowlist, got %q", result.Content)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("recorded %d requests; want 2: %+v", len(*seen), *seen)
+	}
+}
+
+// TestWebSearchGuardedDialContext_PinsValidatedAddress pins that the guarded
+// dialer connects to the address that passed the public-IP check instead of
+// letting the transport resolve the hostname a second time.
+func TestWebSearchGuardedDialContext_PinsValidatedAddress(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "redirect.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "redirect.example.test:443"); err != nil {
+		t.Fatalf("guarded dial error = %v, want pinned dial", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "93.184.216.34:443" {
+		t.Errorf("dialed addresses = %v, want [93.184.216.34:443]", dialed)
+	}
+}
+
+// TestWebSearchGuardedDialContext_ExemptBaseHostSkipsLookup pins that only the
+// operator-configured base URL host bypasses the private-IP check.
+func TestWebSearchGuardedDialContext_ExemptBaseHostSkipsLookup(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("lookup must not run for exempt base host %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "base.example.com:443"); err != nil {
+		t.Fatalf("guarded dial of exempt base host error = %v", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "base.example.com:443" {
+		t.Errorf("dialed addresses = %v, want [base.example.com:443]", dialed)
+	}
+}
+
+// TestWebSearchGuardedDialContext_PrivateLiteralBlocked pins that a redirect
+// to a literal private IP is refused before any connection is made.
+func TestWebSearchGuardedDialContext_PrivateLiteralBlocked(t *testing.T) {
+	oldDial := webSearchDialContext
+	dialCalls := 0
+	webSearchDialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		dialCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "10.0.0.5:443"); err == nil {
+		t.Fatal("guarded dial of private literal succeeded, want rejection")
+	}
+	if dialCalls != 0 {
+		t.Errorf("dialer called %d times for blocked private literal, want 0", dialCalls)
+	}
+}
+
+// TestWebSearchGuardedDialContext_LookupFailureFailsClosed pins that a
+// resolution failure at dial time refuses the connection.
+func TestWebSearchGuardedDialContext_LookupFailureFailsClosed(t *testing.T) {
+	oldLookup := webSearchLookupIPAddr
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		return nil, fmt.Errorf("offline DNS for %s", host)
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	dialCalls := 0
+	webSearchDialContext = func(_ context.Context, _, _ string) (net.Conn, error) {
+		dialCalls++
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	dial := webSearchGuardedDialContext("base.example.com")
+	if _, err := dial(context.Background(), "tcp", "unresolvable.example.test:443"); err == nil {
+		t.Fatal("guarded dial with failing lookup succeeded, want fail-closed rejection")
+	}
+	if dialCalls != 0 {
+		t.Errorf("dialer called %d times after failed lookup, want 0", dialCalls)
+	}
+}
+
+// TestWebSearch_RedirectDNSRebindingBlocked exercises the full client path
+// against the real default transport: the redirect preflight resolves a public
+// address, then the dial-time resolution returns a private address. The
+// guarded transport must block the connection rather than re-resolve and dial
+// the private address.
+func TestWebSearch_RedirectDNSRebindingBlocked(t *testing.T) {
+	server := newRedirectingWebSearchServer(t, "https://rebind.example.test/result")
+
+	oldLookup := webSearchLookupIPAddr
+	lookupCalls := 0
+	webSearchLookupIPAddr = func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host != "rebind.example.test" {
+			return nil, fmt.Errorf("unexpected lookup host %q", host)
+		}
+		lookupCalls++
+		if lookupCalls == 1 {
+			// Preflight answer: public, so CheckRedirect accepts the hop.
+			return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+		}
+		// Rebinding answer at dial time.
+		return []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}, nil
+	}
+	t.Cleanup(func() { webSearchLookupIPAddr = oldLookup })
+
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	t.Setenv("TAVILY_API_KEY", "test-key")
+	t.Setenv("AXE_TAVILY_BASE_URL", server.URL)
+
+	entry := webSearchEntry()
+	result := entry.Execute(
+		context.Background(),
+		provider.ToolCall{ID: "ws-redirect-rebind", Arguments: map[string]string{"query": "test"}},
+		ExecContext{},
+	)
+
+	if !result.IsError {
+		t.Fatalf("expected rebinding redirect to be blocked, got content %q", result.Content)
+	}
+	if !strings.Contains(result.Content, "rebind.example.test") || !strings.Contains(result.Content, "private") {
+		t.Errorf("Content = %q, want rebinding host private-address rejection", result.Content)
+	}
+	for _, addr := range dialed {
+		if strings.Contains(addr, "10.0.0.5") || strings.Contains(addr, "rebind.example.test") {
+			t.Errorf("dialed rebinding destination %q, want no connection to it (all dials: %v)", addr, dialed)
+		}
+	}
+	if lookupCalls < 2 {
+		t.Errorf("lookup calls = %d, want preflight + dial-time lookups", lookupCalls)
+	}
+}
+
+// TestWebSearchTransport_InstallsGuardedDialAndNoProxy pins the structural
+// guarantees of the guarded transport: the dialer is replaced and the
+// environment proxy is dropped so a proxy address cannot bypass the
+// redirect host checks.
+func TestWebSearchTransport_InstallsGuardedDialAndNoProxy(t *testing.T) {
+	rt := webSearchTransport("base.example.com")
+	transport, ok := rt.(*http.Transport)
+	if !ok {
+		t.Fatalf("webSearchTransport returned %T, want *http.Transport", rt)
+	}
+	if transport.Proxy != nil {
+		t.Error("guarded transport Proxy != nil, want nil (env proxy must not bypass host checks)")
+	}
+	if transport.DialContext == nil {
+		t.Error("guarded transport DialContext == nil, want the guarded dialer installed")
+	}
+}
+
+// TestWebSearchGuardedDialContext_ExemptCoversPrivateBaseHost pins that the
+// base-host exemption is the only bypass: a private literal that equals the
+// configured base host dials through, while the same literal as a redirect
+// destination (non-exempt host) is refused.
+func TestWebSearchGuardedDialContext_ExemptCoversPrivateBaseHost(t *testing.T) {
+	oldDial := webSearchDialContext
+	var dialed []string
+	webSearchDialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = append(dialed, addr)
+		return nil, nil
+	}
+	t.Cleanup(func() { webSearchDialContext = oldDial })
+
+	exemptDial := webSearchGuardedDialContext("127.0.0.1")
+	if _, err := exemptDial(context.Background(), "tcp", "127.0.0.1:8443"); err != nil {
+		t.Fatalf("guarded dial of exempt private base host error = %v, want exemption", err)
+	}
+	if len(dialed) != 1 || dialed[0] != "127.0.0.1:8443" {
+		t.Fatalf("dialed addresses = %v, want [127.0.0.1:8443]", dialed)
+	}
+
+	redirectDial := webSearchGuardedDialContext("base.example.com")
+	if _, err := redirectDial(context.Background(), "tcp", "127.0.0.1:8443"); err == nil {
+		t.Fatal("guarded dial of private literal as redirect destination succeeded, want rejection")
+	}
+	if len(dialed) != 1 {
+		t.Errorf("dialed addresses = %v, want no additional dial for the rejected redirect", dialed)
 	}
 }

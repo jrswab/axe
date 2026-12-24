@@ -196,8 +196,11 @@ model = "bedrock/claude-test-model"
 `)
 	t.Setenv("AWS_REGION", "us-west-2")
 	var gotName, gotKey, gotBaseURL string
-	newProvider := func(name, key, baseURL string) (provider.Provider, error) {
-		gotName, gotKey, gotBaseURL = name, key, baseURL
+	newProvider := func(s provider.Settings) (provider.Provider, error) {
+		gotName, gotKey, gotBaseURL = s.Provider, s.Region, s.BaseURL
+		if s.APIKey != "" {
+			t.Error("provider API key is not empty for bedrock")
+		}
 		return nil, errors.New("provider creation sentinel")
 	}
 
@@ -233,7 +236,7 @@ model = "bedrock/claude-test-model"
 	t.Setenv("AWS_REGION", "")
 	t.Setenv("AWS_DEFAULT_REGION", "")
 	t.Setenv("AXE_BEDROCK_REGION", "")
-	newProvider := func(_, _, _ string) (provider.Provider, error) {
+	newProvider := func(provider.Settings) (provider.Provider, error) {
 		t.Fatal("run() must not create provider without a bedrock region")
 		return nil, nil
 	}

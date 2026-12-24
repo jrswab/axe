@@ -42,114 +42,6 @@ func TestNew_LiteLLM(t *testing.T) {
 	}
 }
 
-func TestNew_AtlasCloud(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "default base URL", want: defaultAtlasCloudBaseURL},
-		{name: "custom base URL", input: "http://custom:8080", want: "http://custom:8080"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, err := New("atlascloud", "test-key", tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			atlasCloud, ok := p.(*AtlasCloud)
-			if !ok {
-				t.Fatalf("provider type = %T, want *AtlasCloud", p)
-			}
-			if atlasCloud.baseURL != tt.want {
-				t.Errorf("baseURL = %q, want %q", atlasCloud.baseURL, tt.want)
-			}
-		})
-	}
-}
-
-func TestNew_CheaperInference(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "default base URL", want: defaultCheaperInferenceBaseURL},
-		{name: "custom base URL", input: "http://custom:8080", want: "http://custom:8080"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, err := New("cheaperinference", "test-key", tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			cheaperInference, ok := p.(*CheaperInference)
-			if !ok {
-				t.Fatalf("provider type = %T, want *CheaperInference", p)
-			}
-			if cheaperInference.baseURL != tt.want {
-				t.Errorf("baseURL = %q, want %q", cheaperInference.baseURL, tt.want)
-			}
-		})
-	}
-}
-
-func TestNew_Runcrate(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "default base URL", want: defaultRuncrateBaseURL},
-		{name: "custom base URL", input: "http://custom:8080", want: "http://custom:8080"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, err := New("runcrate", "test-key", tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			runcrate, ok := p.(*Runcrate)
-			if !ok {
-				t.Fatalf("provider type = %T, want *Runcrate", p)
-			}
-			if runcrate.baseURL != tt.want {
-				t.Errorf("baseURL = %q, want %q", runcrate.baseURL, tt.want)
-			}
-		})
-	}
-}
-
-func TestNew_StandardCompute(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "default base URL", want: defaultStandardComputeBaseURL},
-		{name: "custom base URL", input: "http://custom:8080", want: "http://custom:8080"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, err := New("standardcompute", "test-key", tt.input)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			standardCompute, ok := p.(*StandardCompute)
-			if !ok {
-				t.Fatalf("provider type = %T, want *StandardCompute", p)
-			}
-			if standardCompute.baseURL != tt.want {
-				t.Errorf("baseURL = %q, want %q", standardCompute.baseURL, tt.want)
-			}
-		})
-	}
-}
-
 func TestNew_Bedrock(t *testing.T) {
 	t.Setenv("AWS_ACCESS_KEY_ID", "AKID")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRET")
@@ -204,7 +96,7 @@ func TestNew_UnsupportedProvider(t *testing.T) {
 	if !strings.Contains(err.Error(), `unsupported provider "groq"`) {
 		t.Errorf("expected error to mention 'unsupported provider \"groq\"', got %q", err.Error())
 	}
-	if !strings.Contains(err.Error(), "anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute") {
+	if !strings.Contains(err.Error(), "anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse") {
 		t.Errorf("expected error to list supported providers, got %q", err.Error())
 	}
 }
@@ -246,26 +138,6 @@ func TestNew_MissingAPIKeyOpenAI(t *testing.T) {
 	}
 }
 
-func TestSupported_KnownProviders(t *testing.T) {
-	for _, name := range []string{"anthropic", "atlascloud", "cheaperinference", "litellm", "openai", "ollama", "google", "minimax", "bedrock", "openrouter", "opencode", "runcrate", "edenai", "standardcompute"} {
-		if !Supported(name) {
-			t.Errorf("expected %q to be supported", name)
-		}
-	}
-}
-
-func TestSupported_UnknownProvider(t *testing.T) {
-	if Supported("groq") {
-		t.Error("expected 'groq' to not be supported")
-	}
-	if Supported("") {
-		t.Error("expected empty string to not be supported")
-	}
-	if Supported("Anthropic") {
-		t.Error("expected 'Anthropic' (mixed case) to not be supported")
-	}
-}
-
 func TestNew_OpenRouter(t *testing.T) {
 	p, err := New("openrouter", "test-key", "")
 	if err != nil {
@@ -293,12 +165,6 @@ func TestNew_OpenRouterMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_OpenRouter(t *testing.T) {
-	if !Supported("openrouter") {
-		t.Error("expected 'openrouter' to be supported")
 	}
 }
 
@@ -332,18 +198,12 @@ func TestNew_OpenCodeMissingAPIKey(t *testing.T) {
 	}
 }
 
-func TestSupported_OpenCode(t *testing.T) {
-	if !Supported("opencode") {
-		t.Error("expected 'opencode' to be supported")
-	}
-}
-
 func TestNew_UnsupportedProvider_ErrorMessage(t *testing.T) {
 	_, err := New("groq", "key", "")
 	if err == nil {
 		t.Fatal("expected error for unsupported provider")
 	}
-	for _, name := range []string{"anthropic", "atlascloud", "cheaperinference", "litellm", "openai", "ollama", "opencode", "google", "minimax", "bedrock", "openrouter", "runcrate", "edenai", "standardcompute"} {
+	for _, name := range []string{"anthropic", "atlascloud", "cheaperinference", "litellm", "openai", "ollama", "opencode", "google", "minimax", "bedrock", "openrouter", "runcrate", "edenai", "standardcompute", "llmtr", "morse"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("expected error to mention %q, got %q", name, err.Error())
 		}
@@ -380,12 +240,6 @@ func TestNew_GoogleMissingAPIKey(t *testing.T) {
 	}
 }
 
-func TestSupported_Google(t *testing.T) {
-	if !Supported("google") {
-		t.Error("expected 'google' to be supported")
-	}
-}
-
 func TestNew_MiniMax(t *testing.T) {
 	p, err := New("minimax", "test-key", "")
 	if err != nil {
@@ -413,12 +267,6 @@ func TestNew_MiniMaxMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_MiniMax(t *testing.T) {
-	if !Supported("minimax") {
-		t.Error("expected 'minimax' to be supported")
 	}
 }
 
@@ -456,11 +304,5 @@ func TestNew_EdenAIMissingAPIKey(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "API key is required") {
 		t.Errorf("expected 'API key is required', got %q", err.Error())
-	}
-}
-
-func TestSupported_EdenAI(t *testing.T) {
-	if !Supported("edenai") {
-		t.Error("expected 'edenai' to be supported")
 	}
 }

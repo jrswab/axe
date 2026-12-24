@@ -89,6 +89,52 @@ func TestWebSearchKeenable_KeyedRequest(t *testing.T) {
 	}
 }
 
+func TestWebSearchKeenable_AllowedHosts(t *testing.T) {
+	requests := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		_, _ = w.Write([]byte(`{"results":[]}`))
+	}))
+	defer ts.Close()
+
+	t.Setenv("AXE_WEB_SEARCH_PROVIDER", "keenable")
+	t.Setenv("AXE_KEENABLE_BASE_URL", ts.URL)
+	call := provider.ToolCall{ID: "ws-hosts", Arguments: map[string]string{"query": "q"}}
+
+	blocked := webSearchEntry().Execute(context.Background(), call, ExecContext{AllowedHosts: []string{"example.com"}})
+	if !blocked.IsError || !strings.Contains(blocked.Content, "is not in allowed_hosts") {
+		t.Errorf("blocked result = %+v, want an allowed_hosts error", blocked)
+	}
+	if requests != 0 {
+		t.Errorf("requests = %d, want 0 when the host is not allowed", requests)
+	}
+
+	allowed := webSearchEntry().Execute(context.Background(), call, ExecContext{AllowedHosts: []string{"127.0.0.1"}})
+	if allowed.IsError || requests != 1 {
+		t.Errorf("allowed result = %+v, requests = %d, want success and 1 request", allowed, requests)
+	}
+}
+
+func TestWebSearchKeenable_DoesNotFollowRedirect(t *testing.T) {
+	followed := false
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+			return
+		}
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer ts.Close()
+
+	t.Setenv("AXE_WEB_SEARCH_PROVIDER", "keenable")
+	t.Setenv("KEENABLE_API_KEY", "keen-test")
+	t.Setenv("AXE_KEENABLE_BASE_URL", ts.URL)
+	result := webSearchEntry().Execute(context.Background(), provider.ToolCall{ID: "ws-redirect", Arguments: map[string]string{"query": "q"}}, ExecContext{})
+	if !result.IsError || followed {
+		t.Errorf("result = %+v, followed = %v, want an error and no followed redirect", result, followed)
+	}
+}
+
 func TestWebSearchKeenable_EmptyResults(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"results":[]}`))

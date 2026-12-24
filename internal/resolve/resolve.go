@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/jrswab/axe/internal/pathguard"
 )
 
 // ExpandPath expands ~ (tilde) and environment variables in a path string.
@@ -67,10 +69,27 @@ type FileContent struct {
 	Content string
 }
 
+// @anchor:config-trust:files-glob Skip any files match whose real path
+// resolves outside the workdir, including matches reached through
+// intermediate symlinked directories (a `leak -> /outside` directory joined
+// by a glob), matching the documented promise below. Default-on for every
+// config, trusted or not; untrusted configs additionally reject patterns
+// and matches outside the project root via FilesWithin.
+//
 // Files resolves file glob patterns relative to workdir and returns their contents.
 // It supports simple globs (via filepath.Glob) and ** patterns (via filepath.WalkDir).
 // Binary files, symlinks pointing outside workdir, and duplicates are skipped.
 func Files(patterns []string, workdir string) ([]FileContent, error) {
+	return files(patterns, workdir, "", false)
+}
+
+// FilesWithin resolves file glob patterns like Files, but rejects any pattern
+// or matched path that resolves outside root, including through symlinks.
+func FilesWithin(patterns []string, workdir, root string) ([]FileContent, error) {
+	return files(patterns, workdir, root, true)
+}
+
+func files(patterns []string, workdir, root string, confined bool) ([]FileContent, error) {
 	if len(patterns) == 0 {
 		return []FileContent{}, nil
 	}
@@ -87,6 +106,20 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 		return nil, fmt.Errorf("failed to resolve workdir symlinks: %w", err)
 	}
 
+	if confined {
+		// Canonicalize the project root the same way as workdir so containment
+		// checks compare real paths when the root itself is reached through a
+		// symlink alias.
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve project root: %w", err)
+		}
+		root, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve project root symlinks: %w", err)
+		}
+	}
+
 	seen := make(map[string]bool)
 	var results []FileContent
 
@@ -94,6 +127,22 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 		pattern, err = ExpandPath(pattern)
 		if err != nil {
 			return nil, err
+		}
+
+		if confined {
+			if err := pathguard.CheckGlobWithin(root, absWorkdir, pattern); err != nil {
+				return nil, err
+			}
+			if filepath.IsAbs(pattern) {
+				relToWorkdir, relErr := filepath.Rel(absWorkdir, pattern)
+				if relErr != nil {
+					return nil, fmt.Errorf("%w: pattern %q cannot be resolved relative to workdir %q: %v", pathguard.ErrEscapesRoot, pattern, absWorkdir, relErr)
+				}
+				if strings.HasPrefix(relToWorkdir, "..") {
+					return nil, fmt.Errorf("%w: pattern %q is inside project root but outside workdir %q", pathguard.ErrEscapesRoot, pattern, absWorkdir)
+				}
+				pattern = relToWorkdir
+			}
 		}
 
 		var matches []string
@@ -110,6 +159,9 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 		}
 
 		for _, absPath := range matches {
+			if confined && !pathguard.Within(root, absPath) {
+				return nil, fmt.Errorf("%w: pattern %q matched %q outside %q", pathguard.ErrEscapesRoot, pattern, absPath, root)
+			}
 			relPath, err := filepath.Rel(absWorkdir, absPath)
 			if err != nil {
 				continue
@@ -124,8 +176,12 @@ func Files(patterns []string, workdir string) ([]FileContent, error) {
 				continue
 			}
 
-			// Check if symlink points outside workdir
-			if isSymlinkOutside(absPath, absWorkdir) {
+			// Skip matches that resolve outside the workdir through symlinks:
+			// a final-component symlink pointing outside, or a match reached
+			// through an intermediate symlinked directory (a `leak -> /outside`
+			// directory joined by a glob). Within checks the cleaned path and
+			// the symlink-resolved real path, so both forms are covered.
+			if !pathguard.Within(absWorkdir, absPath) {
 				continue
 			}
 
@@ -245,31 +301,6 @@ func matchParts(patParts, pathParts []string) bool {
 	return len(patParts) == 0 && len(pathParts) == 0
 }
 
-// isSymlinkOutside checks if a path is a symlink that resolves outside the workdir.
-func isSymlinkOutside(path, absWorkdir string) bool {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return false
-	}
-
-	if info.Mode()&os.ModeSymlink == 0 {
-		return false
-	}
-
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return true // can't resolve, skip to be safe
-	}
-
-	absTarget, err := filepath.Abs(target)
-	if err != nil {
-		return true
-	}
-
-	// Check if target is within workdir
-	return !strings.HasPrefix(absTarget, absWorkdir+string(filepath.Separator)) && absTarget != absWorkdir
-}
-
 // readTextFile reads a file and returns its content, or an error if it's binary.
 // Binary detection: if any null byte exists in the first 512 bytes, it's binary.
 // Only the header is read initially to avoid loading large binary files into memory.
@@ -366,6 +397,29 @@ func BuildSystemPrompt(systemPrompt, skillContent string, files []FileContent) s
 //
 // Returns ("", nil) if skillPath is empty.
 func Skill(skillPath, configDir string) (string, error) {
+	return skill(skillPath, configDir, "")
+}
+
+// SkillWithin resolves a skill like Skill, but rejects any candidate path that
+// resolves outside projectRoot, including through symlinks.
+func SkillWithin(skillPath, configDir, projectRoot string) (string, error) {
+	return skill(skillPath, configDir, projectRoot)
+}
+
+// joinRaw joins base and raw without cleaning, preserving ".." components so
+// confined resolution can evaluate the OS resolution of the raw path.
+func joinRaw(base, raw string) string {
+	if base == "" {
+		return raw
+	}
+	sep := string(filepath.Separator)
+	if strings.HasSuffix(base, sep) {
+		return base + raw
+	}
+	return base + sep + raw
+}
+
+func skill(skillPath, configDir, projectRoot string) (string, error) {
 	if skillPath == "" {
 		return "", nil
 	}
@@ -377,12 +431,44 @@ func Skill(skillPath, configDir string) (string, error) {
 	}
 	skillPath = expanded
 
+	checkConfined := func(candidate string) (string, error) {
+		if projectRoot == "" {
+			return candidate, nil
+		}
+		// @anchor:config-trust:skill-io-base Anchor a relative candidate to its
+		// actual I/O base (the process working directory) before validation so
+		// ResolveWithin checks the same file the later os.Stat/os.ReadFile open;
+		// resolving it against projectRoot would validate a different path.
+		if !filepath.IsAbs(candidate) {
+			wd, wdErr := os.Getwd()
+			if wdErr != nil {
+				return "", fmt.Errorf("failed to resolve working directory: %w", wdErr)
+			}
+			candidate = joinRaw(wd, candidate)
+		}
+		if _, err := pathguard.ResolveWithin(projectRoot, projectRoot, candidate); err != nil {
+			return "", err
+		}
+		// Keep the validated raw path so the OS resolves components such as
+		// "link/.." through the symlink instead of reading the lexically
+		// cleaned path (a different file).
+		return candidate, nil
+	}
+
 	var tried []string
 
 	// Step 1: Direct resolution.
 	resolved := skillPath
 	if !filepath.IsAbs(skillPath) {
-		resolved = filepath.Join(configDir, skillPath)
+		if projectRoot == "" {
+			resolved = filepath.Join(configDir, skillPath)
+		} else {
+			resolved = joinRaw(configDir, skillPath)
+		}
+	}
+	resolved, err = checkConfined(resolved)
+	if err != nil {
+		return "", err
 	}
 
 	info, err := os.Stat(resolved)
@@ -397,7 +483,14 @@ func Skill(skillPath, configDir string) (string, error) {
 
 	// Step 2: Directory with SKILL.md.
 	if err == nil && info.IsDir() {
-		candidate := filepath.Join(resolved, "SKILL.md")
+		skillFile := filepath.Join(resolved, "SKILL.md")
+		if projectRoot != "" {
+			skillFile = joinRaw(resolved, "SKILL.md")
+		}
+		candidate, checkErr := checkConfined(skillFile)
+		if checkErr != nil {
+			return "", checkErr
+		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)
 			if readErr != nil {
@@ -410,7 +503,14 @@ func Skill(skillPath, configDir string) (string, error) {
 
 	// Step 3: Bare name in skills directory.
 	if !strings.Contains(skillPath, "/") && !strings.Contains(skillPath, string(filepath.Separator)) {
-		candidate := filepath.Join(configDir, "skills", skillPath, "SKILL.md")
+		skillFile := filepath.Join(configDir, "skills", skillPath, "SKILL.md")
+		if projectRoot != "" {
+			skillFile = joinRaw(joinRaw(joinRaw(configDir, "skills"), skillPath), "SKILL.md")
+		}
+		candidate, checkErr := checkConfined(skillFile)
+		if checkErr != nil {
+			return "", checkErr
+		}
 		if fi, statErr := os.Stat(candidate); statErr == nil && !fi.IsDir() {
 			data, readErr := os.ReadFile(candidate)
 			if readErr != nil {
