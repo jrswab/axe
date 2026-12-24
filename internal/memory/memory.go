@@ -70,10 +70,12 @@ func AppendEntry(path, task, result string) error {
 
 	// An agent that sees its memory may repeat an entry in its result. Indent the
 	// heading by one space: it is still a Markdown heading, but does not start an
-	// entry of its own.
+	// entry of its own. The first line follows "**Result:** ", so it never starts one.
 	lines := strings.SplitAfter(result, "\n")
 	for _, i := range findEntryStarts(lines) {
-		lines[i] = " " + lines[i]
+		if i > 0 {
+			lines[i] = " " + lines[i]
+		}
 	}
 	result = strings.Join(lines, "")
 

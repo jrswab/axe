@@ -1013,6 +1013,11 @@ func TestEntries_ResultRepeatsAnEntry(t *testing.T) {
 			stored: "as before:\n ## 2025-12-31T09:00:00Z\n**Task:** old\n**Result:** done",
 		},
 		{
+			name:   "complete entry on the first line",
+			result: "## 2025-12-31T09:00:00Z\n**Task:** old\n**Result:** done",
+			stored: "## 2025-12-31T09:00:00Z\n**Task:** old\n**Result:** done",
+		},
+		{
 			name:   "complete entry with Windows line endings",
 			result: "as before:\r\n## 2025-12-31T09:00:00Z\r\n**Task:** old\r\n**Result:** done",
 			stored: "as before:\r\n ## 2025-12-31T09:00:00Z\r\n**Task:** old\r\n**Result:** done",
@@ -1053,6 +1058,13 @@ func TestEntries_ResultRepeatsAnEntry(t *testing.T) {
 			}
 			if removed != 1 {
 				t.Errorf("TrimEntries() removed = %d, want 1", removed)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("failed to read file: %v", err)
+			}
+			if string(data) != want {
+				t.Errorf("memory file = %q, want %q", string(data), want)
 			}
 		})
 	}
