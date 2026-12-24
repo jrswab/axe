@@ -137,15 +137,9 @@ type geminiErrorDetail struct {
 
 // convertToGeminiContents converts provider Messages to the Gemini wire format.
 func convertToGeminiContents(msgs []Message) []geminiContent {
-	// Build a callID→toolName map from assistant tool calls for resolving tool results.
+	// Tool call IDs (gemini_0, gemini_1, ...) start over in every response, so a
+	// tool result is matched to the assistant message that precedes it.
 	callIDToName := make(map[string]string)
-	for _, msg := range msgs {
-		if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-			for _, tc := range msg.ToolCalls {
-				callIDToName[tc.ID] = tc.Name
-			}
-		}
-	}
 
 	var result []geminiContent
 	for _, msg := range msgs {
@@ -179,6 +173,7 @@ func convertToGeminiContents(msgs []Message) []geminiContent {
 				parts = append(parts, geminiPart{Text: msg.Content})
 			}
 			for _, tc := range msg.ToolCalls {
+				callIDToName[tc.ID] = tc.Name
 				args := make(map[string]interface{})
 				for k, v := range tc.Arguments {
 					args[k] = v

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -657,6 +658,56 @@ func TestGemini_Send_ToolResults(t *testing.T) {
 	}
 	if toolResultMsg.Parts[0].FunctionResponse.Response.Result != "Sunny, 72°F" {
 		t.Errorf("expected result 'Sunny, 72°F', got %q", toolResultMsg.Parts[0].FunctionResponse.Response.Result)
+	}
+}
+
+func TestGemini_Send_ToolResultsKeepNamesAcrossTurns(t *testing.T) {
+	mock := testutil.NewMockLLMServer(t, []testutil.MockLLMResponse{
+		testutil.GeminiToolCallResponse("", []testutil.MockToolCall{
+			{Name: "read_file", Input: map[string]string{"path": "a.txt"}},
+		}),
+		testutil.GeminiToolCallResponse("", []testutil.MockToolCall{
+			{Name: "run_command", Input: map[string]string{"command": "ls"}},
+		}),
+		testutil.GeminiResponse("done"),
+	})
+
+	g, err := NewGemini("test-key", WithGeminiBaseURL(mock.URL()))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	messages := []Message{{Role: "user", Content: "Read a.txt, then list the files"}}
+	for _, result := range []string{"file text", "a.txt", ""} {
+		resp, err := g.Send(context.Background(), &Request{Model: "gemini-2.0-flash", Messages: messages})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(resp.ToolCalls) == 0 {
+			break
+		}
+		messages = append(messages,
+			Message{Role: "assistant", ToolCalls: resp.ToolCalls},
+			Message{Role: "tool", ToolResults: []ToolResult{{CallID: resp.ToolCalls[0].ID, Content: result}}},
+		)
+	}
+
+	var body geminiRequest
+	if err := json.Unmarshal([]byte(mock.Requests[2].Body), &body); err != nil {
+		t.Fatalf("failed to parse request body: %v", err)
+	}
+
+	got := make(map[string]string)
+	for _, content := range body.Contents {
+		for _, part := range content.Parts {
+			if part.FunctionResponse != nil {
+				got[part.FunctionResponse.Response.Result] = part.FunctionResponse.Name
+			}
+		}
+	}
+	want := map[string]string{"file text": "read_file", "a.txt": "run_command"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("function response names by result = %v, want %v", got, want)
 	}
 }
 
