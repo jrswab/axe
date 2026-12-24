@@ -40,6 +40,7 @@ func TestGatewayRows(t *testing.T) {
 		{name: "runcrate", defaultURL: "https://api.runcrate.ai/v1", missingKey: "Runcrate API key is required; set RUNCRATE_API_KEY"},
 		{name: "standardcompute", defaultURL: "https://api.stdcmpt.com/v1", missingKey: "Standard Compute API key is required; set STANDARDCOMPUTE_API_KEY"},
 		{name: "llmtr", defaultURL: "https://llmtr.com/v1", missingKey: "LLMTR API key is required; set LLMTR_API_KEY"},
+		{name: "aigrow", defaultURL: "https://aigrow.gg/v1", missingKey: "AIGROW API key is required; set AIGROW_API_KEY"},
 	}
 
 	// Every gateway row in the table must have an entry above.
