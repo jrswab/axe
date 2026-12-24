@@ -597,7 +597,7 @@ func (o *OpenCode) streamGPT(ctx context.Context, req *Request) (*EventStream, e
 			}
 
 			switch event.Type {
-			case "response.content_part.delta":
+			case "response.output_text.delta":
 				if event.Delta == "" {
 					continue
 				}

@@ -1160,7 +1160,7 @@ func TestOpenCode_SendStream_GPTRoute(t *testing.T) {
 		capturedPath = r.URL.Path
 		capturedBody, _ = readBody(r)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = fmt.Fprint(w, sseData(`{"type":"response.content_part.delta","delta":"Hello"}`))
+		_, _ = fmt.Fprint(w, sseData(`{"type":"response.output_text.delta","delta":"Hello"}`))
 		_, _ = fmt.Fprint(w, sseData(`{"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","name":"read_file"}}`))
 		_, _ = fmt.Fprint(w, sseData(`{"type":"response.function_call_arguments.delta","item_id":"fc_1","delta":"{\"path\":\"/tmp\"}"}`))
 		_, _ = fmt.Fprint(w, sseData(`{"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1"}}`))
