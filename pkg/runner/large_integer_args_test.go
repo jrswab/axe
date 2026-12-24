@@ -2328,7 +2328,7 @@ tools = ["read_file"]
 			deltas = []string{raw[:at], raw[at:]}
 		}
 		var body strings.Builder
-		body.WriteString(`data: {"type":"response.content_part.delta","delta":"Read values"}` + "\n\n")
+		body.WriteString(`data: {"type":"response.output_text.delta","delta":"Read values"}` + "\n\n")
 		body.WriteString(`data: {"type":"response.output_item.added","item":{"type":"function_call","id":"call_1","name":"read_file"}}` + "\n\n")
 		for _, delta := range deltas {
 			encoded, err := json.Marshal(delta)
@@ -2340,7 +2340,7 @@ tools = ["read_file"]
 		body.WriteString(`data: {"type":"response.output_item.done","item":{"type":"function_call","id":"call_1"}}` + "\n\n")
 		body.WriteString(`data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":5}}}` + "\n\n" + "data: [DONE]\n\n")
 		toolBody = body.String()
-		finalBody = `data: {"type":"response.content_part.delta","delta":"All done"}` + "\n\n" + `data: {"type":"response.completed","response":{"usage":{"input_tokens":12,"output_tokens":2}}}` + "\n\n" + "data: [DONE]\n\n"
+		finalBody = `data: {"type":"response.output_text.delta","delta":"All done"}` + "\n\n" + `data: {"type":"response.completed","response":{"usage":{"input_tokens":12,"output_tokens":2}}}` + "\n\n" + "data: [DONE]\n\n"
 	}
 	bodies := make(chan string, 2)
 	bodies <- toolBody
