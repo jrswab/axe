@@ -994,3 +994,66 @@ func TestEntries_ResultWithMarkdownHeadings(t *testing.T) {
 		t.Errorf("memory file = %q, want %q", string(data), last)
 	}
 }
+
+// An agent that sees its memory may repeat an entry, or the shape of one.
+func TestEntries_ResultRepeatsAnEntry(t *testing.T) {
+	tests := []struct {
+		name   string
+		result string
+		stored string
+	}{
+		{
+			name:   "heading and task line without a time",
+			result: "plan\n## Next\n**Task:** ship it",
+			stored: "plan\n ## Next\n**Task:** ship it",
+		},
+		{
+			name:   "complete entry",
+			result: "as before:\n## 2025-12-31T09:00:00Z\n**Task:** old\n**Result:** done",
+			stored: "as before:\n ## 2025-12-31T09:00:00Z\n**Task:** old\n**Result:** done",
+		},
+		{
+			name:   "complete entry with Windows line endings",
+			result: "as before:\r\n## 2025-12-31T09:00:00Z\r\n**Task:** old\r\n**Result:** done",
+			stored: "as before:\r\n ## 2025-12-31T09:00:00Z\r\n**Task:** old\r\n**Result:** done",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "agent.md")
+			oldNow := Now
+			defer func() { Now = oldNow }()
+			for day := 1; day <= 2; day++ {
+				Now = func() time.Time { return time.Date(2026, 1, day, 9, 0, 0, 0, time.UTC) }
+				if err := AppendEntry(path, "weekly", tt.result); err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			}
+
+			count, err := CountEntries(path)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if count != 2 {
+				t.Errorf("CountEntries() = %d, want 2", count)
+			}
+
+			want := "## 2026-01-02T09:00:00Z\n**Task:** weekly\n**Result:** " + tt.stored + "\n\n"
+			loaded, err := LoadEntries(path, 1)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if loaded != want {
+				t.Errorf("LoadEntries() = %q, want %q", loaded, want)
+			}
+
+			removed, err := TrimEntries(path, 1)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if removed != 1 {
+				t.Errorf("TrimEntries() removed = %d, want 1", removed)
+			}
+		})
+	}
+}

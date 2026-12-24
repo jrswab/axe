@@ -68,6 +68,15 @@ func AppendEntry(path, task, result string) error {
 		result = textutil.TruncateBytes(result, 1000) + "..."
 	}
 
+	// An agent that sees its memory may repeat an entry in its result. Indent the
+	// heading by one space: it is still a Markdown heading, but does not start an
+	// entry of its own.
+	lines := strings.SplitAfter(result, "\n")
+	for _, i := range findEntryStarts(lines) {
+		lines[i] = " " + lines[i]
+	}
+	result = strings.Join(lines, "")
+
 	// Write entry
 	entry := fmt.Sprintf("## %s\n**Task:** %s\n**Result:** %s\n\n", ts, task, result)
 	if _, err := f.WriteString(entry); err != nil {
