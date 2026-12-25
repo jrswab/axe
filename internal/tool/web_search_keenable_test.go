@@ -172,6 +172,39 @@ func TestWebSearchKeenable_HTTPError(t *testing.T) {
 	}
 }
 
+func TestWebSearchKeenable_ErrorBodyTruncation(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"ascii", strings.Repeat("E", 1000), strings.Repeat("E", tavilyErrorBodyMax)},
+		{"multibyte at the limit", strings.Repeat("E", tavilyErrorBodyMax-1) + "é", strings.Repeat("E", tavilyErrorBodyMax-1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer ts.Close()
+
+			t.Setenv("AXE_WEB_SEARCH_PROVIDER", "keenable")
+			t.Setenv("AXE_KEENABLE_BASE_URL", ts.URL)
+
+			result := webSearchEntry().Execute(context.Background(), provider.ToolCall{ID: "ws-500", Arguments: map[string]string{"query": "q"}}, ExecContext{})
+
+			if !result.IsError {
+				t.Fatal("expected IsError true")
+			}
+			want := fmt.Sprintf("Keenable API error (HTTP %d): %s", http.StatusInternalServerError, tt.want)
+			if result.Content != want {
+				t.Errorf("Content = %q, want %q", result.Content, want)
+			}
+		})
+	}
+}
+
 func TestWebSearchKeenable_InvalidJSON(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`not json`))

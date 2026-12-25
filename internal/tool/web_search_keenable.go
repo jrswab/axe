@@ -13,6 +13,7 @@ import (
 
 	"github.com/jrswab/axe/internal/hostcheck"
 	"github.com/jrswab/axe/internal/provider"
+	"github.com/jrswab/axe/internal/textutil"
 )
 
 // Keenable is an opt-in alternative backend for web_search, selected with
@@ -127,7 +128,7 @@ func keenableSearch(ctx context.Context, call provider.ToolCall, ec ExecContext,
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		errorBody := string(respBody)
 		if len(errorBody) > tavilyErrorBodyMax {
-			errorBody = errorBody[:tavilyErrorBodyMax]
+			errorBody = textutil.TruncateBytes(errorBody, tavilyErrorBodyMax)
 		}
 		return provider.ToolResult{
 			CallID:  call.ID,
