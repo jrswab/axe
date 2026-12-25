@@ -578,6 +578,10 @@ func (o *OpenAI) SendStream(ctx context.Context, req *Request) (*EventStream, er
 				}
 			}
 
+			if provErr := streamChunkError(chunk.Error, o.mapStatusToCategory); provErr != nil {
+				return StreamEvent{}, provErr
+			}
+
 			if len(chunk.Choices) == 0 {
 				if chunk.Usage != nil {
 					gotUsage = true
@@ -672,6 +676,7 @@ type openaiStreamChunk struct {
 	Model   string               `json:"model"`
 	Choices []openaiStreamChoice `json:"choices"`
 	Usage   *openaiStreamUsage   `json:"usage,omitempty"`
+	Error   json.RawMessage      `json:"error,omitempty"`
 }
 
 // openaiStreamChoice is a single choice entry in a streaming chunk.
