@@ -87,6 +87,7 @@ func cacheCompatibilityAdapters() []cacheCompatibilityAdapter {
 		{name: "Runcrate", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return connectGateway("runcrate", "local-key", url) }},
 		{name: "StandardCompute", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return connectGateway("standardcompute", "local-key", url) }},
 		{name: "LLMTR", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return connectGateway("llmtr", "local-key", url) }},
+		{name: "TrustedRouter", path: "/chat/completions", new: func(url string) (StreamProvider, error) { return connectGateway("trustedrouter", "local-key", url) }},
 		{name: "OpenRouter", router: true, path: "/chat/completions", new: func(url string) (StreamProvider, error) {
 			return NewOpenRouter("local-key", WithOpenRouterBaseURL(url))
 		}},

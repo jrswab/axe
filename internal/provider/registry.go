@@ -81,6 +81,7 @@ var providerTable = []providerRow{
 	openAIGatewayRow("standardcompute", "STANDARDCOMPUTE_API_KEY", "Standard Compute", "https://api.stdcmpt.com/v1"),
 	openAIGatewayRow("llmtr", "LLMTR_API_KEY", "LLMTR", "https://llmtr.com/v1"),
 	openAIGatewayRow("morse", "MORSE_API_KEY", "Morse", "https://inference.trymorse.ai/v1"),
+	openAIGatewayRow("trustedrouter", "TRUSTEDROUTER_API_KEY", "TrustedRouter", "https://api.trustedrouter.com/v1"),
 }
 
 // openAIGatewayRow returns the row for an OpenAI-compatible gateway that
