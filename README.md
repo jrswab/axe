@@ -636,7 +636,7 @@ For Cheaper Inference, use model names such as `cheaperinference/gpt-5.4-mini` i
 
 For Eden AI, model ids carry the upstream vendor as a prefix, such as `edenai/openai/gpt-4o-mini` or `edenai/anthropic/claude-haiku-4-5`. Custom Eden AI base URLs require HTTPS, except for `localhost` and loopback/private IP literals (for local proxies).
 
-[MartLLM](https://martllm.com/?ref=agent:axe) is a prepaid gateway with an OpenAI-compatible Chat Completions API. Set an agent model to `martllm/<vendor>/<model>`, for example `martllm/deepseek/deepseek-v4.1-flash` or `martllm/anthropic/claude-sonnet-5.5`; the model ids are listed by `GET https://api.martllm.com/v1/models`, which needs no key. A key is created at https://martllm.com/signup?ref=agent:axe&next=/dashboard/keys.
+[MartLLM](https://martllm.com/?ref=agent:axe) is a prepaid gateway with an OpenAI-compatible Chat Completions API. Set an agent model to `martllm/<vendor>/<model>`, for example `martllm/deepseek/deepseek-v4.1-flash` or `martllm/z-ai/glm-5.3`; the model ids are listed by `GET https://api.martllm.com/v1/models`, which needs no key. A key is created at https://martllm.com/signup?ref=agent:axe&next=/dashboard/keys.
 
 [Morse](https://trymorse.ai/inference?src=gh-axe) is a private OpenAI-compatible API whose catalog includes uncensored open-weight models. Use model names such as `morse/z-ai/glm-5.3-flash-uncensored` in agent TOML.
 
