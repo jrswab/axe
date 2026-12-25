@@ -38,7 +38,7 @@ func TestRun_ProviderConnectionThroughHook(t *testing.T) {
 		{
 			name:    "unknown provider is a runtime error",
 			model:   "groq/llama",
-			wantErr: `failed to create provider: unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`,
+			wantErr: `failed to create provider: unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, trustedrouter`,
 		},
 	}
 
