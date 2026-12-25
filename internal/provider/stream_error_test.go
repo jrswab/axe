@@ -28,6 +28,10 @@ func TestSendStream_ErrorChunk(t *testing.T) {
 	}{
 		{"numeric code", `{"error":{"message":"slow down","code":429}}`, ErrCategoryRateLimit, 429, "slow down"},
 		{"numeric code as string", `{"error":{"message":"bad key","code":"401"}}`, ErrCategoryAuth, 401, "bad key"},
+		{"numeric code with exponent", `{"error":{"message":"bad request","code":4e2}}`, ErrCategoryBadRequest, 400, "bad request"},
+		{"fractional code", `{"error":{"message":"odd","code":429.5}}`, ErrCategoryServer, 0, "odd"},
+		{"code out of range", `{"error":{"message":"odd","code":200}}`, ErrCategoryServer, 0, "odd"},
+		{"null code", `{"error":{"message":"odd","code":null}}`, ErrCategoryServer, 0, "odd"},
 		{"named code", `{"error":{"message":"The server had an error","type":"server_error","code":"server_error"}}`, ErrCategoryServer, 0, "The server had an error"},
 		{"with choices", `{"error":{"code":502,"message":"upstream disconnected"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}`, ErrCategoryServer, 502, "upstream disconnected"},
 		{"plain string", `{"error":"overloaded"}`, ErrCategoryServer, 0, "overloaded"},
