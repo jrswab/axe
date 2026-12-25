@@ -120,6 +120,7 @@ type openrouterStreamChunk struct {
 	Model   string                 `json:"model"`
 	Choices []openaiStreamChoice   `json:"choices"`
 	Usage   *openrouterStreamUsage `json:"usage,omitempty"`
+	Error   json.RawMessage        `json:"error,omitempty"`
 }
 
 // Send makes a completion request to the OpenRouter API.
@@ -412,6 +413,10 @@ func (o *OpenRouter) SendStream(ctx context.Context, req *Request) (*EventStream
 					Message:  fmt.Sprintf("failed to parse streaming chunk: %s", err),
 					Err:      err,
 				}
+			}
+
+			if provErr := streamChunkError(chunk.Error, o.mapStatusToCategory); provErr != nil {
+				return StreamEvent{}, provErr
 			}
 
 			if len(chunk.Choices) == 0 {

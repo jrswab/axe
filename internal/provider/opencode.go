@@ -750,6 +750,10 @@ func (o *OpenCode) streamChatCompletions(ctx context.Context, req *Request) (*Ev
 				return StreamEvent{}, &ProviderError{Category: ErrCategoryServer, Message: fmt.Sprintf("failed to parse streaming chunk: %s", err), Err: err}
 			}
 
+			if provErr := streamChunkError(chunk.Error, ocOpenAICategory); provErr != nil {
+				return StreamEvent{}, provErr
+			}
+
 			if len(chunk.Choices) == 0 {
 				if chunk.Usage != nil {
 					gotUsage = true
@@ -901,26 +905,27 @@ func convertToOCOpenAITools(tools []Tool) []ocOpenAIToolDef {
 	return defs
 }
 
-func mapOCOpenAIHTTPError(status int, body []byte) *ProviderError {
-	var cat ErrorCategory
+func ocOpenAICategory(status int) ErrorCategory {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		cat = ErrCategoryAuth
+		return ErrCategoryAuth
 	case http.StatusBadRequest, http.StatusNotFound:
-		cat = ErrCategoryBadRequest
+		return ErrCategoryBadRequest
 	case http.StatusTooManyRequests:
-		cat = ErrCategoryRateLimit
+		return ErrCategoryRateLimit
 	default:
-		cat = ErrCategoryServer
+		return ErrCategoryServer
 	}
+}
 
+func mapOCOpenAIHTTPError(status int, body []byte) *ProviderError {
 	msg := http.StatusText(status)
 	var errBody ocOpenAIError
 	if json.Unmarshal(body, &errBody) == nil && errBody.Error.Message != "" {
 		msg = errBody.Error.Message
 	}
 
-	return &ProviderError{Category: cat, Status: status, Message: msg}
+	return &ProviderError{Category: ocOpenAICategory(status), Status: status, Message: msg}
 }
 
 func convertToOCResponsesMessages(req *Request) []interface{} {
