@@ -110,7 +110,7 @@ Standard Compute uses the OpenAI-compatible Chat Completions API. Set an agent m
 
 LLMTR is a prepaid gateway with an OpenAI-compatible Chat Completions API. Set an agent model to `llmtr/<vendor>/<model>`, for example `llmtr/qwen/qwen3.8-flash`; the model ids are listed by `GET https://llmtr.com/v1/models`. A few newer models only accept the Responses API and will not work with Axe. See https://llmtr.com.
 
-[TrustedRouter](https://trustedrouter.com) is an OpenAI-compatible router whose gateways run in attested enclaves. Set an agent model to `trustedrouter/<vendor>/<model>`, for example `trustedrouter/deepseek/deepseek-v4-flash`, `trustedrouter/anthropic/claude-sonnet-5.5` or `trustedrouter/openai/gpt-5.4-mini`. Any chat model listed by `GET https://api.trustedrouter.com/v1/models` works.
+[TrustedRouter](https://trustedrouter.com?utm_source=axe) is an OpenAI-compatible router whose gateways run in attested enclaves. Set an agent model to `trustedrouter/<vendor>/<model>`, for example `trustedrouter/deepseek/deepseek-v4-flash`, `trustedrouter/anthropic/claude-sonnet-5.5` or `trustedrouter/openai/gpt-5.4-mini`. Any chat model listed by `GET https://api.trustedrouter.com/v1/models` works.
 
 ## LiteLLM
 
