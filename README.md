@@ -251,12 +251,15 @@ Config is read-write because `axe config init` and `axe agents init` write into 
 | `AXE_ANTHROPIC_BASE_URL` | No | Override Anthropic API endpoint |
 | `AXE_OPENAI_BASE_URL` | No | Override OpenAI API endpoint |
 | `AXE_OPENCODE_BASE_URL` | No | Override OpenCode API endpoint |
-| `TAVILY_API_KEY` | If using web_search | Tavily web search API key |
+| `TAVILY_API_KEY` | If using Tavily web search (the default backend) | Tavily web search API key |
 | `CONTEXT_DEV_API_KEY` | If using context_search | Context.dev search API key; requests consume API credits |
 | `SEARCHAPI_API_KEY` | If using searchapi_search | SearchApi API key |
 | `AXE_SEARCHAPI_RESOLVE_LINKS` | No | Set to `false` to keep Google redirect links in `searchapi_search` results |
 | `TINYFISH_API_KEY` | If using tinyfish_search | TinyFish API key for TinySearch |
-| `AXE_WEB_SEARCH_BASE_URL` | No | Override web search endpoint |
+| `AXE_TAVILY_BASE_URL` | No | Override the Tavily API endpoint |
+| `AXE_WEB_SEARCH_PROVIDER` | No | `web_search` backend: `tavily` (default) or `keenable` |
+| `KEENABLE_API_KEY` | No | Keenable API key for `AXE_WEB_SEARCH_PROVIDER=keenable`; without it, the keyless endpoint is used (rate limited per IP) |
+| `AXE_KEENABLE_BASE_URL` | No | Override the Keenable API endpoint |
 
 ## CLI Reference
 
