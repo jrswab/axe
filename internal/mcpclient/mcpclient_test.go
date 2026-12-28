@@ -527,10 +527,25 @@ func TestSchemaType(t *testing.T) {
 		{"remote ref", `{"$ref":"https://example.com/schema.json"}`, "unknown"},
 		{"self ref", `{"$ref":"#/$defs/Loop"}`, "unknown"},
 		{"empty", `{}`, "unknown"},
+		{"own type next to ref", `{"type":"integer","$ref":"#/$defs/Positive"}`, "integer"},
+		{"own nullable type next to ref", `{"type":["integer","null"],"$ref":"#/$defs/Number"}`, "integer"},
+		{"own type next to ref in anyOf", `{"anyOf":[{"type":"integer","$ref":"#/$defs/Number"},{"type":"null"}]}`, "integer"},
+		{"ref to nullable type list", `{"$ref":"#/$defs/OptTags"}`, "array"},
+		{"nullable type list in anyOf", `{"anyOf":[{"type":["array","null"]},{"type":"null"}]}`, "array"},
+		{"ref to nullable type list in anyOf", `{"anyOf":[{"$ref":"#/$defs/OptTags"},{"type":"null"}]}`, "array"},
+		{"two types in a list in anyOf", `{"anyOf":[{"type":["array","string"]},{"type":"null"}]}`, "unknown"},
+		{"ref to a ref", `{"$ref":"#/$defs/Alias"}`, "unknown"},
 	}
 	var root map[string]any
 	if err := json.Unmarshal([]byte(`{
-		"$defs": {"Filter": {"type": "object"}, "Loop": {"$ref": "#/$defs/Loop"}},
+		"$defs": {
+			"Filter": {"type": "object"},
+			"Loop": {"$ref": "#/$defs/Loop"},
+			"Alias": {"$ref": "#/$defs/Filter"},
+			"Positive": {"minimum": 0},
+			"Number": {"type": "number", "minimum": 0},
+			"OptTags": {"type": ["array", "null"]}
+		},
 		"definitions": {"Tags": {"type": "array"}}
 	}`), &root); err != nil {
 		t.Fatal(err)
@@ -560,6 +575,8 @@ func TestListTools_NullableAndStructuredParams(t *testing.T) {
 		"object":   {Type: "string", Description: "Type object: an object"},
 		"ref":      {Type: "string", Description: "Type object: a filter"},
 		"optCount": {Type: "integer", Description: "an optional count"},
+		"positive": {Type: "integer", Description: "a positive count"},
+		"id":       {Type: "integer", Description: "a large id"},
 		"text":     {Type: "string", Description: "plain text"},
 		"either":   {Type: "string", Description: "Type unknown: a list or text"},
 	}
@@ -584,6 +601,8 @@ func TestCallTool_ArrayAndObjectArgs_Wire(t *testing.T) {
 		{"object", "object", `{"b":1,"a":{"c":[true,null]}}`, `{"object":{"b":1,"a":{"c":[true,null]}}}`},
 		{"referenced object", "ref", `{"field":"x"}`, `{"ref":{"field":"x"}}`},
 		{"optional integer", "optCount", `5`, `{"optCount":5}`},
+		{"integer next to a ref without type", "positive", `2`, `{"positive":2}`},
+		{"integer next to a number ref", "id", `9007199254740993`, `{"id":9007199254740993}`},
 		// Text that is not the declared kind of JSON reaches the server unchanged,
 		// so its validation error still shows the model what it sent.
 		{"plain text for list", "list", `a, b`, `{"list":"a, b"}`},
@@ -663,11 +682,17 @@ func newMCPWireServer(t *testing.T, captured chan<- string) *httptest.Server {
 				"object":   {"type": "object", "description": "an object"},
 				"ref":      {"$ref": "#/$defs/Filter", "description": "a filter"},
 				"optCount": {"type": ["integer", "null"], "description": "an optional count"},
+				"positive": {"type": "integer", "$ref": "#/$defs/Positive", "description": "a positive count"},
+				"id":       {"type": "integer", "$ref": "#/$defs/Number", "description": "a large id"},
 				"text":     {"type": "string", "description": "plain text"},
 				"either":   {"anyOf": [{"type": "array"}, {"type": "string"}], "description": "a list or text"}
 			},
 			"required": ["list"],
-			"$defs": {"Filter": {"type": "object"}}
+			"$defs": {
+				"Filter": {"type": "object"},
+				"Positive": {"minimum": 0},
+				"Number": {"type": "number", "minimum": 0}
+			}
 		}`),
 	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		captured <- string(req.Params.Arguments)

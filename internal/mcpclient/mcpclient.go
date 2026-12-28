@@ -345,7 +345,12 @@ func schemaType(property, root map[string]any) string {
 		}
 		for _, raw := range branches {
 			branch, _ := raw.(map[string]any)
-			types = append(types, resolveRef(branch, root)["type"])
+			declared := resolveRef(branch, root)["type"]
+			if list, ok := declared.([]any); ok {
+				types = append(types, list...)
+			} else {
+				types = append(types, declared)
+			}
 		}
 	}
 
@@ -366,9 +371,13 @@ func schemaType(property, root map[string]any) string {
 }
 
 // resolveRef follows one local reference ("#/$defs/Name" or
-// "#/definitions/Name"). It never chases a chain, so a schema that refers to
+// "#/definitions/Name"). A property that declares its own type next to the
+// reference keeps it. It never chases a chain, so a schema that refers to
 // itself cannot loop.
 func resolveRef(property, root map[string]any) map[string]any {
+	if _, ok := property["type"]; ok {
+		return property
+	}
 	ref, _ := property["$ref"].(string)
 	for _, section := range []string{"$defs", "definitions"} {
 		name, ok := strings.CutPrefix(ref, "#/"+section+"/")
