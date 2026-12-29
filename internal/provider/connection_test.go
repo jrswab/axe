@@ -29,6 +29,7 @@ func TestProviderTable(t *testing.T) {
 		"runcrate":         "RUNCRATE_API_KEY",
 		"standardcompute":  "STANDARDCOMPUTE_API_KEY",
 		"morse":            "MORSE_API_KEY",
+		"voight":           "VOIGHT_API_KEY",
 		"llmtr":            "LLMTR_API_KEY",
 	}
 	keyless := map[string]bool{"ollama": true, "bedrock": true}
@@ -212,7 +213,7 @@ func TestResolve(t *testing.T) {
 			model:    "groq/llama",
 			entry:    config.ProviderConfig{APIKey: "k"},
 			wantKind: KindRuntime,
-			wantErr:  `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`,
+			wantErr:  `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, voight`,
 		},
 		{
 			name:     "empty provider is a config error",
@@ -303,7 +304,7 @@ func TestConnect(t *testing.T) {
 		s       Settings
 		wantErr string
 	}{
-		{name: "unknown provider", s: Settings{Provider: "groq", APIKey: "k"}, wantErr: `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`},
+		{name: "unknown provider", s: Settings{Provider: "groq", APIKey: "k"}, wantErr: `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, voight`},
 		{name: "constructor error", s: Settings{Provider: "morse"}, wantErr: "auth: Morse API key is required; set MORSE_API_KEY"},
 	}
 	for _, tt := range errTests {
@@ -350,6 +351,7 @@ func TestConnect_DefaultBaseURL(t *testing.T) {
 		"standardcompute":  "https://api.stdcmpt.com/v1",
 		"llmtr":            "https://llmtr.com/v1",
 		"morse":            "https://inference.trymorse.ai/v1",
+		"voight":           "https://gateway.voight.xyz/v1",
 	}
 
 	for _, row := range providerTable {
