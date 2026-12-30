@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -500,4 +501,204 @@ func TestCallTool_CoercesArgTypes(t *testing.T) {
 	if strings.Contains(result.Content, "count:string") {
 		t.Fatalf("count should be coerced from string, got: %s", result.Content)
 	}
+}
+
+func TestSchemaType(t *testing.T) {
+	tests := []struct {
+		name     string
+		property string
+		want     string
+	}{
+		{"plain", `{"type":"array"}`, "array"},
+		{"nullable type list", `{"type":["null","array"]}`, "array"},
+		{"nullable scalar", `{"type":["integer","null"]}`, "integer"},
+		{"anyOf with null", `{"anyOf":[{"type":"object"},{"type":"null"}]}`, "object"},
+		{"oneOf with null", `{"oneOf":[{"type":"null"},{"type":"boolean"}]}`, "boolean"},
+		{"ref in $defs", `{"$ref":"#/$defs/Filter"}`, "object"},
+		{"ref in definitions", `{"$ref":"#/definitions/Tags"}`, "array"},
+		{"nullable ref", `{"anyOf":[{"$ref":"#/$defs/Filter"},{"type":"null"}]}`, "object"},
+		{"same type twice", `{"anyOf":[{"type":"string","format":"date"},{"type":"string"}]}`, "string"},
+		{"two types", `{"type":["array","string"]}`, "unknown"},
+		{"anyOf two types", `{"anyOf":[{"type":"array"},{"type":"string"},{"type":"null"}]}`, "unknown"},
+		{"anyOf untyped branch", `{"anyOf":[{"type":"array"},{}]}`, "unknown"},
+		{"anyOf malformed branch", `{"anyOf":["array"]}`, "unknown"},
+		{"only null in list", `{"type":["null"]}`, "unknown"},
+		{"missing ref", `{"$ref":"#/$defs/Missing"}`, "unknown"},
+		{"remote ref", `{"$ref":"https://example.com/schema.json"}`, "unknown"},
+		{"self ref", `{"$ref":"#/$defs/Loop"}`, "unknown"},
+		{"empty", `{}`, "unknown"},
+		{"own type next to ref", `{"type":"integer","$ref":"#/$defs/Positive"}`, "integer"},
+		{"own nullable type next to ref", `{"type":["integer","null"],"$ref":"#/$defs/Number"}`, "integer"},
+		{"own type next to ref in anyOf", `{"anyOf":[{"type":"integer","$ref":"#/$defs/Number"},{"type":"null"}]}`, "integer"},
+		{"ref to nullable type list", `{"$ref":"#/$defs/OptTags"}`, "array"},
+		{"nullable type list in anyOf", `{"anyOf":[{"type":["array","null"]},{"type":"null"}]}`, "array"},
+		{"ref to nullable type list in anyOf", `{"anyOf":[{"$ref":"#/$defs/OptTags"},{"type":"null"}]}`, "array"},
+		{"two types in a list in anyOf", `{"anyOf":[{"type":["array","string"]},{"type":"null"}]}`, "unknown"},
+		{"ref to a ref", `{"$ref":"#/$defs/Alias"}`, "unknown"},
+	}
+	var root map[string]any
+	if err := json.Unmarshal([]byte(`{
+		"$defs": {
+			"Filter": {"type": "object"},
+			"Loop": {"$ref": "#/$defs/Loop"},
+			"Alias": {"$ref": "#/$defs/Filter"},
+			"Positive": {"minimum": 0},
+			"Number": {"type": "number", "minimum": 0},
+			"OptTags": {"type": ["array", "null"]}
+		},
+		"definitions": {"Tags": {"type": "array"}}
+	}`), &root); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var property map[string]any
+			if err := json.Unmarshal([]byte(tc.property), &property); err != nil {
+				t.Fatal(err)
+			}
+			if got := schemaType(property, root); got != tc.want {
+				t.Errorf("schemaType(%s) = %q, want %q", tc.property, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestListTools_NullableAndStructuredParams(t *testing.T) {
+	client := mustConnectTestClient(t, newMCPWireServer(t, nil).URL)
+	tools, err := client.ListTools(context.Background())
+	if err != nil {
+		t.Fatalf("ListTools failed: %v", err)
+	}
+	want := map[string]provider.ToolParameter{
+		"list":     {Type: "string", Description: "Type array: a list", Required: true},
+		"optList":  {Type: "string", Description: "Type array: an optional list"},
+		"object":   {Type: "string", Description: "Type object: an object"},
+		"ref":      {Type: "string", Description: "Type object: a filter"},
+		"optCount": {Type: "integer", Description: "an optional count"},
+		"positive": {Type: "integer", Description: "a positive count"},
+		"id":       {Type: "integer", Description: "a large id"},
+		"text":     {Type: "string", Description: "plain text"},
+		"either":   {Type: "string", Description: "Type unknown: a list or text"},
+	}
+	if len(tools) != 1 || !reflect.DeepEqual(tools[0].Parameters, want) {
+		t.Fatalf("tools = %+v, want parameters %+v", tools, want)
+	}
+}
+
+func TestCallTool_ArrayAndObjectArgs_Wire(t *testing.T) {
+	captured := make(chan string, 1)
+	client := mustConnectTestClient(t, newMCPWireServer(t, captured).URL)
+	// ListTools must be called first to populate schemas.
+	if _, err := client.ListTools(context.Background()); err != nil {
+		t.Fatalf("ListTools failed: %v", err)
+	}
+	for _, tc := range []struct{ name, param, input, wire string }{
+		{"list", "list", `["a","b c"]`, `{"list":["a","b c"]}`},
+		{"empty list", "list", `[]`, `{"list":[]}`},
+		{"list with spaces around", "list", " [\"a\"]\n", `{"list":["a"]}`},
+		{"list of objects", "list", `[{"name":"علي","n":9007199254740993}]`, `{"list":[{"name":"علي","n":9007199254740993}]}`},
+		{"optional list", "optList", `[1,2.50]`, `{"optList":[1,2.50]}`},
+		{"object", "object", `{"b":1,"a":{"c":[true,null]}}`, `{"object":{"b":1,"a":{"c":[true,null]}}}`},
+		{"referenced object", "ref", `{"field":"x"}`, `{"ref":{"field":"x"}}`},
+		{"optional integer", "optCount", `5`, `{"optCount":5}`},
+		{"integer next to a ref without type", "positive", `2`, `{"positive":2}`},
+		{"integer next to a number ref", "id", `9007199254740993`, `{"id":9007199254740993}`},
+		// Text that is not the declared kind of JSON reaches the server unchanged,
+		// so its validation error still shows the model what it sent.
+		{"plain text for list", "list", `a, b`, `{"list":"a, b"}`},
+		{"cut off list", "list", `["a",`, `{"list":"[\"a\","}`},
+		{"object for list", "list", `{"a":1}`, `{"list":"{\"a\":1}"}`},
+		{"list for object", "object", `[1]`, `{"object":"[1]"}`},
+		// Parameters that accept a string keep getting the string.
+		{"JSON in a string param", "text", `["a"]`, `{"text":"[\"a\"]"}`},
+		{"JSON in a list or string param", "either", `["a"]`, `{"either":"[\"a\"]"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := client.CallTool(context.Background(), provider.ToolCall{
+				ID: "call", Name: "wire", Arguments: map[string]string{tc.param: tc.input},
+			})
+			if err != nil || result.IsError {
+				t.Fatalf("CallTool = %+v, %v", result, err)
+			}
+			if got := <-captured; got != tc.wire {
+				t.Errorf("raw arguments = %s, want %s", got, tc.wire)
+			}
+		})
+	}
+}
+
+// A typed SDK tool validates its input, so this fails the way real servers do
+// when a list or an object arrives as a string.
+func TestCallTool_ArrayAndObjectArgs_AcceptedByValidatingServer(t *testing.T) {
+	type edit struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	type input struct {
+		Paths []string `json:"paths"`
+		Edit  edit     `json:"edit"`
+		Limit *int     `json:"limit,omitempty"`
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "validating-server", Version: "1.0.0"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "edit_files"}, func(_ context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, any, error) {
+		text := fmt.Sprintf("%d files: %s -> %s, limit %d", len(in.Paths), in.Edit.Old, in.Edit.New, *in.Limit)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	})
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server { return s }, nil))
+	t.Cleanup(ts.Close)
+	client := mustConnectTestClient(t, ts.URL)
+	if _, err := client.ListTools(context.Background()); err != nil {
+		t.Fatalf("ListTools failed: %v", err)
+	}
+
+	result, err := client.CallTool(context.Background(), provider.ToolCall{
+		ID:   "call",
+		Name: "edit_files",
+		Arguments: map[string]string{
+			"paths": `["a.txt","b.txt"]`,
+			"edit":  `{"old":"x","new":"y"}`,
+			"limit": "2",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool failed: %v", err)
+	}
+	if want := "2 files: x -> y, limit 2"; result.IsError || result.Content != want {
+		t.Fatalf("result = %+v, want %q", result, want)
+	}
+}
+
+// newMCPWireServer serves one tool that reports the raw arguments it received.
+func newMCPWireServer(t *testing.T, captured chan<- string) *httptest.Server {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "wire-server", Version: "1.0.0"}, nil)
+	s.AddTool(&mcp.Tool{
+		Name: "wire",
+		InputSchema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"list":     {"type": "array", "description": "a list"},
+				"optList":  {"anyOf": [{"type": "array"}, {"type": "null"}], "description": "an optional list"},
+				"object":   {"type": "object", "description": "an object"},
+				"ref":      {"$ref": "#/$defs/Filter", "description": "a filter"},
+				"optCount": {"type": ["integer", "null"], "description": "an optional count"},
+				"positive": {"type": "integer", "$ref": "#/$defs/Positive", "description": "a positive count"},
+				"id":       {"type": "integer", "$ref": "#/$defs/Number", "description": "a large id"},
+				"text":     {"type": "string", "description": "plain text"},
+				"either":   {"anyOf": [{"type": "array"}, {"type": "string"}], "description": "a list or text"}
+			},
+			"required": ["list"],
+			"$defs": {
+				"Filter": {"type": "object"},
+				"Positive": {"minimum": 0},
+				"Number": {"type": "number", "minimum": 0}
+			}
+		}`),
+	}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		captured <- string(req.Params.Arguments)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, nil
+	})
+	ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server { return s }, nil))
+	t.Cleanup(ts.Close)
+	return ts
 }

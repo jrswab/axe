@@ -14,6 +14,10 @@ At startup, axe connects to each declared server, discovers available tools via 
 
 For every config, trusted or not, configured headers are never forwarded on a cross-host redirect: when a redirect target's host (hostname, compared case-insensitively, and effective port) differs from the configured server's, the configured headers are stripped from the redirected request. A redirect within the configured host still carries them.
 
+## Tool Parameters
+
+Parameters that take a list or an object are declared to the LLM as strings, with the real type at the start of the description (for example `Type array: ...`). When the LLM fills them with JSON text such as `["a.txt", "b.txt"]`, axe sends the server the JSON value. Any other text is sent unchanged as a string, and the server decides whether to accept it.
+
 ## Configuration Fields
 
 | Field | Required | Description |

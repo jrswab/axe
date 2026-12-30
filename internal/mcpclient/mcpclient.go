@@ -2,6 +2,7 @@ package mcpclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -43,7 +44,7 @@ type Client struct {
 	session     *mcp.ClientSession
 	closeFn     func() error
 	transport   *headerRoundTripper
-	toolSchemas map[string]map[string]string // tool name -> param name -> type
+	toolSchemas map[string]map[string]string // tool name -> param name -> JSON Schema type
 }
 
 // @anchor:config-trust:boundary Check untrusted project config MCP server
@@ -182,13 +183,8 @@ func (c *Client) ListTools(ctx context.Context) ([]provider.Tool, error) {
 	c.toolSchemas = make(map[string]map[string]string, len(res.Tools))
 	tools := make([]provider.Tool, 0, len(res.Tools))
 	for _, tool := range res.Tools {
-		pt := convertTool(tool)
+		pt, paramTypes := convertTool(tool)
 		tools = append(tools, pt)
-
-		paramTypes := make(map[string]string, len(pt.Parameters))
-		for name, param := range pt.Parameters {
-			paramTypes[name] = param.Type
-		}
 		c.toolSchemas[tool.Name] = paramTypes
 	}
 	return tools, nil
@@ -238,6 +234,9 @@ func (c *Client) CallTool(ctx context.Context, call provider.ToolCall) (provider
 }
 
 // coerceArg converts a string argument value to the type declared in the schema.
+// Arrays and objects are declared to the model as strings, so their value is
+// expected to be JSON text. It is forwarded as raw JSON rather than decoded, so
+// large integers inside it stay exact.
 // If conversion fails the original string is returned.
 func coerceArg(value, typeName string) any {
 	switch typeName {
@@ -253,20 +252,32 @@ func coerceArg(value, typeName string) any {
 		if v, err := strconv.ParseBool(value); err == nil {
 			return v
 		}
+	case "array", "object":
+		opening := "["
+		if typeName == "object" {
+			opening = "{"
+		}
+		if text := strings.TrimSpace(value); strings.HasPrefix(text, opening) && json.Valid([]byte(text)) {
+			return json.RawMessage(text)
+		}
 	}
 	return value
 }
 
-func convertTool(tool *mcp.Tool) provider.Tool {
+// convertTool converts an MCP tool to a provider tool. The returned map holds
+// the JSON Schema type of each parameter, which CallTool needs because
+// provider.ToolParameter declares arrays and objects as strings.
+func convertTool(tool *mcp.Tool) (provider.Tool, map[string]string) {
 	out := provider.Tool{
 		Name:        tool.Name,
 		Description: tool.Description,
 		Parameters:  map[string]provider.ToolParameter{},
 	}
+	paramTypes := map[string]string{}
 
 	schema, ok := tool.InputSchema.(map[string]any)
 	if !ok {
-		return out
+		return out, paramTypes
 	}
 
 	required := map[string]bool{}
@@ -284,7 +295,7 @@ func convertTool(tool *mcp.Tool) provider.Tool {
 
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
-		return out
+		return out, paramTypes
 	}
 
 	for name, raw := range properties {
@@ -297,22 +308,88 @@ func convertTool(tool *mcp.Tool) provider.Tool {
 		}
 
 		desc, _ := property["description"].(string)
-		if typeName, ok := property["type"].(string); ok {
-			switch typeName {
-			case "string", "integer", "number", "boolean":
-				param.Type = typeName
-				param.Description = desc
-			default:
-				param.Description = prependTypeDescription(typeName, desc)
-			}
-		} else {
-			param.Description = prependTypeDescription("unknown", desc)
+		typeName := schemaType(property, schema)
+		switch typeName {
+		case "string", "integer", "number", "boolean":
+			param.Type = typeName
+			param.Description = desc
+		default:
+			param.Description = prependTypeDescription(typeName, desc)
 		}
 
+		paramTypes[name] = typeName
 		out.Parameters[name] = param
 	}
 
-	return out
+	return out, paramTypes
+}
+
+// schemaType returns the single JSON Schema type a property accepts besides
+// null. It covers the forms MCP servers use for optional and structured
+// parameters: "type": ["array", "null"], anyOf/oneOf with a null branch, and a
+// $ref into the tool schema's own definitions. Anything else, such as a union
+// of two types, is "unknown".
+func schemaType(property, root map[string]any) string {
+	property = resolveRef(property, root)
+
+	var types []any
+	switch declared := property["type"].(type) {
+	case string:
+		return declared
+	case []any:
+		types = declared
+	default:
+		branches, ok := property["anyOf"].([]any)
+		if !ok {
+			branches, _ = property["oneOf"].([]any)
+		}
+		for _, raw := range branches {
+			branch, _ := raw.(map[string]any)
+			declared := resolveRef(branch, root)["type"]
+			if list, ok := declared.([]any); ok {
+				types = append(types, list...)
+			} else {
+				types = append(types, declared)
+			}
+		}
+	}
+
+	found := ""
+	for _, raw := range types {
+		typeName, ok := raw.(string)
+		if !ok || (found != "" && typeName != "null" && typeName != found) {
+			return "unknown"
+		}
+		if typeName != "null" {
+			found = typeName
+		}
+	}
+	if found == "" {
+		return "unknown"
+	}
+	return found
+}
+
+// resolveRef follows one local reference ("#/$defs/Name" or
+// "#/definitions/Name"). A property that declares its own type next to the
+// reference keeps it. It never chases a chain, so a schema that refers to
+// itself cannot loop.
+func resolveRef(property, root map[string]any) map[string]any {
+	if _, ok := property["type"]; ok {
+		return property
+	}
+	ref, _ := property["$ref"].(string)
+	for _, section := range []string{"$defs", "definitions"} {
+		name, ok := strings.CutPrefix(ref, "#/"+section+"/")
+		if !ok {
+			continue
+		}
+		definitions, _ := root[section].(map[string]any)
+		if target, ok := definitions[name].(map[string]any); ok {
+			return target
+		}
+	}
+	return property
 }
 
 func prependTypeDescription(typeName, desc string) string {
