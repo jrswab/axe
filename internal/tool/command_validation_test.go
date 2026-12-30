@@ -117,6 +117,47 @@ func TestValidateCommand_ParentTraversalInside(t *testing.T) {
 	}
 }
 
+// TestValidateCommand_ParentTraversalAfterExpansionPrefix covers #118: operands such
+// as $X/../path or ~+/../path pass the lexical .. check because the expansion text
+// is treated as a literal directory name, while the shell expands the prefix elsewhere.
+func TestValidateCommand_ParentTraversalAfterExpansionPrefix(t *testing.T) {
+	workdir := t.TempDir()
+
+	refused := []struct {
+		name    string
+		command string
+	}{
+		{"dollar var before parent", "cat $X/../etc/passwd"},
+		{"braced var before parent", "cat ${X}/../etc/passwd"},
+		{"command sub before parent", "cat $(cmd)/../etc/passwd"},
+		{"tilde plus before parent", "cat ~+/../x"},
+		{"tilde plus nested before parent", "cat ~+/subdir/../x"},
+		{"tilde minus before parent", "cat ~-/../x"},
+	}
+	for _, tt := range refused {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCommand(workdir, tt.command)
+			if err == nil {
+				t.Fatalf("expected error for command %q, got nil", tt.command)
+			}
+		})
+	}
+
+	allowed := []struct {
+		name    string
+		command string
+	}{
+		{"ordinary parent inside workdir", "cat subdir/../file.txt"},
+	}
+	for _, tt := range allowed {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := validateCommand(workdir, tt.command); err != nil {
+				t.Fatalf("expected nil error for command %q, got: %v", tt.command, err)
+			}
+		})
+	}
+}
+
 func TestValidateCommand_TildeExpansion(t *testing.T) {
 	workdir := t.TempDir()
 
@@ -127,6 +168,7 @@ func TestValidateCommand_TildeExpansion(t *testing.T) {
 		{"tilde at start", "cat ~/secrets"},
 		{"tilde as directory", "ls ~/"},
 		{"env var with tilde", "FOO=~/bar cmd"},
+		{"tilde pwd form", "cat ~+/secrets"},
 	}
 
 	for _, tt := range tests {

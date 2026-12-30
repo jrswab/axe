@@ -194,12 +194,41 @@ var urlRe = regexp.MustCompile(`https?://[^\s'` + "`" + `";<>|&()]+`)
 // Matches: standalone "..", "../something", "something/..", "something/../other"
 var dotDotRe = regexp.MustCompile(`(?:^|/)\.\.(?:/|$)`)
 
-// Regex to match tilde in shell expansion position: a bare "~" or a
-// named-user "~user", at the start of a token (after whitespace, a quote, '='
-// or ':', or at the start of the command) followed by '/', the end of the
-// token, or whitespace. A tilde inside a filename such as "file~backup" is not
-// in expansion position and is left alone.
-var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:[\w.-]+)?(?:/|$|\s)`)
+// Regex to match tilde in shell expansion position: a bare "~", a named-user
+// "~user", or the PWD/OLDPWD forms "~+" and "~-", at the start of a token
+// (after whitespace, a quote, '=' or ':', or at the start of the command)
+// followed by '/', the end of the token, or whitespace. A tilde inside a
+// filename such as "file~backup" is not in expansion position and is left alone.
+var tildeRe = regexp.MustCompile(`(?:^|[\s=:'"])~(?:\+|\-|[\w.-]+)?(?:/|$|\s)`)
+
+// prefixBeforeParentTraversal returns the operand text before the first ".."
+// path component matched by dotDotRe.
+func prefixBeforeParentTraversal(token string) string {
+	loc := dotDotRe.FindStringIndex(token)
+	if loc == nil {
+		return ""
+	}
+	return strings.TrimSuffix(token[:loc[0]], "/")
+}
+
+// hasShellExpansionBeforeParentTraversal reports whether prefix (the text
+// before a ".." path component) contains shell syntax that can expand to an
+// arbitrary path, so a following ".." cannot be validated lexically.
+func hasShellExpansionBeforeParentTraversal(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	if strings.Contains(prefix, "$") || strings.Contains(prefix, "`") {
+		return true
+	}
+	if strings.HasPrefix(prefix, "~+") || strings.HasPrefix(prefix, "~-") {
+		return true
+	}
+	if strings.Contains(prefix, "/~+") || strings.Contains(prefix, "/~-") {
+		return true
+	}
+	return false
+}
 
 // @anchor:command-validation:boundary Validate the top-level command and any quoted commands passed to nested shells or eval, and refuse absolute paths containing "..", traversal, and symlink escapes including bare relative operands.
 // validateCommand performs heuristic validation of a shell command string to detect
@@ -396,6 +425,9 @@ func validateCommandDepth(workdir, command string, depth int, budget *nestedVali
 	// Check for .. traversal escaping workdir (lexically, as before)
 	for _, token := range operands {
 		if dotDotRe.MatchString(token) {
+			if hasShellExpansionBeforeParentTraversal(prefixBeforeParentTraversal(token)) {
+				return fmt.Errorf("command rejected: parent traversal in %q after a shell expansion prefix is not allowed; use relative paths that stay within the workdir", token)
+			}
 			resolved := filepath.Clean(filepath.Join(cleanWorkdir, token))
 			if !isWithinDir(resolved, cleanWorkdir) {
 				return fmt.Errorf("command rejected: parent traversal in %q escapes the working directory %q; use relative paths that stay within the workdir", token, workdir)
