@@ -21,6 +21,7 @@ tools = ["read_file", "list_directory", "run_command"]
 | `web_search` | Search the web and return results |
 | `context_search` | Search Context.dev with Highlights and source URLs; requires `CONTEXT_DEV_API_KEY` |
 | `searchapi_search` | Search Google through SearchApi; requires `SEARCHAPI_API_KEY` |
+| `serpapi_search` | Search Google through SerpApi; requires `SERPAPI_API_KEY` |
 | `tinyfish_search` | Search the web with TinySearch and return titles, source URLs and snippets; requires `TINYFISH_API_KEY` |
 | `call_agent` | Delegate a task to a sub-agent (controlled via `sub_agents`, not `tools`) |
 
@@ -55,6 +56,14 @@ Each call returns the first page of organic results (up to ten) with title, URL,
 Google returns some results as `google.com/goto` redirects that often open a Google page instead of the site. The tool sends those links to SearchApi's [Google Resolve API](https://www.searchapi.io/docs/google-resolve-api) in one batch to get the publisher URL. This can take tens of seconds, so it stops after 45 seconds or half of the time the agent has left, whichever is shorter. A link that is not resolved keeps the redirect and shows its site in the title. Set `AXE_SEARCHAPI_RESOLVE_LINKS=false` to skip this step.
 
 If `allowed_hosts` is configured, include `www.searchapi.io` for the outbound requests. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
+
+## SerpApi search
+
+Select `tools = ["serpapi_search"]` to search Google through [SerpApi](https://serpapi.com/google-light-api); the existing Tavily `web_search` is unchanged. Set `SERPAPI_API_KEY` in the environment. You can get a key from the [SerpApi dashboard](https://serpapi.com/manage-api-key).
+
+Each call returns up to ten organic results with titles, URLs, dates when present, and snippets. Empty results are reported explicitly. The search has a 30-second deadline and a 2 MiB decoded-response limit. The tool does not follow redirects or fetch result pages.
+
+If `allowed_hosts` is configured, include `serpapi.com` for the outbound request. Returned source URLs are citations, not fetched destinations; `url_fetch` applies its own host checks when selected separately.
 
 ## TinyFish search
 

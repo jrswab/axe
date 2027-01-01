@@ -121,6 +121,8 @@ func RegisterAll(r *Registry) {
 	r.Register(toolname.ContextSearch, contextSearchEntry())
 	// @anchor:searchapi-search:registration Keep/Resolve restrict execution to selected tools.
 	r.Register(toolname.SearchAPISearch, searchAPISearchEntry())
+	// @anchor:serpapi-search:registration Keep/Resolve restrict execution to selected tools.
+	r.Register(toolname.SerpAPISearch, serpAPISearchEntry())
 	// @anchor:tinyfish-search:registration Keep/Resolve restrict execution to selected tools.
 	r.Register(toolname.TinyFishSearch, tinyfishSearchEntry())
 }

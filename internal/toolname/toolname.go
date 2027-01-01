@@ -14,6 +14,7 @@ const (
 	WebSearch       = "web_search"
 	ContextSearch   = "context_search"   // @anchor:context-search:name Opt-in native tool name.
 	SearchAPISearch = "searchapi_search" // @anchor:searchapi-search:name Opt-in native tool name.
+	SerpAPISearch   = "serpapi_search"   // @anchor:serpapi-search:name Opt-in native tool name.
 	TinyFishSearch  = "tinyfish_search"  // @anchor:tinyfish-search:name Opt-in native tool name.
 )
 
@@ -31,6 +32,7 @@ func ValidNames() map[string]bool {
 		WebSearch:       true,
 		ContextSearch:   true,
 		SearchAPISearch: true,
+		SerpAPISearch:   true,
 		TinyFishSearch:  true,
 	}
 }
