@@ -36,6 +36,7 @@ func TestGatewayRows(t *testing.T) {
 	}{
 		{name: "atlascloud", defaultURL: "https://api.atlascloud.ai/v1", missingKey: "Atlas Cloud API key is required; set ATLASCLOUD_API_KEY"},
 		{name: "cheaperinference", defaultURL: "https://api.cheaperinference.com/v1", missingKey: "Cheaper Inference API key is required; set CHEAPER_INFERENCE_API_KEY"},
+		{name: "infron", defaultURL: "https://llm.onerouter.pro/v1", missingKey: "Infron API key is required; set INFRON_API_KEY"},
 		{name: "morse", defaultURL: "https://inference.trymorse.ai/v1", missingKey: "Morse API key is required; set MORSE_API_KEY"},
 		{name: "runcrate", defaultURL: "https://api.runcrate.ai/v1", missingKey: "Runcrate API key is required; set RUNCRATE_API_KEY"},
 		{name: "standardcompute", defaultURL: "https://api.stdcmpt.com/v1", missingKey: "Standard Compute API key is required; set STANDARDCOMPUTE_API_KEY"},

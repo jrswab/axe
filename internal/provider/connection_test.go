@@ -28,6 +28,7 @@ func TestProviderTable(t *testing.T) {
 		"edenai":           "EDENAI_API_KEY",
 		"runcrate":         "RUNCRATE_API_KEY",
 		"standardcompute":  "STANDARDCOMPUTE_API_KEY",
+		"infron":           "INFRON_API_KEY",
 		"morse":            "MORSE_API_KEY",
 		"llmtr":            "LLMTR_API_KEY",
 	}
@@ -99,6 +100,12 @@ func TestResolve(t *testing.T) {
 			model: "google/gemini",
 			env:   map[string]string{"GEMINI_API_KEY": "gemini-key", "GOOGLE_API_KEY": "wrong"},
 			want:  Settings{Provider: "google", Model: "gemini", APIKey: "gemini-key"},
+		},
+		{
+			name:  "infron keeps the upstream prefix and uses its own key",
+			model: "infron/openai/gpt-4.1-mini",
+			env:   map[string]string{"INFRON_API_KEY": "infron-key", "OPENAI_API_KEY": "wrong"},
+			want:  Settings{Provider: "infron", Model: "openai/gpt-4.1-mini", APIKey: "infron-key"},
 		},
 		{
 			name:     "missing api key is a config error naming the env var",
@@ -212,7 +219,7 @@ func TestResolve(t *testing.T) {
 			model:    "groq/llama",
 			entry:    config.ProviderConfig{APIKey: "k"},
 			wantKind: KindRuntime,
-			wantErr:  `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`,
+			wantErr:  `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, infron`,
 		},
 		{
 			name:     "empty provider is a config error",
@@ -303,7 +310,7 @@ func TestConnect(t *testing.T) {
 		s       Settings
 		wantErr string
 	}{
-		{name: "unknown provider", s: Settings{Provider: "groq", APIKey: "k"}, wantErr: `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse`},
+		{name: "unknown provider", s: Settings{Provider: "groq", APIKey: "k"}, wantErr: `unsupported provider "groq": supported providers are anthropic, atlascloud, cheaperinference, litellm, openai, ollama, opencode, google, minimax, bedrock, openrouter, runcrate, edenai, standardcompute, llmtr, morse, infron`},
 		{name: "constructor error", s: Settings{Provider: "morse"}, wantErr: "auth: Morse API key is required; set MORSE_API_KEY"},
 	}
 	for _, tt := range errTests {
@@ -349,6 +356,7 @@ func TestConnect_DefaultBaseURL(t *testing.T) {
 		"runcrate":         "https://api.runcrate.ai/v1",
 		"standardcompute":  "https://api.stdcmpt.com/v1",
 		"llmtr":            "https://llmtr.com/v1",
+		"infron":           "https://llm.onerouter.pro/v1",
 		"morse":            "https://inference.trymorse.ai/v1",
 	}
 
